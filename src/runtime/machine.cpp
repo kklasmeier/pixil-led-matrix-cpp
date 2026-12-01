@@ -573,14 +573,12 @@ void Machine::run_stmt(const Stmt& stmt) {
             if (step == 0.0) throw PixilError(ErrorKind::Value, "line " + std::to_string(stmt.line) + ": for step is 0");
             double current = start;
             const double epsilon = 1e-10;
-            int iterations = 0;
             env.ensure_slots();
             while ((step > 0 && current <= end + epsilon) || (step < 0 && current >= end - epsilon)) {
                 if (should_stop()) {
                     stopped = true;
                     return;
                 }
-                if (++iterations > 1000000) break;
                 env.slots[static_cast<size_t>(stmt.slot)] = Value::real(current);
                 try {
                     run_list(stmt.body);
@@ -592,13 +590,11 @@ void Machine::run_stmt(const Stmt& stmt) {
             break;
         }
         case StmtKind::While: {
-            int iterations = 0;
             while (truthy(eval(*stmt.expr, env))) {
                 if (should_stop()) {
                     stopped = true;
                     return;
                 }
-                if (++iterations > 1000000) break;
                 try {
                     run_list(stmt.body);
                 } catch (const BreakLoop&) {
