@@ -1,0 +1,316 @@
+# ===========================================================================
+# GAUSS GUN - a chain of magnet stages that keeps speeding up a ball (64x64)
+#   ./run interactive -- main/Gauss_Gun.pix
+#
+# Steel balls and strong magnets sit on a rail. Each stage is a magnet with
+# two or three balls stuck to its far side. A slow ball rolls in, the magnet
+# yanks it faster and faster until it smacks into the magnet - and the
+# knock passes straight through to the LAST ball on the far side, which
+# shoots off. That last ball was only held weakly (it's furthest from the
+# magnet), so it leaves with more energy than came in.
+#
+# Chain several stages and the ball gets faster at every one. The camera
+# follows the action, drops into slow motion at each strike, and the run
+# ends by smashing a target. Every run has a different number of stages.
+#
+# Physics: attraction falls off as 1/distance^2; the strike passes the
+# speed straight through the stuck balls (like Newton's cradle); a little
+# rolling friction. Speeds shown are for 20 px = 1 m.
+# ===========================================================================
+
+fps(60)
+
+v_K = 5600           # magnet strength
+v_FR = 4             # rolling friction (px / s^2)
+v_RY = 46            # rail height
+v_BR = 2.5           # ball radius
+v_MW = 6             # magnet width
+v_SUB = 8            # physics steps per frame
+
+create_array(v_sm, 6)        # stage magnet x (left face)
+create_array(v_snb, 6)       # balls stuck behind each magnet
+create_array(v_sfl, 6)       # strike flash timer
+create_array(v_bx, 24)       # ball centre x
+create_array(v_bv, 24)       # ball speed
+create_array(v_bst, 24)      # 0 resting, 1 rolling, 2 stuck to a magnet
+create_array(v_dbx, 30)      # target debris
+create_array(v_dby, 30)
+create_array(v_dvx, 30)
+create_array(v_dvy, 30)
+
+# ---------------------------------------------------------------------------
+# Building a run
+# ---------------------------------------------------------------------------
+def setup_run {
+    v_ns = random(2, 5, 0)
+    if v_run == 0 then
+        v_ns = 1
+    endif
+    v_nb = 1
+    v_bx[0] = 10
+    v_bv[0] = 14
+    v_bst[0] = 1
+    v_active = 0
+    for v_s in (0, v_ns - 1, 1)
+        v_sm[v_s] = 36 + v_s * 72
+        v_snb[v_s] = random(2, 3, 0)
+        v_sfl[v_s] = 0
+        for v_j in (0, v_snb[v_s] - 1, 1)
+            v_bx[v_nb] = v_sm[v_s] + v_MW + v_BR + 5 * v_j
+            v_bv[v_nb] = 0
+            v_bst[v_nb] = 0
+            v_nb = v_nb + 1
+        endfor v_j
+    endfor v_s
+    v_cur = 0                # next stage the rolling ball is heading for
+    v_last = -1              # stage it just left (pulls it back a little)
+    v_tx = 36 + v_ns * 72 + 6
+    v_hit = 0
+    v_target = random(0, 1, 0)
+    v_camx = 0
+    v_slow = 0
+    v_v0 = v_bv[0]
+}
+
+# ---------------------------------------------------------------------------
+# Physics
+# ---------------------------------------------------------------------------
+def physics {
+    v_dt = 1 / 60 / v_SUB
+    if v_slow > 0 then
+        v_dt = v_dt * 0.22
+    endif
+    for v_s2 in (1, v_SUB, 1)
+        v_b = v_active
+        if v_bst[v_b] == 1 then
+            v_x = v_bx[v_b]
+            v_a = 0 - v_FR
+            if v_cur < v_ns then
+                v_d = v_sm[v_cur] - (v_x + v_BR)
+                v_a = v_a + v_K / ((max(0, v_d) + 2) * (max(0, v_d) + 2))
+            endif
+            if v_last >= 0 then
+                v_d2 = (v_x - v_BR) - (v_sm[v_last] + v_MW)
+                v_a = v_a - v_K / ((max(0, v_d2) + 2) * (max(0, v_d2) + 2))
+            endif
+            v_bv[v_b] = max(0, v_bv[v_b] + v_a * v_dt)
+            v_bx[v_b] = v_x + v_bv[v_b] * v_dt
+            # strike!
+            if v_cur < v_ns then
+                if v_bx[v_b] + v_BR >= v_sm[v_cur] then
+                    v_bx[v_b] = v_sm[v_cur] - v_BR
+                    v_vin = v_bv[v_b]
+                    v_bv[v_b] = 0
+                    v_bst[v_b] = 2
+                    # the knock goes through to the last ball of this stage
+                    v_first = 1
+                    for v_s in (0, v_cur - 1, 1)
+                        v_first = v_first + v_snb[v_s]
+                    endfor v_s
+                    v_active = v_first + v_snb[v_cur] - 1
+                    v_bst[v_active] = 1
+                    v_bv[v_active] = v_vin
+                    v_sfl[v_cur] = 14
+                    v_last = v_cur
+                    v_cur = v_cur + 1
+                    v_slow = 40
+                endif
+            elseif v_hit == 0 and v_bx[v_b] + v_BR >= v_tx then
+                call smash
+            endif
+        endif
+    endfor v_s2
+    # slow motion as the ball closes on a magnet
+    if v_cur < v_ns then
+        if v_sm[v_cur] - v_bx[v_active] < 9 and v_slow < 20 then
+            v_slow = 20
+        endif
+    endif
+    if v_slow > 0 then
+        v_slow = v_slow - 1
+    endif
+}
+
+def smash {
+    v_hit = 1
+    v_vimp = v_bv[v_active]
+    v_bv[v_active] = v_bv[v_active] * 0.35
+    for v_k in (0, 29, 1)
+        v_dbx[v_k] = v_tx + random(0, 4, 1)
+        v_dby[v_k] = v_RY - random(1, 20, 1)
+        v_dvx[v_k] = random(0.2, 1.2, 2) * v_vimp / 60
+        v_dvy[v_k] = 0 - random(0.3, 2.2, 2)
+    endfor v_k
+    v_slow = 50
+    v_endt = 200
+}
+
+# ---------------------------------------------------------------------------
+# Drawing (world x minus camera)
+# ---------------------------------------------------------------------------
+def draw_ball {
+    # a 5x5 steel ball sitting on the rail, lit from the top left
+    v_ix = floor(v_qx - v_camx - 2)
+    v_iy = v_RY - 5
+    draw_line(v_ix + 1, v_iy, v_ix + 3, v_iy, silver, 75)
+    draw_line(v_ix, v_iy + 1, v_ix + 4, v_iy + 1, silver, 85)
+    draw_line(v_ix, v_iy + 2, v_ix + 4, v_iy + 2, silver, 70)
+    draw_line(v_ix, v_iy + 3, v_ix + 4, v_iy + 3, gray, 70)
+    draw_line(v_ix + 1, v_iy + 4, v_ix + 3, v_iy + 4, gray, 55)
+    mplot(v_ix + 1, v_iy + 1, white, 100)
+    mplot(v_ix + 2, v_iy + 1, white, 70)
+}
+
+def draw_world {
+    v_cx = int(v_camx)
+    # rail and sleepers
+    # back wall with distance marks (they scroll as the camera follows)
+    draw_line(0, 30, 63, 30, gray, 10)
+    for v_k in (0, 64, 1)
+        v_wx = v_k + v_cx
+        if v_wx % 20 == 0 then
+            draw_line(v_k, 24, v_k, 30, gray, 22)
+            draw_text(v_k + 1, 24, "" & int(v_wx // 20), tiny64_font, 5, gray, 25)
+        elseif v_wx % 5 == 0 then
+            mplot(v_k, 29, gray, 18)
+        endif
+    endfor v_k
+    # the rail on a bench
+    draw_line(0, v_RY, 63, v_RY, silver, 45)
+    draw_line(0, v_RY + 1, 63, v_RY + 1, gray, 35)
+    draw_rectangle(0, v_RY + 2, 64, 4, wood_brown, 20, true)
+    for v_k in (0, 64, 1)
+        if (v_k + v_cx) % 6 == 0 then
+            mplot(v_k, v_RY + 2, dark_brown, 50)
+        endif
+    endfor v_k
+    # magnets
+    for v_s in (0, v_ns - 1, 1)
+        v_mx = v_sm[v_s] - v_camx
+        if v_mx > -8 and v_mx < 70 then
+            draw_rectangle(int(v_mx), v_RY - 10, 3, 10, red, 70, true)
+            draw_rectangle(int(v_mx) + 3, v_RY - 10, 3, 10, royal_blue, 70, true)
+            draw_line(int(v_mx), v_RY - 10, int(v_mx) + 5, v_RY - 10, white, 35)
+            mplot(int(v_mx) + 1, v_RY - 7, white, 50)
+            mplot(int(v_mx) + 4, v_RY - 7, white, 50)
+            if v_sfl[v_s] > 0 then
+                # the strike: a burst of sparks
+                v_fi = v_sfl[v_s] * 7
+                v_rr = (14 - v_sfl[v_s]) // 2
+                mplot(int(v_mx) - 1 - v_rr, v_RY - 3 - v_rr, yellow, v_fi)
+                mplot(int(v_mx) - 1 - v_rr, v_RY - 3 + v_rr // 2, white, v_fi)
+                mplot(int(v_mx) + 7 + v_rr, v_RY - 4 - v_rr, yellow, v_fi)
+                mplot(int(v_mx) + 3, v_RY - 12 - v_rr, white, v_fi)
+                mplot(int(v_mx) - 1, v_RY - 3, white, v_fi)
+                v_sfl[v_s] = v_sfl[v_s] - 1
+            endif
+        endif
+    endfor v_s
+    # balls
+    for v_b in (0, v_nb - 1, 1)
+        v_qx = v_bx[v_b]
+        if v_qx - v_camx > -4 and v_qx - v_camx < 68 then
+            if v_bst[v_b] == 1 and v_bv[v_b] > 35 then
+                # speed streak
+                v_tl = min(8, v_bv[v_b] / 15)
+                draw_line(int(v_qx - v_camx - v_tl) - 2, v_RY - 3, int(v_qx - v_camx) - 3, v_RY - 3, sky_blue, 35)
+                draw_line(int(v_qx - v_camx - v_tl * 0.6) - 2, v_RY - 1, int(v_qx - v_camx) - 3, v_RY - 1, sky_blue, 20)
+            endif
+            call draw_ball
+        endif
+    endfor v_b
+    # target
+    v_tsx = v_tx - v_camx
+    if v_hit == 0 then
+        if v_tsx < 70 then
+            if v_target == 0 then
+                # a stack of wooden blocks
+                draw_rectangle(int(v_tsx), v_RY - 7, 7, 7, wood_brown, 70, true)
+                draw_rectangle(int(v_tsx), v_RY - 14, 7, 7, tan, 70, true)
+                draw_rectangle(int(v_tsx) + 1, v_RY - 21, 6, 7, wood_brown, 70, true)
+                draw_rectangle(int(v_tsx), v_RY - 7, 7, 7, dark_brown, 40, false)
+                draw_rectangle(int(v_tsx), v_RY - 14, 7, 7, wood_brown, 40, false)
+            else
+                # a row of dominoes
+                for v_k in (0, 4, 1)
+                    draw_rectangle(int(v_tsx) + v_k * 5, v_RY - 10, 2, 10, white, 75, true)
+                    mplot(int(v_tsx) + v_k * 5, v_RY - 7, black, 100)
+                    mplot(int(v_tsx) + v_k * 5 + 1, v_RY - 3, black, 100)
+                endfor v_k
+            endif
+        endif
+    else
+        for v_k in (0, 29, 1)
+            v_dbx[v_k] = v_dbx[v_k] + v_dvx[v_k] * v_tsc
+            v_dby[v_k] = v_dby[v_k] + v_dvy[v_k] * v_tsc
+            v_dvy[v_k] = v_dvy[v_k] + 0.08 * v_tsc
+            if v_dby[v_k] > v_RY then
+                v_dby[v_k] = v_RY
+                v_dvy[v_k] = v_dvy[v_k] * -0.3
+                v_dvx[v_k] = v_dvx[v_k] * 0.7
+            endif
+            if v_target == 0 then
+                draw_rectangle(int(v_dbx[v_k] - v_camx), int(v_dby[v_k]) - 1, 2, 2, wood_brown, 80, true)
+            else
+                draw_rectangle(int(v_dbx[v_k] - v_camx), int(v_dby[v_k]) - 1, 1, 3, white, 70, true)
+            endif
+        endfor v_k
+    endif
+    # readouts
+    if v_cur < v_ns then
+        draw_text(1, 0, "STAGE " & int(v_cur + 1) & " OF " & int(v_ns), tiny64_font, 5, yellow, 75)
+    else
+        draw_text(1, 0, "TARGET", tiny64_font, 5, yellow, 75)
+    endif
+    v_ms = int(v_bv[v_active] / 20 * 10 + 0.5)
+    draw_text(1, 58, "SPEED", tiny64_font, 5, gray, 60)
+    draw_text(63, 58, int(v_ms // 10) & "." & int(v_ms % 10), tiny64_font, 5, white, 85, NORMAL, RIGHT)
+    v_gw = int(min(24, v_bv[v_active] / 6))
+    draw_rectangle(22, 59, 24, 3, gray, 12, true)
+    if v_gw > 0 then
+        draw_rectangle(22, 59, v_gw, 3, int(30 - v_gw * 1.2), 85, true)
+    endif
+    if v_slow > 0 then
+        draw_text(32, 12, "SLOW-MO", tiny64_font, 5, sky_blue, 60, NORMAL, CENTER)
+    endif
+    if v_hit == 1 and v_endt < 140 then
+        v_gain = v_vimp / max(1, v_v0)
+        v_g10 = int(v_gain * 10 + 0.5)
+        draw_text(32, 12, int(v_g10 // 10) & "." & int(v_g10 % 10) & "X FASTER", tiny64_font, 5, lime, 90, NORMAL, CENTER)
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Main loop
+# ---------------------------------------------------------------------------
+v_run = 0
+while true then
+    call setup_run
+    v_endt = 9999
+    # a moment to look at the line-up before the ball rolls
+    v_f = 0
+    while v_endt > 0 then
+        v_f = v_f + 1
+        if v_f > 60 then
+            call physics
+        endif
+        v_tsc = 1
+        if v_slow > 0 then
+            v_tsc = 0.22
+        endif
+        # camera: keep the moving ball a third of the way across
+        v_goal = v_bx[v_active] - 22
+        v_goal = max(0, min(v_tx + 14 - 64, v_goal))
+        v_camx = v_camx + (v_goal - v_camx) * 0.12
+        begin_frame
+            call draw_world
+        end_frame
+        if v_hit == 1 then
+            v_endt = v_endt - 1
+        endif
+        if v_f > 60 * 60 then
+            v_endt = 0
+        endif
+    endwhile
+    v_run = v_run + 1
+endwhile

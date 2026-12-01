@@ -1,0 +1,1888 @@
+# ===========================================================================
+# TRAFFIC CITY - a living, top-down traffic simulation (64x64 matrix)
+#   ./run interactive -- main/Traffic_City.pix
+#
+# Three 128x128 maps (DOWNTOWN, SUBURBS, MIDTOWN). The world wraps like a
+# torus, so cars that leave one edge come back on the other. The camera
+# holds on a view for 10 s (v_HOLD), then glides to another part of town. Each city plays one simulated day from 5:00 AM.
+#
+#   - Cars are 2 pixels (head + tail) so the view is wide. Day: body colour.
+#     Dusk/night: white headlight + red tail light, with a faint beam ahead.
+#   - Traffic follows the time of day: quiet at night, morning and evening
+#     rush hours, a lunch bump.
+#   - Signals: avenue lights are offset to make a diagonal "green wave".
+#     Rush hours give the major road a longer green. Late at night, lights
+#     where a major road meets a minor one switch to flashing yellow / red.
+#     Suburbs use stop signs: side streets stop for the arterial, and
+#     residential crossings are all-way stops.
+#   - Cars queue with a 1-pixel gap, brake for lights, run yellows when too
+#     close to stop, don't enter the box if the exit is blocked, turn
+#     left/right from the proper lane, and change lanes or U-turn when stuck.
+#   - Every minute or two an impatient driver runs a red light (or rolls a
+#     stop sign) just as cross traffic arrives. The camera glides over:
+#     impact flash, debris, blinking hazards; a police car, then an
+#     ambulance, then a tow truck. Traffic backs up, changes lanes or
+#     U-turns around the wreck until it is cleared (~17 s).
+#
+# Full cycle: 3 cities x 4 minutes. Startup draws the three maps (~28k
+# sprite commands), so expect a short pause before the title card.
+#
+# Tuning: v_FPM (frames per simulated minute), v_dens (traffic by hour),
+# v_maxc per map in load_map, accident timing in v_acc_t.
+# ===========================================================================
+
+fps(30)
+
+v_W = 128
+v_FPM = 5            # frames per simulated minute -> a full day is 4 minutes
+v_START_MIN = 300    # 5:00 AM
+v_HOLD = 300         # frames the camera holds on a view (10 s)
+v_MAXC = 320         # car slots (per-map limit v_maxc is lower)
+
+# Headings: 0 east, 1 south, 2 west, 3 north. US traffic keeps right:
+# v_hs gives which side of the road centre line each heading drives on.
+create_array(v_hdx, 4)
+create_array(v_hdy, 4)
+create_array(v_hs, 4)
+v_hdx[0] = 1
+v_hdy[0] = 0
+v_hdx[1] = 0
+v_hdy[1] = 1
+v_hdx[2] = -1
+v_hdy[2] = 0
+v_hdx[3] = 0
+v_hdy[3] = -1
+v_hs[0] = 1
+v_hs[1] = -1
+v_hs[2] = -1
+v_hs[3] = 1
+
+# Traffic by hour of day, fraction of the map's maximum car count.
+create_array(v_dens, 24)
+v_dens[0] = 0.10
+v_dens[1] = 0.07
+v_dens[2] = 0.05
+v_dens[3] = 0.05
+v_dens[4] = 0.07
+v_dens[5] = 0.14
+v_dens[6] = 0.38
+v_dens[7] = 0.85
+v_dens[8] = 1.00
+v_dens[9] = 0.72
+v_dens[10] = 0.50
+v_dens[11] = 0.55
+v_dens[12] = 0.66
+v_dens[13] = 0.60
+v_dens[14] = 0.54
+v_dens[15] = 0.64
+v_dens[16] = 0.86
+v_dens[17] = 1.00
+v_dens[18] = 0.88
+v_dens[19] = 0.62
+v_dens[20] = 0.44
+v_dens[21] = 0.32
+v_dens[22] = 0.22
+v_dens[23] = 0.15
+
+create_array(v_pal, 14, string)
+v_pal[0] = "white"
+v_pal[1] = "silver"
+v_pal[2] = "red"
+v_pal[3] = "blue"
+v_pal[4] = "gray"
+v_pal[5] = "sky_blue"
+v_pal[6] = "gold"
+v_pal[7] = "crimson"
+v_pal[8] = "green"
+v_pal[9] = "orange"
+v_pal[10] = "royal_blue"
+v_pal[11] = "white"
+v_pal[12] = "silver"
+v_pal[13] = "teal"
+
+# ---------------------------------------------------------------------------
+# Map data
+# ---------------------------------------------------------------------------
+create_array(v_vx, 8)        # vertical road centre x
+create_array(v_vn, 8)        # lanes per direction (1 street, 2 avenue)
+create_array(v_vmaj, 8)      # 1 = major road
+create_array(v_hy, 8)        # horizontal road centre y
+create_array(v_hn, 8)
+create_array(v_hmaj, 8)
+create_array(v_ictl, 64)     # intersection j*8+i: 0 light, 1 all-way stop, 2 N/S stops, 3 E/W stops
+create_array(v_ioff, 64)     # signal offset (green wave)
+create_array(v_bkind, 64)    # block kind for block (i, j), right/below of road i / j
+create_array(v_zonex, 128)   # 2 inside a vertical road's box, 1 near it, 0 mid-block
+create_array(v_zoney, 128)
+create_array(v_occ, 16384)   # occupancy: car slot + 1 per world pixel
+
+def set_v(v_i, v_x, v_n, v_m) {
+    v_vx[v_i] = v_x
+    v_vn[v_i] = v_n
+    v_vmaj[v_i] = v_m
+}
+def set_h(v_i, v_y, v_n, v_m) {
+    v_hy[v_i] = v_y
+    v_hn[v_i] = v_n
+    v_hmaj[v_i] = v_m
+}
+
+# v_ha, v_hb, v_hc -> v_hv in 0..10006 (deterministic, so every cel matches)
+def hash3 {
+    v_ht = (v_ha * 7919 + v_hb * 6271 + v_hc * 3557 + v_mi * 9733 + 12345) % 10007
+    v_hv = (v_ht * v_ht + 7 * v_ht + 3) % 10007
+}
+
+# Loads map v_mi into the road / intersection / block tables.
+# Block kinds: 0 offices, 1 park, 2 houses, 3 school, 4 pond park,
+#              5 parking + mall, 6 plaza, 7 stadium
+def load_map {
+    if v_mi == 0 then
+        v_map_name = "DOWNTOWN"
+        v_maxc = 300
+        v_nv = 8
+        v_nh = 8
+        for v_i in (0, 7, 1)
+            if v_i % 2 == 0 then
+                call set_v(v_i, v_i * 16, 2, 1)
+                call set_h(v_i, v_i * 16, 2, 1)
+            else
+                call set_v(v_i, v_i * 16, 1, 0)
+                call set_h(v_i, v_i * 16, 1, 0)
+            endif
+        endfor v_i
+    elseif v_mi == 1 then
+        v_map_name = "SUBURBS"
+        v_maxc = 115
+        v_nv = 4
+        v_nh = 4
+        call set_v(0, 0, 1, 0)
+        call set_v(1, 32, 1, 0)
+        call set_v(2, 64, 2, 1)
+        call set_v(3, 96, 1, 0)
+        call set_h(0, 0, 2, 1)
+        call set_h(1, 32, 1, 0)
+        call set_h(2, 64, 1, 0)
+        call set_h(3, 96, 1, 0)
+    else
+        v_map_name = "MIDTOWN"
+        v_maxc = 210
+        v_nv = 6
+        v_nh = 5
+        call set_v(0, 0, 2, 1)
+        call set_v(1, 22, 1, 0)
+        call set_v(2, 44, 1, 0)
+        call set_v(3, 64, 2, 1)
+        call set_v(4, 86, 1, 0)
+        call set_v(5, 106, 1, 0)
+        call set_h(0, 0, 2, 1)
+        call set_h(1, 26, 1, 0)
+        call set_h(2, 52, 1, 0)
+        call set_h(3, 76, 2, 1)
+        call set_h(4, 102, 1, 0)
+    endif
+
+    # intersections
+    for v_j in (0, v_nh - 1, 1)
+        for v_i in (0, v_nv - 1, 1)
+            v_q = v_j * 8 + v_i
+            v_mv = v_vmaj[v_i]
+            v_mh = v_hmaj[v_j]
+            if v_mi == 0 then
+                v_ictl[v_q] = 0
+            elseif v_mv == 1 and v_mh == 1 then
+                v_ictl[v_q] = 0
+            elseif v_mi == 2 and (v_mv == 1 or v_mh == 1) then
+                v_ictl[v_q] = 0
+            elseif v_mv == 1 then
+                v_ictl[v_q] = 3
+            elseif v_mh == 1 then
+                v_ictl[v_q] = 2
+            else
+                v_ictl[v_q] = 1
+            endif
+            # diagonal green wave: a light turns green as the platoon arrives
+            v_ioff[v_q] = int(v_vx[v_i] * 1.7 + v_hy[v_j] * 1.7)
+        endfor v_i
+    endfor v_j
+
+    # zones
+    for v_p in (0, 127, 1)
+        v_zonex[v_p] = 0
+        v_zoney[v_p] = 0
+    endfor v_p
+    for v_i in (0, v_nv - 1, 1)
+        for v_k in (0 - v_vn[v_i] - 3, v_vn[v_i] + 3, 1)
+            v_p = (v_vx[v_i] + v_k) % v_W
+            if abs(v_k) <= v_vn[v_i] then
+                v_zonex[v_p] = 2
+            elseif v_zonex[v_p] == 0 then
+                v_zonex[v_p] = 1
+            endif
+        endfor v_k
+    endfor v_i
+    for v_j in (0, v_nh - 1, 1)
+        for v_k in (0 - v_hn[v_j] - 3, v_hn[v_j] + 3, 1)
+            v_p = (v_hy[v_j] + v_k) % v_W
+            if abs(v_k) <= v_hn[v_j] then
+                v_zoney[v_p] = 2
+            elseif v_zoney[v_p] == 0 then
+                v_zoney[v_p] = 1
+            endif
+        endfor v_k
+    endfor v_j
+
+    # block kinds
+    for v_j in (0, v_nh - 1, 1)
+        for v_i in (0, v_nv - 1, 1)
+            v_q = v_j * 8 + v_i
+            v_ha = v_i
+            v_hb = v_j
+            v_hc = 99
+            call hash3
+            if v_mi == 0 then
+                v_bkind[v_q] = 0
+                if v_hv % 19 == 0 then
+                    v_bkind[v_q] = 6
+                endif
+            elseif v_mi == 1 then
+                v_bkind[v_q] = 2
+            else
+                v_bkind[v_q] = 0
+                if v_hv % 2 == 0 then
+                    v_bkind[v_q] = 2
+                endif
+            endif
+        endfor v_i
+    endfor v_j
+    if v_mi == 0 then
+        v_bkind[2 * 8 + 2] = 1
+        v_bkind[5 * 8 + 5] = 1
+        v_bkind[6 * 8 + 1] = 6
+        v_bkind[1 * 8 + 6] = 5
+        v_bkind[4 * 8 + 3] = 1
+    elseif v_mi == 1 then
+        v_bkind[2 * 8 + 1] = 3
+        v_bkind[0 * 8 + 3] = 4
+        v_bkind[3 * 8 + 2] = 5
+    else
+        v_bkind[1 * 8 + 3] = 7
+        v_bkind[3 * 8 + 4] = 1
+        v_bkind[2 * 8 + 1] = 5
+        v_bkind[0 * 8 + 2] = 6
+        v_bkind[3 * 8 + 0] = 4
+        v_bkind[0 * 8 + 0] = 0
+        v_bkind[0 * 8 + 3] = 0
+        v_bkind[2 * 8 + 3] = 0
+        v_bkind[3 * 8 + 3] = 0
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Map art. Drawn once per map into a 128x128 background sprite with 4 cels:
+#   0 day, 1 soft light, 2 dusk (some lights on), 3 night (lights on)
+# Everything is placed by hash3, so all four cels show the same city.
+# ---------------------------------------------------------------------------
+create_array(v_cmul, 4)
+v_cmul[0] = 1.0
+v_cmul[1] = 0.72
+v_cmul[2] = 0.5
+v_cmul[3] = 0.3
+
+# filled rectangle with intensity scaled by the cel; wraps across the edges
+def box(v_x, v_y, v_w, v_h, v_col, v_base) {
+    v_in = max(2, int(v_base * v_mul))
+    v_x0 = v_x % 128
+    v_y0 = v_y % 128
+    draw_rectangle(v_x0, v_y0, v_w, v_h, v_col, v_in, true)
+    if v_x0 + v_w > 128 then
+        draw_rectangle(v_x0 - 128, v_y0, v_w, v_h, v_col, v_in, true)
+    endif
+    if v_y0 + v_h > 128 then
+        draw_rectangle(v_x0, v_y0 - 128, v_w, v_h, v_col, v_in, true)
+    endif
+}
+def px(v_x, v_y, v_col, v_base) {
+    plot(v_x % 128, v_y % 128, v_col, max(2, int(v_base * v_mul)))
+}
+# a light source: only drawn at dusk/night, not dimmed
+def glow(v_x, v_y, v_col, v_in) {
+    if v_cel >= 2 then
+        plot(v_x % 128, v_y % 128, v_col, v_in)
+    endif
+}
+
+def draw_roads {
+    for v_i in (0, v_nv - 1, 1)
+        call box(v_vx[v_i] - v_vn[v_i], 0, v_vn[v_i] * 2 + 1, 128, "gray", 15)
+    endfor v_i
+    for v_j in (0, v_nh - 1, 1)
+        call box(0, v_hy[v_j] - v_hn[v_j], 128, v_hn[v_j] * 2 + 1, "gray", 15)
+    endfor v_j
+    # centre lines: solid yellow on major roads, dashed on streets
+    for v_i in (0, v_nv - 1, 1)
+        for v_p in (0, 127, 1)
+            if v_zoney[v_p] != 2 then
+                if v_vmaj[v_i] == 1 then
+                    call px(v_vx[v_i], v_p, "yellow", 34)
+                elseif (v_p // 2) % 2 == 0 then
+                    call px(v_vx[v_i], v_p, "yellow", 24)
+                endif
+            endif
+        endfor v_p
+    endfor v_i
+    for v_j in (0, v_nh - 1, 1)
+        for v_p in (0, 127, 1)
+            if v_zonex[v_p] != 2 then
+                if v_hmaj[v_j] == 1 then
+                    call px(v_p, v_hy[v_j], "yellow", 34)
+                elseif (v_p // 2) % 2 == 0 then
+                    call px(v_p, v_hy[v_j], "yellow", 24)
+                endif
+            endif
+        endfor v_p
+    endfor v_j
+    # crosswalks (only where there is a light or an all-way stop)
+    for v_j in (0, v_nh - 1, 1)
+        for v_i in (0, v_nv - 1, 1)
+            if v_ictl[v_j * 8 + v_i] <= 1 then
+                v_X = v_vx[v_i]
+                v_Y = v_hy[v_j]
+                v_a = v_vn[v_i]
+                v_b = v_hn[v_j]
+                for v_k in (0 - v_a, v_a, 2)
+                    call px(v_X + v_k, v_Y - v_b - 1, "white", 30)
+                    call px(v_X + v_k, v_Y + v_b + 1, "white", 30)
+                endfor v_k
+                for v_k in (0 - v_b, v_b, 2)
+                    call px(v_X - v_a - 1, v_Y + v_k, "white", 30)
+                    call px(v_X + v_a + 1, v_Y + v_k, "white", 30)
+                endfor v_k
+            endif
+        endfor v_i
+    endfor v_j
+}
+
+# A building footprint: rim, raised roof, a rooftop unit, lit windows at night.
+def building(v_x, v_y, v_w, v_h, v_seed) {
+    v_ha = v_x
+    v_hb = v_y
+    v_hc = v_seed
+    call hash3
+    v_r = v_hv % 8
+    if v_r == 0 then
+        v_rc = "gray"
+    elseif v_r == 1 then
+        v_rc = "silver"
+    elseif v_r == 2 then
+        v_rc = "tan"
+    elseif v_r == 3 then
+        v_rc = "light_gray"
+    elseif v_r == 4 then
+        v_rc = "wood_brown"
+    elseif v_r == 5 then
+        v_rc = "gray"
+    elseif v_r == 6 then
+        v_rc = "bronze"
+    else
+        v_rc = "silver"
+    endif
+    v_base = 26 + (v_hv // 8) % 22
+    call box(v_x, v_y, v_w, v_h, v_rc, v_base)
+    if v_w >= 4 and v_h >= 4 then
+        call box(v_x + 1, v_y + 1, v_w - 2, v_h - 2, v_rc, v_base + 14)
+        call px(v_x + 1 + (v_hv // 7) % (v_w - 2), v_y + 1 + (v_hv // 13) % (v_h - 2), "white", 40)
+    endif
+    if v_w >= 8 and v_h >= 8 and v_hv % 5 == 0 then
+        # helipad
+        call box(v_x + v_w // 2 - 2, v_y + v_h // 2 - 2, 5, 5, "gray", 30)
+        call px(v_x + v_w // 2 - 1, v_y + v_h // 2, "white", 50)
+        call px(v_x + v_w // 2 + 1, v_y + v_h // 2, "white", 50)
+        call px(v_x + v_w // 2, v_y + v_h // 2, "white", 50)
+        call px(v_x + v_w // 2 - 1, v_y + v_h // 2 - 1, "white", 50)
+        call px(v_x + v_w // 2 + 1, v_y + v_h // 2 - 1, "white", 50)
+        call px(v_x + v_w // 2 - 1, v_y + v_h // 2 + 1, "white", 50)
+        call px(v_x + v_w // 2 + 1, v_y + v_h // 2 + 1, "white", 50)
+        call glow(v_x + v_w // 2 - 2, v_y + v_h // 2 - 2, "red", 70)
+        call glow(v_x + v_w // 2 + 2, v_y + v_h // 2 + 2, "red", 70)
+    endif
+    if v_cel >= 2 then
+        v_lit = 3
+        if v_cel == 3 then
+            v_lit = 8
+        endif
+        for v_yy in (v_y, v_y + v_h - 1, 1)
+            for v_xx in (v_x, v_x + v_w - 1, 1)
+                v_ha = v_xx
+                v_hb = v_yy
+                v_hc = v_seed + 7
+                call hash3
+                if v_hv % 100 < v_lit then
+                    if v_hv % 4 == 0 then
+                        plot(v_xx, v_yy, white, 30 + v_hv % 25)
+                    else
+                        plot(v_xx, v_yy, gold, 25 + v_hv % 35)
+                    endif
+                endif
+            endfor v_xx
+        endfor v_yy
+    endif
+}
+
+def tree(v_x, v_y) {
+    call px(v_x, v_y, "forest_green", 50)
+    call px(v_x - 1, v_y, "forest_green", 38)
+    call px(v_x + 1, v_y, "forest_green", 38)
+    call px(v_x, v_y - 1, "forest_green", 38)
+    call px(v_x, v_y + 1, "forest_green", 30)
+    call px(v_x, v_y, "green", 46)
+}
+
+def house(v_x, v_y, v_w, v_h, v_seed) {
+    v_ha = v_x
+    v_hb = v_y
+    v_hc = v_seed
+    call hash3
+    v_r = v_hv % 6
+    if v_r == 0 then
+        v_rc = "brown"
+    elseif v_r == 1 then
+        v_rc = "maroon"
+    elseif v_r == 2 then
+        v_rc = "gray"
+    elseif v_r == 3 then
+        v_rc = "wood_brown"
+    elseif v_r == 4 then
+        v_rc = "tan"
+    else
+        v_rc = "dark_brown"
+    endif
+    call box(v_x, v_y, v_w, v_h, v_rc, 40)
+    # roof ridge
+    if v_w >= v_h then
+        call box(v_x, v_y + v_h // 2, v_w, 1, v_rc, 58)
+    else
+        call box(v_x + v_w // 2, v_y, 1, v_h, v_rc, 58)
+    endif
+    if v_hv % 4 != 0 then
+        call glow(v_x + 1 + v_hv % (v_w - 1), v_y + (v_hv // 5) % v_h, "gold", 60)
+    endif
+    if v_cel == 3 and v_hv % 3 == 0 then
+        call glow(v_x + v_w - 2, v_y + v_h - 1, "gold", 45)
+    endif
+}
+
+# Block interiors (ix, iy, iw, ih) by kind; v_bi, v_bj identify the block
+def blk_offices {
+    v_xs = 0
+    v_ys = 0
+    v_ha = v_bi
+    v_hb = v_bj
+    v_hc = 5
+    call hash3
+    if v_iw >= 9 and v_hv % 10 < 7 then
+        v_xs = v_iw // 2 - 1 + (v_hv // 10) % 3
+    endif
+    if v_ih >= 9 and (v_hv // 30) % 10 < 7 then
+        v_ys = v_ih // 2 - 1 + (v_hv // 300) % 3
+    endif
+    call box(v_ix, v_iy, v_iw, v_ih, "dark_gray", 12)
+    if v_xs == 0 and v_ys == 0 then
+        call building(v_ix, v_iy, v_iw, v_ih, 1)
+    elseif v_ys == 0 then
+        call building(v_ix, v_iy, v_xs, v_ih, 1)
+        call building(v_ix + v_xs + 1, v_iy, v_iw - v_xs - 1, v_ih, 2)
+    elseif v_xs == 0 then
+        call building(v_ix, v_iy, v_iw, v_ys, 1)
+        call building(v_ix, v_iy + v_ys + 1, v_iw, v_ih - v_ys - 1, 2)
+    else
+        call building(v_ix, v_iy, v_xs, v_ys, 1)
+        call building(v_ix + v_xs + 1, v_iy, v_iw - v_xs - 1, v_ys, 2)
+        call building(v_ix, v_iy + v_ys + 1, v_xs, v_ih - v_ys - 1, 3)
+        call building(v_ix + v_xs + 1, v_iy + v_ys + 1, v_iw - v_xs - 1, v_ih - v_ys - 1, 4)
+    endif
+}
+
+def blk_park {
+    call box(v_ix, v_iy, v_iw, v_ih, "green", 22)
+    # crossing paths
+    call box(v_ix + v_iw // 2, v_iy, 1, v_ih, "tan", 26)
+    call box(v_ix, v_iy + v_ih // 2, v_iw, 1, "tan", 26)
+    for v_t in (0, 7, 1)
+        v_ha = v_bi
+        v_hb = v_bj
+        v_hc = 40 + v_t
+        call hash3
+        v_tx = v_ix + 1 + v_hv % max(1, v_iw - 2)
+        v_ty = v_iy + 1 + (v_hv // 37) % max(1, v_ih - 2)
+        if v_tx != v_ix + v_iw // 2 and v_ty != v_iy + v_ih // 2 then
+            call tree(v_tx, v_ty)
+        endif
+    endfor v_t
+    call glow(v_ix + v_iw // 2, v_iy + v_ih // 2, "gold", 50)
+    call glow(v_ix + v_iw // 2, v_iy + 1, "gold", 35)
+    call glow(v_ix + v_iw // 2, v_iy + v_ih - 2, "gold", 35)
+}
+
+def blk_pond {
+    call box(v_ix, v_iy, v_iw, v_ih, "green", 22)
+    v_ex = v_ix + v_iw // 2
+    v_ey = v_iy + v_ih // 2
+    draw_ellipse(v_ex, v_ey, v_iw // 2 - 3, v_ih // 2 - 4, blue, max(2, int(42 * v_mul)), true, 0)
+    draw_ellipse(v_ex - 1, v_ey - 1, v_iw // 4, v_ih // 5, ocean_blue, max(2, int(36 * v_mul)), true, 0)
+    call px(v_ex + 2, v_ey, "sky_blue", 50)
+    call px(v_ex - 3, v_ey + 2, "sky_blue", 40)
+    call tree(v_ix + 2, v_iy + 2)
+    call tree(v_ix + v_iw - 3, v_iy + 2)
+    call tree(v_ix + 2, v_iy + v_ih - 3)
+    call tree(v_ix + v_iw - 3, v_iy + v_ih - 3)
+    call tree(v_ex, v_iy + 2)
+    call glow(v_ex, v_iy + v_ih - 2, "gold", 45)
+}
+
+def blk_plaza {
+    call box(v_ix, v_iy, v_iw, v_ih, "light_gray", 26)
+    v_ex = v_ix + v_iw // 2
+    v_ey = v_iy + v_ih // 2
+    draw_circle(v_ex, v_ey, 2, cyan, max(2, int(45 * v_mul)), true)
+    call px(v_ex, v_ey, "white", 70)
+    call tree(v_ix + 1, v_iy + 1)
+    call tree(v_ix + v_iw - 2, v_iy + 1)
+    call tree(v_ix + 1, v_iy + v_ih - 2)
+    call tree(v_ix + v_iw - 2, v_iy + v_ih - 2)
+    call glow(v_ex, v_ey, "cyan", 70)
+    call glow(v_ex - 3, v_ey, "gold", 40)
+    call glow(v_ex + 3, v_ey, "gold", 40)
+}
+
+def blk_parking {
+    call box(v_ix, v_iy, v_iw, v_ih, "gray", 14)
+    # store roof along the top
+    v_rh = max(3, v_ih // 3)
+    call box(v_ix, v_iy, v_iw, v_rh, "light_gray", 40)
+    call box(v_ix + 1, v_iy + 1, v_iw - 2, v_rh - 2, "silver", 50)
+    call glow(v_ix + v_iw // 2, v_iy + v_rh - 1, "red", 60)
+    # stalls with parked cars
+    for v_yy in (v_iy + v_rh + 1, v_iy + v_ih - 2, 3)
+        for v_xx in (v_ix + 1, v_ix + v_iw - 2, 2)
+            v_ha = v_xx
+            v_hb = v_yy
+            v_hc = 77
+            call hash3
+            if v_hv % 100 < 55 then
+                v_r = v_hv % 14
+                if v_r < 4 then
+                    call px(v_xx, v_yy, "white", 55)
+                elseif v_r < 7 then
+                    call px(v_xx, v_yy, "red", 50)
+                elseif v_r < 10 then
+                    call px(v_xx, v_yy, "blue", 55)
+                else
+                    call px(v_xx, v_yy, "silver", 55)
+                endif
+            else
+                call px(v_xx, v_yy, "white", 12)
+            endif
+        endfor v_xx
+        call glow(v_ix + v_iw // 2, v_yy + 1, "gold", 30)
+    endfor v_yy
+}
+
+def blk_houses {
+    call box(v_ix, v_iy, v_iw, v_ih, "green", 16)
+    v_n = 0
+    # houses facing the top and bottom streets
+    for v_xx in (v_ix + 4, v_ix + v_iw - 9, 7)
+        v_n = v_n + 1
+        call house(v_xx, v_iy + 2, 5, 4, v_n)
+        call box(v_xx + 3, v_iy, 1, 2, "gray", 22)
+        call house(v_xx, v_iy + v_ih - 6, 5, 4, v_n + 20)
+        call box(v_xx + 1, v_iy + v_ih - 2, 1, 2, "gray", 22)
+    endfor v_xx
+    # houses facing the left and right streets
+    for v_yy in (v_iy + 8, v_iy + v_ih - 12, 7)
+        v_n = v_n + 1
+        call house(v_ix + 2, v_yy, 4, 5, v_n + 40)
+        call box(v_ix, v_yy + 1, 2, 1, "gray", 22)
+        call house(v_ix + v_iw - 6, v_yy, 4, 5, v_n + 60)
+        call box(v_ix + v_iw - 2, v_yy + 3, 2, 1, "gray", 22)
+    endfor v_yy
+    # backyards: trees and the odd pool
+    for v_t in (0, 5, 1)
+        v_ha = v_bi
+        v_hb = v_bj
+        v_hc = 50 + v_t
+        call hash3
+        v_tx = v_ix + 8 + v_hv % max(1, v_iw - 16)
+        v_ty = v_iy + 8 + (v_hv // 41) % max(1, v_ih - 16)
+        if v_hv % 5 == 0 then
+            call box(v_tx, v_ty, 3, 2, "cyan", 40)
+            call glow(v_tx + 1, v_ty, "cyan", 30)
+            call glow(v_tx + 1, v_ty + 1, "cyan", 22)
+        else
+            call tree(v_tx, v_ty)
+        endif
+    endfor v_t
+}
+
+def blk_school {
+    call box(v_ix, v_iy, v_iw, v_ih, "green", 22)
+    # L-shaped building
+    call box(v_ix + 1, v_iy + 1, v_iw - 2, 5, "tan", 40)
+    call box(v_ix + 1, v_iy + 1, 5, v_ih // 2, "tan", 40)
+    call box(v_ix + 2, v_iy + 3, v_iw - 4, 1, "wood_brown", 45)
+    # running track and field
+    v_ex = v_ix + v_iw // 2 + 2
+    v_ey = v_iy + v_ih // 2 + 4
+    draw_ellipse(v_ex, v_ey, v_iw // 2 - 5, v_ih // 4, salmon, max(2, int(34 * v_mul)), true, 0)
+    draw_ellipse(v_ex, v_ey, v_iw // 2 - 7, v_ih // 4 - 2, green, max(2, int(36 * v_mul)), true, 0)
+    call px(v_ex, v_ey, "white", 40)
+    call glow(v_ix + 3, v_iy + 3, "gold", 50)
+    call glow(v_ix + v_iw - 3, v_iy + 3, "gold", 50)
+}
+
+def blk_stadium {
+    call box(v_ix, v_iy, v_iw, v_ih, "gray", 14)
+    v_ex = v_ix + v_iw // 2
+    v_ey = v_iy + v_ih // 2
+    draw_ellipse(v_ex, v_ey, v_iw // 2 - 1, v_ih // 2 - 1, silver, max(2, int(40 * v_mul)), true, 0)
+    draw_ellipse(v_ex, v_ey, v_iw // 2 - 3, v_ih // 2 - 3, light_gray, max(2, int(30 * v_mul)), true, 0)
+    # the field is floodlit at night
+    if v_cel >= 2 then
+        draw_rectangle(v_ex - v_iw // 4, v_ey - v_ih // 4, v_iw // 2, v_ih // 2, green, 62, true)
+        plot(v_ex - v_iw // 2 + 2, v_ey - v_ih // 2 + 2, white, 100)
+        plot(v_ex + v_iw // 2 - 2, v_ey - v_ih // 2 + 2, white, 100)
+        plot(v_ex - v_iw // 2 + 2, v_ey + v_ih // 2 - 2, white, 100)
+        plot(v_ex + v_iw // 2 - 2, v_ey + v_ih // 2 - 2, white, 100)
+    else
+        call box(v_ex - v_iw // 4, v_ey - v_ih // 4, v_iw // 2, v_ih // 2, "green", 45)
+    endif
+    call px(v_ex, v_ey - v_ih // 4, "white", 50)
+    call px(v_ex, v_ey + v_ih // 4 - 1, "white", 50)
+    call px(v_ex, v_ey, "white", 50)
+}
+
+def draw_blocks {
+    for v_bj in (0, v_nh - 1, 1)
+        v_y0 = v_hy[v_bj] + v_hn[v_bj] + 1
+        if v_bj == v_nh - 1 then
+            v_y1 = 128 - v_hn[0] - 1
+        else
+            v_y1 = v_hy[v_bj + 1] - v_hn[v_bj + 1] - 1
+        endif
+        for v_bi in (0, v_nv - 1, 1)
+            v_x0 = v_vx[v_bi] + v_vn[v_bi] + 1
+            if v_bi == v_nv - 1 then
+                v_x1 = 128 - v_vn[0] - 1
+            else
+                v_x1 = v_vx[v_bi + 1] - v_vn[v_bi + 1] - 1
+            endif
+            # sidewalk ring
+            call box(v_x0, v_y0, v_x1 - v_x0 + 1, v_y1 - v_y0 + 1, "light_gray", 20)
+            v_ix = v_x0 + 1
+            v_iy = v_y0 + 1
+            v_iw = v_x1 - v_x0 - 1
+            v_ih = v_y1 - v_y0 - 1
+            v_kind = v_bkind[v_bj * 8 + v_bi]
+            if v_kind == 0 then
+                call blk_offices
+            elseif v_kind == 1 then
+                call blk_park
+            elseif v_kind == 2 then
+                call blk_houses
+            elseif v_kind == 3 then
+                call blk_school
+            elseif v_kind == 4 then
+                call blk_pond
+            elseif v_kind == 5 then
+                call blk_parking
+            elseif v_kind == 6 then
+                call blk_plaza
+            else
+                call blk_stadium
+            endif
+            # street lights along the sidewalks
+            if v_cel >= 2 then
+                v_sl = 40
+                if v_cel == 3 then
+                    v_sl = 65
+                endif
+                for v_p in (v_x0 + 2, v_x1 - 2, 4)
+                    plot(v_p, v_y0, gold, v_sl)
+                    plot(v_p, v_y1, gold, v_sl)
+                endfor v_p
+                for v_p in (v_y0 + 2, v_y1 - 2, 4)
+                    plot(v_x0, v_p, gold, v_sl)
+                    plot(v_x1, v_p, gold, v_sl)
+                endfor v_p
+            endif
+        endfor v_bi
+    endfor v_bj
+}
+
+def draw_city {
+    v_mul = v_cmul[v_cel]
+    call draw_roads
+    call draw_blocks
+}
+
+v_mi = 0
+call load_map
+define_sprite(city0, 128, 128)
+    for v_cel in (0, 3, 1)
+        sprite_cel(v_cel)
+        call draw_city
+    endfor v_cel
+endsprite
+v_mi = 1
+call load_map
+define_sprite(city1, 128, 128)
+    for v_cel in (0, 3, 1)
+        sprite_cel(v_cel)
+        call draw_city
+    endfor v_cel
+endsprite
+v_mi = 2
+call load_map
+define_sprite(city2, 128, 128)
+    for v_cel in (0, 3, 1)
+        sprite_cel(v_cel)
+        call draw_city
+    endfor v_cel
+endsprite
+
+# ---------------------------------------------------------------------------
+# Cars
+# ---------------------------------------------------------------------------
+create_array(v_cst, 320)     # 0 free, 1 driving, 2 crashed
+create_array(v_ch, 320)      # heading
+create_array(v_cr, 320)      # road index (H road if heading E/W, V road if N/S)
+create_array(v_ck, 320)      # lane, 1 = next to the centre line
+create_array(v_cx, 320)      # head pixel
+create_array(v_cy, 320)
+create_array(v_ctx, 320)     # tail pixel
+create_array(v_cty, 320)
+create_array(v_cspd, 320)
+create_array(v_cacc, 320)
+create_array(v_cvm, 320)     # cruising speed (px / frame)
+create_array(v_ccol, 320)
+create_array(v_cnx, 320)     # next crossing road
+create_array(v_cstop, 320)   # stop-line coordinate for it
+create_array(v_cgo, 320)     # 1 = cleared to cross it
+create_array(v_cdec, 320)    # 1 = turn already decided for it
+create_array(v_cturn, 320)   # 1 = turn pending
+create_array(v_cth, 320)     # turn: new heading, road, lane, and where to turn
+create_array(v_ctr, 320)
+create_array(v_ctk, 320)
+create_array(v_ctat, 320)
+create_array(v_cstopc, 320)  # frames held at a stop sign
+create_array(v_cwait, 320)   # frames stuck (not counting lights)
+create_array(v_clife, 320)   # frames until the driver parks
+create_array(v_crun, 320)    # > 0 while running a red light
+create_array(v_cbrake, 320)
+create_array(v_cq, 320)      # 1 = waiting at, or queued behind, a light or stop sign
+
+# v_lh, v_lr, v_lk -> v_lat (lateral coordinate of that lane)
+def lane_coord {
+    if v_lh % 2 == 0 then
+        v_lat = (v_hy[v_lr] + v_hs[v_lh] * v_lk) % v_W
+    else
+        v_lat = (v_vx[v_lr] + v_hs[v_lh] * v_lk) % v_W
+    endif
+}
+
+# v_ox, v_oy -> v_on (1 if on or next to the screen)
+def onscreen {
+    v_on = 0
+    if (v_ox - v_cxi + 3) % v_W < 70 and (v_oy - v_cyi + 3) % v_W < 70 then
+        v_on = 1
+    endif
+}
+
+# car v_c -> next crossing road v_cnx and its stop line v_cstop
+def find_next {
+    v_fh = v_ch[v_c]
+    v_best = 999
+    if v_fh % 2 == 0 then
+        v_fp = v_cx[v_c]
+        v_fd = v_hdx[v_fh]
+        for v_fi in (0, v_nv - 1, 1)
+            v_fs = (v_vx[v_fi] - v_fd * (v_vn[v_fi] + 2)) % v_W
+            v_fdist = ((v_fs - v_fp) * v_fd) % v_W
+            if v_fdist < v_best then
+                v_best = v_fdist
+                v_cnx[v_c] = v_fi
+                v_cstop[v_c] = v_fs
+            endif
+        endfor v_fi
+    else
+        v_fp = v_cy[v_c]
+        v_fd = v_hdy[v_fh]
+        for v_fi in (0, v_nh - 1, 1)
+            v_fs = (v_hy[v_fi] - v_fd * (v_hn[v_fi] + 2)) % v_W
+            v_fdist = ((v_fs - v_fp) * v_fd) % v_W
+            if v_fdist < v_best then
+                v_best = v_fdist
+                v_cnx[v_c] = v_fi
+                v_cstop[v_c] = v_fs
+            endif
+        endfor v_fi
+    endif
+    v_cgo[v_c] = 0
+    v_cdec[v_c] = 0
+    v_cstopc[v_c] = 0
+}
+
+def free_car {
+    v_i1 = v_cy[v_c] * v_W + v_cx[v_c]
+    if v_occ[v_i1] == v_c + 1 then
+        v_occ[v_i1] = 0
+    endif
+    v_i1 = v_cty[v_c] * v_W + v_ctx[v_c]
+    if v_occ[v_i1] == v_c + 1 then
+        v_occ[v_i1] = 0
+    endif
+    v_cst[v_c] = 0
+    v_cturn[v_c] = 0
+    v_crun[v_c] = 0
+    v_active = v_active - 1
+}
+
+# Puts a new car in slot v_c somewhere mid-block. v_spawn_any = 1 allows it
+# on screen (used to fill the city at the start).
+def spawn {
+    v_ok = 0
+    for v_try in (1, 10, 1)
+        if v_ok == 0 then
+            v_sh = random(0, 3, 0)
+            if v_sh % 2 == 0 then
+                v_sr = random(0, v_nh - 1, 0)
+                v_sn = v_hn[v_sr]
+            else
+                v_sr = random(0, v_nv - 1, 0)
+                v_sn = v_vn[v_sr]
+            endif
+            v_sk = random(1, v_sn, 0)
+            v_lh = v_sh
+            v_lr = v_sr
+            v_lk = v_sk
+            call lane_coord
+            v_sp = random(0, 127, 0)
+            v_sdx = v_hdx[v_sh]
+            v_sdy = v_hdy[v_sh]
+            if v_sh % 2 == 0 then
+                v_hx = v_sp
+                v_hyy = v_lat
+                v_zok = v_zonex[v_sp] + v_zonex[(v_sp - v_sdx) % v_W]
+            else
+                v_hx = v_lat
+                v_hyy = v_sp
+                v_zok = v_zoney[v_sp] + v_zoney[(v_sp - v_sdy) % v_W]
+            endif
+            v_tx = (v_hx - v_sdx) % v_W
+            v_ty = (v_hyy - v_sdy) % v_W
+            if v_zok == 0 then
+                v_fr = v_occ[v_hyy * v_W + v_hx] + v_occ[v_ty * v_W + v_tx]
+                v_fr = v_fr + v_occ[((v_hyy + v_sdy) % v_W) * v_W + (v_hx + v_sdx) % v_W]
+                v_fr = v_fr + v_occ[((v_ty - v_sdy) % v_W) * v_W + (v_tx - v_sdx) % v_W]
+                v_fr = v_fr + v_occ[((v_hyy + 2 * v_sdy) % v_W) * v_W + (v_hx + 2 * v_sdx) % v_W]
+                if v_fr == 0 then
+                    v_on = 0
+                    if v_spawn_any == 0 then
+                        v_ox = v_hx
+                        v_oy = v_hyy
+                        call onscreen
+                    endif
+                    if v_on == 0 then
+                        v_ok = 1
+                    endif
+                endif
+            endif
+        endif
+    endfor v_try
+    if v_ok == 1 then
+        v_cst[v_c] = 1
+        v_ch[v_c] = v_sh
+        v_cr[v_c] = v_sr
+        v_ck[v_c] = v_sk
+        v_cx[v_c] = v_hx
+        v_cy[v_c] = v_hyy
+        v_ctx[v_c] = v_tx
+        v_cty[v_c] = v_ty
+        v_occ[v_hyy * v_W + v_hx] = v_c + 1
+        v_occ[v_ty * v_W + v_tx] = v_c + 1
+        v_cvm[v_c] = random(0.42, 0.72, 2)
+        if v_sn == 2 then
+            v_cvm[v_c] = v_cvm[v_c] + 0.12
+        endif
+        v_cspd[v_c] = v_cvm[v_c] * 0.6
+        v_cacc[v_c] = random(0, 0.9, 2)
+        v_ccol[v_c] = random(0, 13, 0)
+        v_cturn[v_c] = 0
+        v_cwait[v_c] = 0
+        v_crun[v_c] = 0
+        v_cbrake[v_c] = 0
+        v_clife[v_c] = random(500, 4000, 0)
+        call find_next
+        v_active = v_active + 1
+    endif
+}
+
+# v_q -> v_lew, v_lns (0 red, 1 yellow, 2 green, 3 flashing yellow, 4 flashing red)
+def light_state {
+    v_qi = v_q % 8
+    v_qj = v_q // 8
+    v_mv = v_vmaj[v_qi]
+    v_mh = v_hmaj[v_qj]
+    if v_latenight == 1 and v_mv != v_mh then
+        if v_mh == 1 then
+            v_lew = 3
+            v_lns = 4
+        else
+            v_lew = 4
+            v_lns = 3
+        endif
+    else
+        v_gew = v_gbase
+        v_gns = v_gbase
+        if v_mh > v_mv then
+            v_gew = v_gmaj
+            v_gns = v_gmin
+        elseif v_mv > v_mh then
+            v_gew = v_gmin
+            v_gns = v_gmaj
+        endif
+        v_L = v_gew + v_gns + 2 * (v_ylw + v_allr)
+        v_t = (v_frame - v_ioff[v_q]) % v_L
+        v_lew = 0
+        v_lns = 0
+        if v_t < v_gew then
+            v_lew = 2
+        elseif v_t < v_gew + v_ylw then
+            v_lew = 1
+        elseif v_t < v_gew + v_ylw + v_allr then
+            v_lew = 0
+        elseif v_t < v_gew + v_ylw + v_allr + v_gns then
+            v_lns = 2
+        elseif v_t < v_gew + v_gns + 2 * v_ylw + v_allr then
+            v_lns = 1
+        endif
+    endif
+}
+
+# Car v_c is at (or one pixel from) its stop line: may it cross?
+# Sets v_cgo; v_redwait = 1 while it is legitimately waiting.
+def check_go {
+    v_h = v_ch[v_c]
+    if v_h % 2 == 0 then
+        v_q = v_cr[v_c] * 8 + v_cnx[v_c]
+        v_nscar = 0
+        v_xn = v_vn[v_cnx[v_c]]
+    else
+        v_q = v_cnx[v_c] * 8 + v_cr[v_c]
+        v_nscar = 1
+        v_xn = v_hn[v_cnx[v_c]]
+    endif
+    v_ctl = v_ictl[v_q]
+    v_rule = 0
+    if v_ctl == 0 then
+        call light_state
+        v_ls = v_lew
+        if v_nscar == 1 then
+            v_ls = v_lns
+        endif
+        if v_ls == 2 or v_ls == 3 then
+            v_rule = 0
+        elseif v_ls == 4 then
+            v_rule = 1
+        elseif v_ls == 1 and v_ds <= 3 and v_cspd[v_c] > 0.25 then
+            v_rule = 0
+        else
+            v_rule = 2
+        endif
+    elseif v_ctl == 1 then
+        v_rule = 1
+    elseif v_ctl == 2 and v_nscar == 1 then
+        v_rule = 1
+    elseif v_ctl == 3 and v_nscar == 0 then
+        v_rule = 1
+    endif
+    if v_rule == 1 then
+        # stop sign: come to a full stop, wait, then go when the box is clear
+        if v_ds == 0 and v_cspd[v_c] == 0 then
+            v_cstopc[v_c] = v_cstopc[v_c] + 1
+        endif
+        v_rule = 2
+        if v_cstopc[v_c] >= 14 then
+            v_rule = 0
+            v_bx = v_cx[v_c]
+            v_by = v_cy[v_c]
+            for v_k in (1, v_xn * 2 + 2, 1)
+                v_bx = (v_bx + v_hdx[v_h]) % v_W
+                v_by = (v_by + v_hdy[v_h]) % v_W
+                if v_occ[v_by * v_W + v_bx] > 0 then
+                    v_rule = 2
+                endif
+            endfor v_k
+        endif
+    endif
+    if v_rule == 2 then
+        v_redwait = 1
+    else
+        # decide where to go once per intersection
+        if v_cdec[v_c] == 0 then
+            v_cdec[v_c] = 1
+            v_cturn[v_c] = 0
+            if v_h % 2 == 0 then
+                v_myn = v_hn[v_cr[v_c]]
+            else
+                v_myn = v_vn[v_cr[v_c]]
+            endif
+            v_rr = random(0, 99, 0)
+            if v_rr < 18 and v_ck[v_c] == v_myn then
+                v_cturn[v_c] = 1
+                v_cth[v_c] = (v_h + 1) % 4
+                v_ctk[v_c] = v_xn
+            elseif v_rr >= 82 and v_ck[v_c] == 1 then
+                v_cturn[v_c] = 1
+                v_cth[v_c] = (v_h + 3) % 4
+                v_ctk[v_c] = 1
+            endif
+            if v_cturn[v_c] == 1 then
+                v_ctr[v_c] = v_cnx[v_c]
+                v_lh = v_cth[v_c]
+                v_lr = v_ctr[v_c]
+                v_lk = v_ctk[v_c]
+                call lane_coord
+                v_ctat[v_c] = v_lat
+            endif
+        endif
+        # going straight: don't enter the box unless there is room past it
+        if v_cturn[v_c] == 0 then
+            v_ex = (v_cx[v_c] + v_hdx[v_h] * (v_xn * 2 + 3 + v_ds)) % v_W
+            v_ey = (v_cy[v_c] + v_hdy[v_h] * (v_xn * 2 + 3 + v_ds)) % v_W
+            v_o1 = v_occ[v_ey * v_W + v_ex]
+            v_ex = (v_ex + v_hdx[v_h]) % v_W
+            v_ey = (v_ey + v_hdy[v_h]) % v_W
+            v_o2 = v_occ[v_ey * v_W + v_ex]
+            if v_o1 > 0 or v_o2 > 0 then
+                v_rule = 2
+            endif
+        endif
+        if v_rule == 0 then
+            v_cgo[v_c] = 1
+        endif
+    endif
+}
+
+def crash {
+    v_cst[v_c] = 2
+    v_cst[v_blk] = 2
+    v_cspd[v_c] = 0
+    v_cspd[v_blk] = 0
+    v_crun[v_c] = 0
+    v_crun[v_blk] = 0
+    v_acc_on = 1
+    v_acc_age = 0
+    v_acc_a = v_c
+    v_acc_b = v_blk
+    v_ax = v_cx[v_c]
+    v_ay = v_cy[v_c]
+    v_crashes = v_crashes + 1
+}
+
+# One pixel forward for car v_c (v_x, v_y, v_dx, v_dy, v_ds set by car_step)
+def car_move {
+    v_nx = (v_x + v_dx) % v_W
+    v_ny = (v_y + v_dy) % v_W
+    v_ci = v_ny * v_W + v_nx
+    v_o = v_occ[v_ci]
+    if v_cgo[v_c] == 0 and v_ds == 0 then
+        v_a = 0
+    elseif v_o > 0 and v_o != v_c + 1 then
+        v_a = 0
+        v_cspd[v_c] = 0
+        v_blk = v_o - 1
+        if v_cst[v_blk] == 1 and v_ch[v_blk] % 2 != v_h % 2 then
+            if v_crun[v_c] > 0 or v_crun[v_blk] > 0 then
+                if v_acc_on == 0 then
+                    call crash
+                endif
+            endif
+        endif
+    else
+        v_ti = v_cty[v_c] * v_W + v_ctx[v_c]
+        if v_occ[v_ti] == v_c + 1 then
+            v_occ[v_ti] = 0
+        endif
+        v_ctx[v_c] = v_x
+        v_cty[v_c] = v_y
+        v_cx[v_c] = v_nx
+        v_cy[v_c] = v_ny
+        v_occ[v_ci] = v_c + 1
+        if v_ds == 0 then
+            # crossed the stop line: aim at the next intersection
+            call find_next
+        endif
+        if v_cturn[v_c] == 1 then
+            v_np = v_ny
+            if v_h % 2 == 0 then
+                v_np = v_nx
+            endif
+            if v_np == v_ctat[v_c] then
+                v_ch[v_c] = v_cth[v_c]
+                v_cr[v_c] = v_ctr[v_c]
+                v_ck[v_c] = v_ctk[v_c]
+                v_cturn[v_c] = 0
+                call find_next
+            endif
+        endif
+    endif
+}
+
+# Lane change (multi-lane roads) or U-turn for a car that has been stuck.
+def unstick {
+    v_h = v_ch[v_c]
+    if v_h % 2 == 0 then
+        v_myn = v_hn[v_cr[v_c]]
+        v_zz = max(v_zonex[v_cx[v_c]], v_zonex[v_ctx[v_c]])
+    else
+        v_myn = v_vn[v_cr[v_c]]
+        v_zz = max(v_zoney[v_cy[v_c]], v_zoney[v_cty[v_c]])
+    endif
+    if v_zz < 2 and v_cturn[v_c] == 0 and v_cgo[v_c] == 0 then
+        v_nh2 = v_h
+        v_nk = 0
+        if v_myn == 2 then
+            v_nk = 3 - v_ck[v_c]
+        elseif v_cwait[v_c] > 300 then
+            v_nh2 = (v_h + 2) % 4
+            v_nk = 1
+        endif
+        if v_nk > 0 then
+            v_lh = v_nh2
+            v_lr = v_cr[v_c]
+            v_lk = v_nk
+            call lane_coord
+            v_ndx = v_hdx[v_nh2]
+            v_ndy = v_hdy[v_nh2]
+            if v_h % 2 == 0 then
+                v_hx = v_cx[v_c]
+                v_hyy = v_lat
+            else
+                v_hx = v_lat
+                v_hyy = v_cy[v_c]
+            endif
+            v_tx = (v_hx - v_ndx) % v_W
+            v_ty = (v_hyy - v_ndy) % v_W
+            v_fr = v_occ[v_hyy * v_W + v_hx] + v_occ[v_ty * v_W + v_tx]
+            v_fr = v_fr + v_occ[((v_hyy + v_ndy) % v_W) * v_W + (v_hx + v_ndx) % v_W]
+            if v_fr == 0 then
+                v_occ[v_cy[v_c] * v_W + v_cx[v_c]] = 0
+                v_occ[v_cty[v_c] * v_W + v_ctx[v_c]] = 0
+                v_ch[v_c] = v_nh2
+                v_ck[v_c] = v_nk
+                v_cx[v_c] = v_hx
+                v_cy[v_c] = v_hyy
+                v_ctx[v_c] = v_tx
+                v_cty[v_c] = v_ty
+                v_occ[v_hyy * v_W + v_hx] = v_c + 1
+                v_occ[v_ty * v_W + v_tx] = v_c + 1
+                v_cwait[v_c] = 0
+                v_cspd[v_c] = 0.1
+                call find_next
+            endif
+        endif
+    endif
+}
+
+def car_step {
+    v_h = v_ch[v_c]
+    v_dx = v_hdx[v_h]
+    v_dy = v_hdy[v_h]
+    v_x = v_cx[v_c]
+    v_y = v_cy[v_c]
+    if v_h % 2 == 0 then
+        v_ds = ((v_cstop[v_c] - v_x) * v_dx) % v_W
+    else
+        v_ds = ((v_cstop[v_c] - v_y) * v_dy) % v_W
+    endif
+    # free pixels ahead (up to 4)
+    v_gap = 4
+    v_qb = -1
+    v_bx = v_x
+    v_by = v_y
+    for v_g in (1, 4, 1)
+        v_bx = (v_bx + v_dx) % v_W
+        v_by = (v_by + v_dy) % v_W
+        v_o = v_occ[v_by * v_W + v_bx]
+        if v_o > 0 and v_o != v_c + 1 then
+            v_gap = v_g - 1
+            v_qb = v_o - 1
+            # a red-light runner and cross traffic can't stop in time
+            if v_g <= 2 and v_acc_on == 0 then
+                v_blk = v_o - 1
+                if v_cst[v_blk] == 1 and v_ch[v_blk] % 2 != v_h % 2 then
+                    if v_crun[v_c] > 0 or v_crun[v_blk] > 0 then
+                        call crash
+                    endif
+                endif
+            endif
+            break
+        endif
+    endfor v_g
+    if v_cst[v_c] != 1 then
+        v_gap = 0
+    endif
+    v_redwait = 0
+    if v_cgo[v_c] == 0 and v_ds <= 8 then
+        call check_go
+    endif
+    v_tgt = v_cvm[v_c]
+    if v_gap < 4 then
+        v_tgt = min(v_tgt, max(0, v_gap - 1) * 0.16)
+    endif
+    if v_cgo[v_c] == 0 and v_ds <= 8 then
+        v_tgt = min(v_tgt, v_ds * 0.08)
+    endif
+    if v_cturn[v_c] == 1 then
+        v_tgt = min(v_tgt, 0.32)
+    endif
+    if v_crun[v_c] > 0 then
+        v_crun[v_c] = v_crun[v_c] - 1
+        v_tgt = 0.7
+    endif
+    v_s = v_cspd[v_c]
+    v_cbrake[v_c] = 0
+    if v_tgt < v_s then
+        if v_s - v_tgt > 0.05 or v_tgt < 0.05 then
+            v_cbrake[v_c] = 1
+        endif
+        v_s = v_tgt
+    else
+        v_s = min(v_tgt, v_s + 0.02)
+    endif
+    v_cspd[v_c] = v_s
+    v_a = v_cacc[v_c] + v_s
+    if v_a >= 1 then
+        v_a = v_a - 1
+        call car_move
+    endif
+    v_cacc[v_c] = v_a
+    # queued behind someone who is waiting for a light/stop sign?
+    v_cq[v_c] = v_redwait
+    if v_qb >= 0 then
+        if v_cq[v_qb] == 1 and v_cspd[v_qb] == 0 then
+            v_cq[v_c] = 1
+        endif
+    endif
+    if v_cst[v_c] == 1 then
+        if v_cspd[v_c] == 0 and v_cq[v_c] == 0 then
+            v_cwait[v_c] = v_cwait[v_c] + 1
+            if v_cwait[v_c] > 120 and v_cwait[v_c] % 20 == 0 then
+                call unstick
+            endif
+        else
+            v_cwait[v_c] = 0
+        endif
+        v_clife[v_c] = v_clife[v_c] - 1
+        if v_clife[v_c] <= 0 or v_cwait[v_c] > 900 then
+            # park (or give up) - only off screen, unless hopelessly stuck
+            v_ox = v_cx[v_c]
+            v_oy = v_cy[v_c]
+            call onscreen
+            if v_on == 0 or v_cwait[v_c] > 2400 then
+                call free_car
+            endif
+        endif
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Population, accidents, camera, clock
+# ---------------------------------------------------------------------------
+def manage_pop {
+    v_hr = int(v_min // 60) % 24
+    v_fr = (v_min % 60) / 60
+    v_target = v_maxc * (v_dens[v_hr] + (v_dens[(v_hr + 1) % 24] - v_dens[v_hr]) * v_fr)
+    if v_active < v_target then
+        v_c = v_free_ptr
+        v_found = 0
+        for v_k in (0, v_maxc - 1, 1)
+            if v_found == 0 then
+                v_c = (v_c + 1) % v_maxc
+                if v_cst[v_c] == 0 then
+                    v_found = 1
+                endif
+            endif
+        endfor v_k
+        v_free_ptr = v_c
+        if v_found == 1 then
+            call spawn
+        endif
+    elseif v_active > v_target + 4 then
+        # thin traffic out: a random off-screen car parks
+        v_c = random(0, v_maxc - 1, 0)
+        if v_cst[v_c] == 1 then
+            v_clife[v_c] = min(v_clife[v_c], 1)
+        endif
+    endif
+}
+
+# A driver waiting at a red light or stop sign (on screen) gets impatient.
+def pick_runner {
+    v_pick = -1
+    v_bestd = 999
+    for v_c in (0, v_maxc - 1, 1)
+        if v_cst[v_c] == 1 and v_cgo[v_c] == 0 and v_cspd[v_c] == 0 then
+            v_h = v_ch[v_c]
+            if v_h % 2 == 0 then
+                v_ds = ((v_cstop[v_c] - v_cx[v_c]) * v_hdx[v_h]) % v_W
+                v_q = v_cr[v_c] * 8 + v_cnx[v_c]
+            else
+                v_ds = ((v_cstop[v_c] - v_cy[v_c]) * v_hdy[v_h]) % v_W
+                v_q = v_cnx[v_c] * 8 + v_cr[v_c]
+            endif
+            v_psx = (v_cx[v_c] - v_cxi) % v_W
+            v_psy = (v_cy[v_c] - v_cyi) % v_W
+            if v_ds == 0 and v_psx > 6 and v_psx < 58 and v_psy > 10 and v_psy < 54 then
+                v_cand = 1
+                if v_ictl[v_q] == 0 then
+                    call light_state
+                    v_mine = v_lew
+                    v_other = v_lns
+                    if v_h % 2 == 1 then
+                        v_mine = v_lns
+                        v_other = v_lew
+                    endif
+                    if v_mine != 0 or v_other != 2 then
+                        v_cand = 0
+                    endif
+                endif
+                if v_cand == 1 then
+                    v_dd = abs(v_psx - 32) + abs(v_psy - 32)
+                    if v_dd < v_bestd then
+                        v_bestd = v_dd
+                        v_pick = v_c
+                    endif
+                endif
+            endif
+        endif
+    endfor v_c
+    if v_pick >= 0 then
+        v_rcand = v_pick
+        v_rcand_t = 150
+    endif
+}
+
+# The impatient driver goes just as cross traffic is about to reach his path.
+def watch_runner {
+    v_c = v_rcand
+    v_rcand_t = v_rcand_t - 1
+    if v_cst[v_c] != 1 or v_cgo[v_c] == 1 or v_rcand_t <= 0 then
+        v_rcand = -1
+    else
+        v_h = v_ch[v_c]
+        v_xr = v_cnx[v_c]
+        if v_h % 2 == 0 then
+            v_xn = v_vn[v_xr]
+        else
+            v_xn = v_hn[v_xr]
+        endif
+        v_trig = 0
+        for v_side in (1, 3, 2)
+            v_hc = (v_h + v_side) % 4
+            for v_k in (1, v_xn, 1)
+                v_lh = v_hc
+                v_lr = v_xr
+                v_lk = v_k
+                call lane_coord
+                for v_m in (2, 4, 1)
+                    if v_h % 2 == 0 then
+                        v_px = v_lat
+                        v_py = (v_cy[v_c] - v_m * v_hdy[v_hc]) % v_W
+                    else
+                        v_px = (v_cx[v_c] - v_m * v_hdx[v_hc]) % v_W
+                        v_py = v_lat
+                    endif
+                    v_o = v_occ[v_py * v_W + v_px]
+                    if v_o > 0 then
+                        if v_ch[v_o - 1] == v_hc and v_cspd[v_o - 1] > 0.2 then
+                            v_trig = 1
+                        endif
+                    endif
+                endfor v_m
+            endfor v_k
+        endfor v_side
+        if v_trig == 1 then
+            v_crun[v_c] = 30
+            v_cgo[v_c] = 1
+            v_cdec[v_c] = 1
+            v_cturn[v_c] = 0
+            v_cspd[v_c] = 0.5
+            v_rcand = -1
+        endif
+    endif
+}
+
+def accidents {
+    if v_acc_on == 0 then
+        v_acc_t = v_acc_t - 1
+        if v_rcand >= 0 then
+            call watch_runner
+        elseif v_acc_t <= 0 then
+            call pick_runner
+            # if nobody gets hit, someone else tries a little later
+            v_acc_t = random(150, 300, 0)
+        endif
+    else
+        v_acc_age = v_acc_age + 1
+        if v_acc_age == 1 then
+            v_acc_t = random(900, 1500, 0)
+        endif
+        if v_acc_age >= 520 then
+            # tow trucks are done: the road reopens
+            v_c = v_acc_a
+            if v_cst[v_c] == 2 then
+                call free_car
+            endif
+            v_c = v_acc_b
+            if v_cst[v_c] == 2 then
+                call free_car
+            endif
+            v_acc_on = 0
+        endif
+    endif
+}
+
+# Camera: hold on a view for v_HOLD frames, then glide (eased) to another
+# spot centred near an intersection. An accident interrupts: the camera
+# glides to the crash and stays until it is cleared.
+#   v_cam_mode 0 = holding, 1 = gliding
+def cam_glide_to {
+    # target v_ttx, v_tty -> start a glide from the current position
+    v_cam_sx = v_camx
+    v_cam_sy = v_camy
+    v_cam_dx = ((v_ttx - v_camx + 64) % v_W) - 64
+    v_cam_dy = ((v_tty - v_camy + 64) % v_W) - 64
+    v_cam_len = sqrt(v_cam_dx * v_cam_dx + v_cam_dy * v_cam_dy)
+    v_cam_T = int(max(60, min(150, v_cam_len * 2.6)))
+    v_cam_t = 0
+    v_cam_mode = 1
+}
+
+def cam_pick_view {
+    # a random intersection at least ~28 px from here, slightly off-centre
+    v_tries = 0
+    v_cam_len = 0
+    while v_cam_len < 28 and v_tries < 12 then
+        v_i = random(0, v_nv - 1, 0)
+        v_j = random(0, v_nh - 1, 0)
+        v_ttx = (v_vx[v_i] - 32 + random(-10, 10, 0)) % v_W
+        v_tty = (v_hy[v_j] - 32 + random(-10, 10, 0)) % v_W
+        v_ex = ((v_ttx - v_camx + 64) % v_W) - 64
+        v_ey = ((v_tty - v_camy + 64) % v_W) - 64
+        v_cam_len = sqrt(v_ex * v_ex + v_ey * v_ey)
+        v_tries = v_tries + 1
+    endwhile
+    call cam_glide_to
+}
+
+def update_cam {
+    if v_acc_on == 1 and v_cam_acc == 0 then
+        # new crash: go look at it
+        v_cam_acc = 1
+        v_ttx = (v_ax - 32) % v_W
+        v_tty = (v_ay - 36) % v_W
+        call cam_glide_to
+    endif
+    if v_cam_mode == 1 then
+        v_cam_t = v_cam_t + 1
+        v_u = v_cam_t / v_cam_T
+        # smoothstep ease in / ease out
+        v_e = v_u * v_u * (3 - 2 * v_u)
+        v_camx = v_cam_sx + v_cam_dx * v_e
+        v_camy = v_cam_sy + v_cam_dy * v_e
+        if v_cam_t >= v_cam_T then
+            v_cam_mode = 0
+            v_cam_hold = v_HOLD
+        endif
+    else
+        if v_acc_on == 1 then
+            # stay on the wreck until it is cleared
+            v_cam_hold = max(v_cam_hold, 120)
+        else
+            v_cam_acc = 0
+            v_cam_hold = v_cam_hold - 1
+            if v_cam_hold <= 0 then
+                call cam_pick_view
+            endif
+        endif
+    endif
+    v_camx = v_camx % v_W
+    v_camy = v_camy % v_W
+    v_cxi = int(v_camx + 0.5) % v_W
+    v_cyi = int(v_camy + 0.5) % v_W
+}
+
+def update_clock {
+    v_min = v_min + 1 / v_FPM
+    v_hr = int(v_min // 60) % 24
+    v_mm = int(v_min % 60)
+    v_mday = int(v_min) % 1440
+    # light level -> background cel
+    if v_mday < 345 then
+        v_cel = 3
+    elseif v_mday < 390 then
+        v_cel = 2
+    elseif v_mday < 435 then
+        v_cel = 1
+    elseif v_mday < 1065 then
+        v_cel = 0
+    elseif v_mday < 1125 then
+        v_cel = 1
+    elseif v_mday < 1185 then
+        v_cel = 2
+    else
+        v_cel = 3
+    endif
+    # signal timing by time of day (frames)
+    v_rush = 0
+    if (v_hr >= 7 and v_hr < 10) or (v_hr >= 16 and v_hr < 19) then
+        v_rush = 1
+    endif
+    v_latenight = 0
+    if v_hr >= 23 or v_hr < 5 then
+        v_latenight = 1
+    endif
+    v_gbase = 150
+    v_ylw = 36
+    v_allr = 12
+    v_gmaj = 180
+    v_gmin = 120
+    if v_rush == 1 then
+        v_gmaj = 230
+        v_gmin = 100
+    endif
+    v_h12 = v_hr % 12
+    if v_h12 == 0 then
+        v_h12 = 12
+    endif
+    v_ampm = "AM"
+    if v_hr >= 12 then
+        v_ampm = "PM"
+    endif
+    v_clock = int(v_h12) & ":" & int(v_mm // 10) & int(v_mm % 10) & " " & v_ampm
+    v_clockw = 29
+    if v_h12 >= 10 then
+        v_clockw = 33
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Drawing
+# ---------------------------------------------------------------------------
+def draw_signals {
+    v_blink = (v_frame // 12) % 2
+    for v_j in (0, v_nh - 1, 1)
+        v_sy = (v_hy[v_j] - v_cyi + 6) % v_W - 6
+        if v_sy < 70 then
+            for v_i in (0, v_nv - 1, 1)
+                v_sx = (v_vx[v_i] - v_cxi + 6) % v_W - 6
+                if v_sx < 70 then
+                    v_q = v_j * 8 + v_i
+                    v_ctl = v_ictl[v_q]
+                    v_a = v_vn[v_i] + 1
+                    v_b = v_hn[v_j] + 1
+                    if v_ctl == 0 then
+                        call light_state
+                        v_k = v_lns
+                        call sig_color
+                        mplot(v_sx - v_a, v_sy - v_b, v_scol, v_sin)
+                        mplot(v_sx + v_a, v_sy + v_b, v_scol, v_sin)
+                        v_k = v_lew
+                        call sig_color
+                        mplot(v_sx - v_a, v_sy + v_b, v_scol, v_sin)
+                        mplot(v_sx + v_a, v_sy - v_b, v_scol, v_sin)
+                    else
+                        if v_ctl == 1 or v_ctl == 2 then
+                            mplot(v_sx - v_a, v_sy - v_b, red, 45)
+                            mplot(v_sx + v_a, v_sy + v_b, red, 45)
+                        endif
+                        if v_ctl == 1 or v_ctl == 3 then
+                            mplot(v_sx - v_a, v_sy + v_b, red, 45)
+                            mplot(v_sx + v_a, v_sy - v_b, red, 45)
+                        endif
+                    endif
+                endif
+            endfor v_i
+        endif
+    endfor v_j
+}
+
+# v_k signal state -> v_scol, v_sin
+def sig_color {
+    v_sin = 75
+    if v_k == 2 then
+        v_scol = "lime"
+    elseif v_k == 1 then
+        v_scol = "yellow"
+    elseif v_k == 0 then
+        v_scol = "red"
+    elseif v_k == 3 then
+        v_scol = "yellow"
+        if v_blink == 1 then
+            v_sin = 10
+        endif
+    else
+        v_scol = "red"
+        if v_blink == 1 then
+            v_sin = 10
+        endif
+    endif
+}
+
+def draw_cars {
+    v_night = 0
+    if v_cel >= 2 then
+        v_night = 1
+    endif
+    # headlight beams first, so cars draw over them
+    if v_cel == 3 then
+        for v_c in (0, v_maxc - 1, 1)
+            if v_cst[v_c] == 1 then
+                v_h = v_ch[v_c]
+                v_sx = (v_cx[v_c] + v_hdx[v_h] - v_cxi) % v_W
+                v_sy = (v_cy[v_c] + v_hdy[v_h] - v_cyi) % v_W
+                mplot(v_sx, v_sy, gold, 16)
+            endif
+        endfor v_c
+    endif
+    v_hz = (v_frame // 8) % 2
+    for v_c in (0, v_maxc - 1, 1)
+        if v_cst[v_c] > 0 then
+            v_sx = (v_cx[v_c] - v_cxi) % v_W
+            v_sy = (v_cy[v_c] - v_cyi) % v_W
+            v_tx = (v_ctx[v_c] - v_cxi) % v_W
+            v_ty = (v_cty[v_c] - v_cyi) % v_W
+            if v_cst[v_c] == 2 then
+                if v_hz == 0 then
+                    mplot(v_sx, v_sy, orange, 100)
+                    mplot(v_tx, v_ty, orange, 100)
+                else
+                    mplot(v_sx, v_sy, v_pal[v_ccol[v_c]], 50)
+                    mplot(v_tx, v_ty, v_pal[v_ccol[v_c]], 50)
+                endif
+            elseif v_night == 1 then
+                mplot(v_sx, v_sy, white, 95)
+                if v_cbrake[v_c] == 1 or v_cspd[v_c] == 0 then
+                    mplot(v_tx, v_ty, red, 100)
+                else
+                    mplot(v_tx, v_ty, red, 45)
+                endif
+            elseif v_cel == 1 then
+                mplot(v_sx, v_sy, v_pal[v_ccol[v_c]], 80)
+                mplot(v_tx, v_ty, v_pal[v_ccol[v_c]], 70)
+            else
+                mplot(v_sx, v_sy, v_pal[v_ccol[v_c]], 95)
+                mplot(v_tx, v_ty, v_pal[v_ccol[v_c]], 85)
+            endif
+        endif
+    endfor v_c
+}
+
+# impact flash, debris, police car, ambulance and tow truck at the crash
+def draw_accident {
+    if v_acc_on == 1 then
+        v_sx = (v_ax - v_cxi) % v_W
+        v_sy = (v_ay - v_cyi) % v_W
+        if v_acc_age < 30 then
+            # impact: an expanding ring of light and sparks
+            draw_circle(v_sx, v_sy, 1 + v_acc_age // 5, orange, max(1, 90 - v_acc_age * 3), false)
+            for v_k in (0, 3, 1)
+                mplot(v_sx + random(-2, 2, 0), v_sy + random(-2, 2, 0), yellow, 100)
+                mplot(v_sx + random(-1, 1, 0), v_sy + random(-1, 1, 0), white, 100)
+            endfor v_k
+        endif
+        # glass and debris on the road
+        mplot(v_sx + 1, v_sy + 1, white, 45)
+        mplot(v_sx - 1, v_sy + 2, silver, 40)
+        mplot(v_sx + 2, v_sy - 1, white, 35)
+        v_fl = (v_frame // 4) % 2
+        if v_acc_age >= 90 then
+            # police car, light bar alternating red / blue
+            v_px = v_sx + 3
+            v_py = v_sy - 3
+            if v_fl == 0 then
+                mplot(v_px, v_py, red, 100)
+                mplot(v_px + 1, v_py, blue, 40)
+                mplot(v_px - 1, v_py, red, 35)
+                mplot(v_px, v_py - 1, red, 30)
+                mplot(v_px, v_py + 1, red, 30)
+            else
+                mplot(v_px, v_py, red, 40)
+                mplot(v_px + 1, v_py, blue, 100)
+                mplot(v_px + 2, v_py, blue, 40)
+                mplot(v_px + 1, v_py - 1, blue, 35)
+                mplot(v_px + 1, v_py + 1, blue, 35)
+            endif
+        endif
+        if v_acc_age >= 170 and v_acc_age < 440 then
+            # ambulance
+            v_px = v_sx - 4
+            v_py = v_sy + 3
+            mplot(v_px, v_py, white, 100)
+            if v_fl == 0 then
+                mplot(v_px + 1, v_py, red, 100)
+                mplot(v_px + 1, v_py - 1, red, 35)
+                mplot(v_px + 2, v_py, red, 35)
+            else
+                mplot(v_px + 1, v_py, white, 70)
+            endif
+        endif
+        if v_acc_age >= 400 then
+            # tow truck with an amber beacon
+            v_px = v_sx - 3
+            v_py = v_sy - 2
+            mplot(v_px, v_py, yellow, 70)
+            mplot(v_px - 1, v_py, orange, 60)
+            if (v_frame // 6) % 2 == 0 then
+                mplot(v_px, v_py - 1, orange, 100)
+                mplot(v_px + 1, v_py - 1, orange, 30)
+                mplot(v_px - 1, v_py - 1, orange, 30)
+            endif
+        endif
+    endif
+}
+
+def draw_hud {
+    set_layer(20)
+    draw_rectangle(0, 0, v_clockw, 7, black, 100, true)
+    v_ccol2 = "white"
+    if v_cel == 3 then
+        v_ccol2 = "sky_blue"
+    endif
+    draw_text(1, 1, v_clock, tiny64_font, 5, v_ccol2, 100)
+    if v_acc_on == 1 then
+        if (v_frame // 10) % 3 != 0 then
+            draw_rectangle(0, 57, 33, 7, black, 100, true)
+            draw_text(1, 58, "ACCIDENT", tiny64_font, 5, red, 100)
+        endif
+    elseif v_title_t > 0 then
+        draw_rectangle(0, 57, v_namew, 7, black, 100, true)
+        draw_text(1, 58, v_map_name, tiny64_font, 5, yellow, 100)
+    elseif v_rush == 1 then
+        draw_rectangle(0, 57, 37, 7, black, 100, true)
+        draw_text(1, 58, "RUSH HOUR", tiny64_font, 5, orange, 100)
+    elseif v_latenight == 1 then
+        draw_rectangle(0, 57, 33, 7, black, 100, true)
+        draw_text(1, 58, "FLASHING", tiny64_font, 5, yellow, 60)
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Scenes
+# ---------------------------------------------------------------------------
+def start_city {
+    call load_map
+    for v_i in (0, 16383, 1)
+        v_occ[v_i] = 0
+    endfor v_i
+    for v_c in (0, v_MAXC - 1, 1)
+        v_cst[v_c] = 0
+    endfor v_c
+    v_active = 0
+    v_acc_on = 0
+    v_acc_t = random(500, 900, 0)
+    v_rcand = -1
+    v_free_ptr = 0
+    v_min = v_START_MIN
+    v_frame = 0
+    call update_clock
+    v_i = random(0, v_nv - 1, 0)
+    v_j = random(0, v_nh - 1, 0)
+    v_camx = (v_vx[v_i] - 32 + random(-10, 10, 0)) % v_W
+    v_camy = (v_hy[v_j] - 32 + random(-10, 10, 0)) % v_W
+    v_cam_mode = 0
+    v_cam_hold = v_HOLD
+    v_cam_acc = 0
+    v_cxi = int(v_camx)
+    v_cyi = int(v_camy)
+    # fill the streets for the current hour
+    v_spawn_any = 1
+    v_hr = int(v_min // 60) % 24
+    v_n0 = int(v_maxc * v_dens[v_hr])
+    for v_c in (0, v_n0, 1)
+        call spawn
+    endfor v_c
+    v_spawn_any = 0
+    v_title_t = 150
+    v_namew = 4 * 8 + 1
+    if v_mi == 1 then
+        v_namew = 4 * 7 + 1
+    elseif v_mi == 2 then
+        v_namew = 4 * 7 + 3
+    endif
+}
+
+def title_card {
+    clear()
+    hide_background
+    for v_f in (0, 89, 1)
+        begin_frame
+            draw_text(32, 14, "TRAFFIC", tiny64_font, 5, white, 70, NORMAL, CENTER)
+            draw_text(32, 22, "CITY", tiny64_font, 5, white, 70, NORMAL, CENTER)
+            draw_line(12, 31, 51, 31, gray, 40)
+            draw_text(32, 36, v_map_name, tiny64_font, 5, yellow, 100, NORMAL, CENTER)
+            draw_text(32, 46, "5:00 AM", tiny64_font, 5, sky_blue, 80, NORMAL, CENTER)
+            # a little car crossing under the title
+            mplot(10 + v_f // 2, 56, white, 100)
+            mplot(9 + v_f // 2, 56, red, 70)
+            mplot(11 + v_f // 2, 56, gold, 25)
+        end_frame
+    endfor v_f
+}
+
+def run_city {
+    if v_mi == 0 then
+        set_background(city0, 0, v_cel)
+    elseif v_mi == 1 then
+        set_background(city1, 0, v_cel)
+    else
+        set_background(city2, 0, v_cel)
+    endif
+    while v_min < v_START_MIN + 1440 then
+        call update_clock
+        call update_cam
+        for v_c in (0, v_maxc - 1, 1)
+            if v_cst[v_c] == 1 then
+                call car_step
+            endif
+        endfor v_c
+        if v_frame % 2 == 0 then
+            call manage_pop
+        endif
+        call accidents
+        if v_title_t > 0 then
+            v_title_t = v_title_t - 1
+        endif
+        begin_frame
+            set_background_offset(v_cxi, v_cyi, 0, v_cel)
+            call draw_signals
+            call draw_cars
+            call draw_accident
+            call draw_hud
+        end_frame
+        v_frame = v_frame + 1
+    endwhile
+}
+
+v_crashes = 0
+v_mi = 0
+while true then
+    call load_map
+    call title_card
+    call start_city
+    call run_city
+    v_mi = (v_mi + 1) % 3
+endwhile

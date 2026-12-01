@@ -192,7 +192,6 @@ for v_sequence in (1, 500, 1)
             show_sprite(ball7, v_x2, v_y2)
         endif
         end_frame
-        rest(0.01)
     endfor v_t
     
     # Pause between sequences

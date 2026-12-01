@@ -1,0 +1,446 @@
+# ===========================================================================
+# PENDULUM RING - a circular pendulum wave seen from above (64x64)
+#   ./run interactive -- main/Pendulum_Ring.pix
+#
+# 60 pendulums hang in a ring around a centre platform. Seen from above each
+# bob is a dot. Each is held out by its own electromagnet, then released.
+# Every pendulum has its own string length, so its own frequency; their
+# phases drift apart and back together, so the ring blooms into spirals,
+# petals and counter-rotating helices, then lines up again.
+#
+# Each sequence picks:
+#   - how the string lengths are laid out around the ring (frequency pattern)
+#   - how the magnets let go (all at once, a sweep, a ripple, one by one)
+#   - which way the bobs swing (in/out, along the ring, or in small orbits)
+#   - how the dots are coloured (rainbow, heat, groups, speed)
+# A sequence lasts one full "sync cycle" (12-60 s). Then the magnets switch
+# back on, catch the bobs and the next sequence starts.
+#
+# Frequencies are (v_base + k) / v_cycle Hz with integer k, so pendulums
+# released together come back in line at the end of the cycle, just like a
+# real pendulum wave.
+# ===========================================================================
+
+fps(30)
+
+v_N = 60             # pendulums
+v_CX = 31.5          # ring centre
+v_CY = 31.5
+v_R = 20             # rest radius of the ring
+v_AR = 7             # radial swing amplitude (px)
+v_AT = 5             # sideways swing amplitude (px, along the ring)
+v_HOLDF = 50         # frames the magnets hold before a sequence
+v_CATCHF = 60        # frames to catch the bobs back
+
+create_array(v_cth, 60)      # cos / sin of each pendulum's angle
+create_array(v_sth, 60)
+create_array(v_th, 60)
+create_array(v_k, 60)        # frequency step
+create_array(v_w, 60)        # angular frequency (rad / s)
+create_array(v_tr, 60)       # release time (s)
+create_array(v_hue, 60)      # base hue
+create_array(v_dr, 60)       # current radial / sideways displacement
+create_array(v_dt, 60)
+create_array(v_cr0, 60)      # displacement when the catch began
+create_array(v_ct0, 60)
+create_array(v_x1, 60)       # trail: last two drawn positions
+create_array(v_y1, 60)
+create_array(v_x2, 60)
+create_array(v_y2, 60)
+create_array(v_spd, 60)
+
+for v_i in (0, v_N - 1, 1)
+    v_th[v_i] = v_i * 2 * 3.14159265 / v_N - 3.14159265 / 2
+    v_cth[v_i] = cos(v_th[v_i])
+    v_sth[v_i] = sin(v_th[v_i])
+endfor v_i
+
+# ---------------------------------------------------------------------------
+# Centre platform (background)
+# ---------------------------------------------------------------------------
+define_sprite(deck, 64, 64)
+    sprite_cel(0)
+    # faint guide marks where each bob hangs at rest
+    for v_i in (0, 59, 1)
+        plot(int(v_CX + v_R * v_cth[v_i] + 0.5), int(v_CY + v_R * v_sth[v_i] + 0.5), gray, 7)
+    endfor v_i
+    # the platform
+    draw_circle(32, 32, 9, gray, 14, true)
+    draw_circle(32, 32, 9, light_gray, 30, false)
+    draw_circle(32, 32, 6, silver, 12, false)
+    draw_circle(32, 32, 3, gray, 25, true)
+    for v_i in (0, 7, 1)
+        v_a = v_i * 3.14159265 / 4
+        plot(int(32 + 8 * cos(v_a) + 0.5), int(32 + 8 * sin(v_a) + 0.5), white, 35)
+    endfor v_i
+endsprite
+
+# ---------------------------------------------------------------------------
+# Sequences
+# ---------------------------------------------------------------------------
+#   v_swing: 0 radial (in / out), 1 sideways (along the ring), 2 orbit
+#   v_cmode: 0 rainbow, 1 rainbow turning, 2 heat (in blue, out red),
+#            3 hue per string length, 4 speed (white), 5 groups
+def tri {
+    # v_tj in 0..v_tp -> distance to the nearest end (a triangle wave)
+    v_tv = min(v_tj, v_tp - v_tj)
+}
+
+def setup_seq {
+    v_swing = 0
+    v_at = v_AT
+    v_cmode = 0
+    v_base = 24
+    v_cycle = 48
+    for v_i in (0, v_N - 1, 1)
+        v_k[v_i] = 0
+        v_tr[v_i] = 0
+    endfor v_i
+    if v_seq == 0 then
+        v_name = "BREATHE"
+        v_base = 12
+        v_cycle = 12
+        v_cmode = 1
+    elseif v_seq == 1 then
+        v_name = "SPIRAL"
+        v_base = 24
+        v_cycle = 60
+        for v_i in (0, v_N - 1, 1)
+            v_k[v_i] = v_i
+        endfor v_i
+    elseif v_seq == 2 then
+        v_name = "TWIN WAVE"
+        v_base = 30
+        v_cycle = 48
+        v_cmode = 2
+        for v_i in (0, v_N - 1, 1)
+            v_k[v_i] = min(v_i, v_N - v_i)
+        endfor v_i
+    elseif v_seq == 3 then
+        v_name = "FLOWER"
+        v_base = 24
+        v_cycle = 36
+        v_cmode = 3
+        for v_i in (0, v_N - 1, 1)
+            v_tj = v_i % 10
+            v_tp = 10
+            call tri
+            v_k[v_i] = v_tv * 2
+        endfor v_i
+    elseif v_seq == 4 then
+        v_name = "HELIX"
+        v_base = 26
+        v_cycle = 48
+        v_cmode = 5
+        for v_i in (0, v_N - 1, 1)
+            if v_i % 2 == 0 then
+                v_k[v_i] = v_i // 2
+                v_hue[v_i] = 52
+            else
+                v_k[v_i] = 29 - (v_i - 1) // 2
+                v_hue[v_i] = 84
+            endif
+        endfor v_i
+    elseif v_seq == 5 then
+        v_name = "CAROUSEL"
+        v_base = 20
+        v_cycle = 24
+        v_cmode = 4
+        # all strings equal; the magnets let go in a sweep so the phase lag
+        # wraps the ring three times -> a three-lobed wave that keeps turning
+        for v_i in (0, v_N - 1, 1)
+            v_tr[v_i] = 3 * v_i / v_N / (v_base / v_cycle)
+        endfor v_i
+    elseif v_seq == 6 then
+        v_name = "RIPPLE"
+        v_base = 30
+        v_cycle = 48
+        v_cmode = 2
+        for v_i in (0, v_N - 1, 1)
+            v_k[v_i] = min(v_i, v_N - v_i)
+            v_tr[v_i] = min(v_i, v_N - v_i) * 0.08
+        endfor v_i
+    elseif v_seq == 7 then
+        v_name = "DENSITY"
+        v_base = 24
+        v_cycle = 60
+        v_swing = 1
+        # big sideways swings: neighbours overtake each other, so bobs bunch
+        # into dense knots and open gaps that chase around the ring
+        v_at = 9
+        for v_i in (0, v_N - 1, 1)
+            v_k[v_i] = v_i
+        endfor v_i
+    elseif v_seq == 8 then
+        v_name = "ORBITS"
+        v_base = 24
+        v_cycle = 48
+        v_swing = 2
+        v_cmode = 1
+        for v_i in (0, v_N - 1, 1)
+            v_k[v_i] = min(v_i, v_N - v_i)
+        endfor v_i
+    elseif v_seq == 9 then
+        v_name = "CROWN"
+        v_base = 25
+        v_cycle = 40
+        v_cmode = 5
+        for v_i in (0, v_N - 1, 1)
+            v_k[v_i] = (v_i % 4) * 5
+            v_hue[v_i] = (v_i % 4) * 25
+        endfor v_i
+    else
+        v_name = "DOMINO"
+        v_base = 24
+        v_cycle = 60
+        v_cmode = 4
+        for v_i in (0, v_N - 1, 1)
+            v_k[v_i] = v_N - 1 - v_i
+            v_tr[v_i] = v_i * 0.05
+        endfor v_i
+    endif
+    v_tmax = 0
+    for v_i in (0, v_N - 1, 1)
+        v_w[v_i] = 2 * 3.14159265 * (v_base + v_k[v_i]) / v_cycle
+        v_tmax = max(v_tmax, v_tr[v_i])
+        if v_cmode == 0 or v_cmode == 1 then
+            v_hue[v_i] = v_i * 100 / v_N
+        elseif v_cmode == 3 then
+            v_hue[v_i] = (v_k[v_i] * 9) % 100
+        endif
+        v_spd[v_i] = 0
+    endfor v_i
+    # damping: amplitude falls to ~55% over the sequence
+    v_tau = (v_cycle + v_tmax) / 0.6
+    # the platform light follows the sequence
+    v_plat = (v_seq * 37) % 100
+}
+
+# displacement while the magnets hold the bob
+def hold_disp {
+    if v_swing == 1 then
+        v_hr = 0
+        v_ht = v_at
+    else
+        v_hr = v_AR
+        v_ht = 0
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Drawing
+# ---------------------------------------------------------------------------
+# anti-aliased dot: v_ax, v_ay, colour v_ac, intensity v_ai
+def aa_dot {
+    v_x0 = floor(v_ax)
+    v_y0 = floor(v_ay)
+    v_fx = v_ax - v_x0
+    v_fy = v_ay - v_y0
+    v_q = (1 - v_fx) * (1 - v_fy)
+    if v_q > 0.06 then
+        mplot(v_x0, v_y0, v_ac, int(min(100, v_ai * (0.25 + v_q))))
+    endif
+    v_q = v_fx * (1 - v_fy)
+    if v_q > 0.06 then
+        mplot(v_x0 + 1, v_y0, v_ac, int(min(100, v_ai * (0.25 + v_q))))
+    endif
+    v_q = (1 - v_fx) * v_fy
+    if v_q > 0.06 then
+        mplot(v_x0, v_y0 + 1, v_ac, int(min(100, v_ai * (0.25 + v_q))))
+    endif
+    v_q = v_fx * v_fy
+    if v_q > 0.06 then
+        mplot(v_x0 + 1, v_y0 + 1, v_ac, int(min(100, v_ai * (0.25 + v_q))))
+    endif
+}
+
+# position of pendulum v_i from v_dr / v_dt -> v_px, v_py
+def place {
+    v_ang = v_th[v_i] + v_dt[v_i] / v_R
+    v_rad = v_R + v_dr[v_i]
+    v_px = v_CX + v_rad * cos(v_ang)
+    v_py = v_CY + v_rad * sin(v_ang)
+}
+
+def draw_ring {
+    v_spin = v_spin + 0.01
+    # magnets: lit while holding a bob
+    call hold_disp
+    for v_i in (0, v_N - 1, 1)
+        v_ang = v_th[v_i] + v_ht / v_R
+        v_mx = int(v_CX + (v_R + v_hr + 1.5) * cos(v_ang) + 0.5)
+        v_my = int(v_CY + (v_R + v_hr + 1.5) * sin(v_ang) + 0.5)
+        if v_mag == 1 or v_tsec < v_tr[v_i] then
+            mplot(v_mx, v_my, red, 70)
+        else
+            mplot(v_mx, v_my, maroon, 18)
+        endif
+    endfor v_i
+    # platform: slowly turning spokes and a light in the sequence colour
+    for v_s in (0, 2, 1)
+        v_a = v_spin + v_s * 2.0944
+        draw_line(32 + int(3.5 * cos(v_a)), 32 + int(3.5 * sin(v_a)), 32 + int(7 * cos(v_a)), 32 + int(7 * sin(v_a)), silver, 30)
+    endfor v_s
+    v_pl = 45 + 35 * sin(v_tsec * 2)
+    mplot(31, 31, v_plat, v_pl)
+    mplot(32, 31, v_plat, v_pl)
+    mplot(31, 32, v_plat, v_pl)
+    mplot(32, 32, v_plat, v_pl)
+    # bobs, with a short trail
+    for v_i in (0, v_N - 1, 1)
+        call place
+        if v_cmode == 2 then
+            if v_swing == 1 then
+                v_u = v_dt[v_i] / v_at
+            else
+                v_u = v_dr[v_i] / v_AR
+            endif
+            v_hu = int(32 * (1 - max(-1, min(1, v_u))))
+        elseif v_cmode == 1 then
+            v_hu = int(v_hue[v_i] + v_tsec * 4) % 100
+        else
+            v_hu = int(v_hue[v_i]) % 100
+        endif
+        v_sp = sqrt((v_px - v_x1[v_i]) * (v_px - v_x1[v_i]) + (v_py - v_y1[v_i]) * (v_py - v_y1[v_i]))
+        v_spd[v_i] = v_spd[v_i] * 0.6 + v_sp * 0.4
+        if v_cmode == 4 then
+            v_ac = "white"
+            v_ai = 30 + min(70, v_spd[v_i] * 45)
+            v_tc = "gold"
+        else
+            v_ac = v_hu
+            v_ai = 100
+            v_tc = v_hu
+        endif
+        mplot(int(v_x2[v_i] + 0.5), int(v_y2[v_i] + 0.5), v_tc, 10)
+        mplot(int(v_x1[v_i] + 0.5), int(v_y1[v_i] + 0.5), v_tc, 24)
+        v_ax = v_px
+        v_ay = v_py
+        call aa_dot
+        v_x2[v_i] = v_x1[v_i]
+        v_y2[v_i] = v_y1[v_i]
+        v_x1[v_i] = v_px
+        v_y1[v_i] = v_py
+    endfor v_i
+    # sequence name, fading in and out at the start
+    if v_namet > 0 then
+        v_ni = min(80, v_namet * 3, (150 - v_namet) * 4)
+        if v_ni > 0 then
+            draw_text(1, 0, v_name, tiny64_font, 5, v_plat, v_ni)
+        endif
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# One sequence: hold, release, swing, catch
+# ---------------------------------------------------------------------------
+def run_seq {
+    call setup_seq
+    call hold_disp
+    v_namet = 150
+    # magnets ease the bobs to this sequence's start position
+    v_mag = 1
+    for v_i in (0, v_N - 1, 1)
+        v_cr0[v_i] = v_dr[v_i]
+        v_ct0[v_i] = v_dt[v_i]
+    endfor v_i
+    v_tsec = -1
+    for v_f in (1, v_HOLDF, 1)
+        v_u = min(1, v_f / 30)
+        v_e = v_u * v_u * (3 - 2 * v_u)
+        for v_i in (0, v_N - 1, 1)
+            v_dr[v_i] = v_cr0[v_i] + (v_hr - v_cr0[v_i]) * v_e
+            v_dt[v_i] = v_ct0[v_i] + (v_ht - v_ct0[v_i]) * v_e
+        endfor v_i
+        begin_frame
+            call draw_ring
+        end_frame
+        v_namet = v_namet - 1
+    endfor v_f
+    # release and swing
+    v_mag = 0
+    v_end = v_cycle + v_tmax
+    v_frames = int(v_end * 30)
+    for v_f in (0, v_frames, 1)
+        v_tsec = v_f / 30
+        for v_i in (0, v_N - 1, 1)
+            v_tp2 = v_tsec - v_tr[v_i]
+            if v_tp2 <= 0 then
+                v_dr[v_i] = v_hr
+                v_dt[v_i] = v_ht
+            else
+                v_damp = exp(0 - v_tp2 / v_tau)
+                v_ph = v_w[v_i] * v_tp2
+                v_c = cos(v_ph) * v_damp
+                if v_swing == 0 then
+                    v_dr[v_i] = v_AR * v_c
+                    v_dt[v_i] = 0
+                elseif v_swing == 1 then
+                    v_dr[v_i] = 0
+                    v_dt[v_i] = v_at * v_c
+                else
+                    v_dr[v_i] = v_AR * 0.8 * v_c
+                    v_dt[v_i] = v_at * sin(v_ph) * v_damp
+                endif
+            endif
+        endfor v_i
+        begin_frame
+            call draw_ring
+        end_frame
+        if v_namet > 0 then
+            v_namet = v_namet - 1
+        endif
+    endfor v_f
+    # the magnets switch back on and reel the bobs in
+    v_mag = 1
+    for v_i in (0, v_N - 1, 1)
+        v_cr0[v_i] = v_dr[v_i]
+        v_ct0[v_i] = v_dt[v_i]
+    endfor v_i
+    for v_f in (1, v_CATCHF, 1)
+        v_u = v_f / v_CATCHF
+        v_e = v_u * v_u * (3 - 2 * v_u)
+        for v_i in (0, v_N - 1, 1)
+            v_dr[v_i] = v_cr0[v_i] + (v_hr - v_cr0[v_i]) * v_e
+            v_dt[v_i] = v_ct0[v_i] + (v_ht - v_ct0[v_i]) * v_e
+        endfor v_i
+        v_tsec = v_tsec + 1 / 30
+        begin_frame
+            call draw_ring
+        end_frame
+    endfor v_f
+}
+
+v_spin = 0
+v_seq = 0
+v_swing = 0
+v_at = v_AT
+call hold_disp
+for v_i in (0, v_N - 1, 1)
+    v_dr[v_i] = v_hr
+    v_dt[v_i] = v_ht
+    call place
+    v_x1[v_i] = v_px
+    v_y1[v_i] = v_py
+    v_x2[v_i] = v_px
+    v_y2[v_i] = v_py
+endfor v_i
+set_background(deck, 0, 0)
+# first pass plays every sequence in order, after that they are shuffled
+v_pass = 0
+while true then
+    call run_seq
+    if v_pass == 0 then
+        v_seq = v_seq + 1
+        if v_seq >= 11 then
+            v_pass = 1
+        endif
+    endif
+    if v_pass == 1 then
+        v_last = v_seq
+        v_seq = random(0, 10, 0)
+        while v_seq == v_last then
+            v_seq = random(0, 10, 0)
+        endwhile
+    endif
+endwhile

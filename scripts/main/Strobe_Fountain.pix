@@ -1,0 +1,300 @@
+# ===========================================================================
+# STROBE FOUNTAIN - water drops under a strobe light (64x64)
+#   ./run interactive -- main/Strobe_Fountain.pix
+#
+# A nozzle drips 60 drops a second into a basin. In ordinary light you only
+# see a blur of falling water. Under a strobe you see the drops only at the
+# instants the lamp flashes:
+#   - flash rate = drip rate: every flash catches a new drop exactly where
+#     the last one was, so the drops seem frozen in mid-air
+#   - flash a little slower: each flash catches the drops slightly further
+#     along, so they seem to fall in slow motion
+#   - flash a little faster: they seem to float back UP into the nozzle
+# The splashes in the basin are strobed too, so they freeze and rewind.
+#
+# Sequences: LIGHTS ON, FROZEN, SLOW FALL, RISING, DOUBLE (two flashes per
+# drop), RAINBOW (red, green and blue flashes a moment apart split each drop
+# into colours), NOZZLE WAVE (seven nozzles dripping at slightly different
+# rates), and SINE SNAKE (a stream from a vibrating hose frozen into a wave).
+# The readout shows the drip and strobe frequencies.
+#
+# Time unit: one drip period (1/60 s). Each display frame shows one strobe
+# "cycle" of flashes.
+# ===========================================================================
+
+fps(30)
+
+v_YN = 7             # nozzle tip
+v_YB = 56            # basin water surface
+v_TF = 8             # fall time (drip periods)
+v_G = 2 * (v_YB - v_YN) / (v_TF * v_TF)
+v_SPL = 2.2          # splash duration (drip periods)
+
+create_array(v_nx, 7)        # nozzle x
+create_array(v_np, 7)        # nozzle drip period
+create_array(v_nh, 7)        # nozzle hue
+create_array(v_noff, 7)      # nozzle drip phase offset
+create_array(v_fo, 3)        # sub-flash offsets within a cycle
+create_array(v_fc, 3)        # sub-flash colours (-1 = white)
+
+# ---------------------------------------------------------------------------
+# Scenery
+# ---------------------------------------------------------------------------
+define_sprite(basin, 64, 64)
+    sprite_cel(0)
+    # water in the basin
+    draw_rectangle(0, 57, 64, 7, navy, 30, true)
+    draw_line(0, 56, 63, 56, blue, 40)
+    for v_x in (3, 63, 7)
+        plot(v_x, 58, blue, 30)
+        plot(v_x + 3, 60, blue, 22)
+    endfor v_x
+    # basin rim
+    draw_line(0, 55, 2, 55, gray, 35)
+    draw_line(61, 55, 63, 55, gray, 35)
+endsprite
+
+# pipe and nozzle(s)
+def draw_nozzles {
+    for v_i in (0, v_nn - 1, 1)
+        v_x = v_nx[v_i]
+        draw_line(v_x, 0, v_x, v_YN - 2, gray, 30)
+        draw_line(v_x - 1, 0, v_x - 1, v_YN - 3, gray, 18)
+        draw_line(v_x + 1, 0, v_x + 1, v_YN - 3, gray, 18)
+        mplot(v_x - 1, v_YN - 2, silver, 45)
+        mplot(v_x + 1, v_YN - 2, silver, 45)
+        mplot(v_x, v_YN - 1, silver, 55)
+    endfor v_i
+    if v_nn > 1 then
+        draw_line(v_nx[0], 0, v_nx[v_nn - 1], 0, gray, 25)
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# A drop (or splash) of nozzle v_i at age v_ag, flash colour v_col
+# ---------------------------------------------------------------------------
+def draw_drop {
+    v_x = v_nx[v_i] + v_xo
+    if v_ag <= v_TF then
+        v_y = v_YN + 0.5 * v_G * v_ag * v_ag
+        v_yi = int(v_y)
+        v_fy = v_y - v_yi
+        mplot(v_x, v_yi, v_col, int(100 * (1 - v_fy * 0.6)))
+        mplot(v_x, v_yi + 1, v_col, int(100 * (0.4 + v_fy * 0.6)))
+        mplot(v_x - 1, v_yi + 1, v_col, int(18 * v_dim))
+        mplot(v_x + 1, v_yi + 1, v_col, int(18 * v_dim))
+    elseif v_ag <= v_TF + v_SPL then
+        # splash: two droplets thrown up and a ring spreading on the water
+        v_s = (v_ag - v_TF) / v_SPL
+        v_sh = 3 * v_s * (1 - v_s) * 4
+        v_sw = 1 + v_s * 4
+        v_fade = int(90 * (1 - v_s)) + 10
+        mplot(int(v_x - v_sw * 0.7), int(v_YB - v_sh), v_col, v_fade)
+        mplot(int(v_x + v_sw * 0.7 + 0.5), int(v_YB - v_sh), v_col, v_fade)
+        mplot(int(v_x - v_sw * 1.6), v_YB, sky_blue, int(v_fade * 0.7))
+        mplot(int(v_x + v_sw * 1.6 + 0.5), v_YB, sky_blue, int(v_fade * 0.7))
+        if v_s < 0.25 then
+            mplot(v_x, v_YB - 1, white, 80)
+        endif
+    endif
+}
+
+# all drops of every nozzle as seen in one flash at time v_tau
+def draw_flash {
+    for v_i in (0, v_nn - 1, 1)
+        v_p = v_np[v_i]
+        v_ph = (v_tau + v_noff[v_i]) % v_p
+        v_col = v_flc
+        if v_flc == -1 then
+            if v_nn > 3 then
+                v_col = v_nh[v_i]
+            else
+                v_col = "cyan"
+            endif
+        endif
+        v_ag = v_ph
+        while v_ag <= v_TF + v_SPL then
+            call draw_drop
+            v_ag = v_ag + v_p
+        endwhile
+    endfor v_i
+}
+
+# continuous light: a blurred stream with a shimmer, splashing at the bottom
+def draw_stream {
+    for v_i in (0, v_nn - 1, 1)
+        v_x = v_nx[v_i]
+        for v_y in (v_YN + 1, v_YB - 1, 1)
+            v_sh = 22 + random(0, 18, 0) + (v_y - v_YN) // 4
+            mplot(v_x, v_y, cyan, v_sh)
+        endfor v_y
+        for v_k in (0, 3, 1)
+            mplot(v_x + random(-3, 3, 0), v_YB - random(0, 3, 0), white, random(20, 70, 0))
+        endfor v_k
+    endfor v_i
+}
+
+# sine snake: a stream from a hose shaken sideways, period v_pv
+def draw_snake {
+    v_x0 = v_nx[0]
+    v_ag = 0
+    while v_ag <= v_TF then
+        v_y = v_YN + 0.5 * v_G * v_ag * v_ag + v_ag * 1.2
+        if v_y < v_YB then
+            v_xx = v_x0 + 7 * sin(2 * 3.14159265 * (v_tau - v_ag) / v_pv)
+            v_xi = int(v_xx)
+            v_fx = v_xx - v_xi
+            mplot(v_xi, int(v_y), cyan, int(95 * (1 - v_fx)) + 5)
+            mplot(v_xi + 1, int(v_y), cyan, int(95 * v_fx) + 5)
+        endif
+        v_ag = v_ag + 0.06
+    endwhile
+    # it still splashes where it lands
+    v_xx = v_x0 + 7 * sin(2 * 3.14159265 * (v_tau - v_TF) / v_pv)
+    mplot(int(v_xx) - 1, v_YB - 1, white, 60)
+    mplot(int(v_xx) + 1, v_YB - 1, white, 60)
+}
+
+# frequency with one decimal: v_hz -> v_hs
+def hz_str {
+    v_t10 = int(v_hz * 10 + 0.5)
+    v_hs = int(v_t10 // 10) & "." & int(v_t10 % 10) & "HZ"
+}
+
+def draw_hud {
+    set_layer(20)
+    if v_namet > 0 then
+        v_ni = min(80, v_namet * 3, (120 - v_namet) * 4)
+        if v_ni > 0 then
+            draw_text(63, 1, v_mname, tiny64_font, 5, yellow, v_ni, NORMAL, RIGHT)
+        endif
+        v_namet = v_namet - 1
+    endif
+    # readout in the basin
+    if v_lighton == 1 then
+        draw_text(1, 58, "LIGHT ON", tiny64_font, 5, white, 55)
+    else
+        v_hz = 60 / v_ps * v_nflash
+        call hz_str
+        draw_text(1, 58, "STROBE " & v_hs, tiny64_font, 5, white, 60)
+        # the lamp
+        mplot(1, 1, white, 100)
+        mplot(2, 1, white, 60)
+        mplot(1, 2, white, 60)
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Sequences
+# ---------------------------------------------------------------------------
+def setup_mode {
+    # three nozzles dripping at the same rate, a third of a drip apart
+    v_nn = 3
+    for v_i in (0, 2, 1)
+        v_nx[v_i] = 16 + v_i * 16
+        v_np[v_i] = 1
+        v_noff[v_i] = v_i * 0.33
+    endfor v_i
+    v_lighton = 0
+    v_snake = 0
+    v_nflash = 1
+    v_fo[0] = 0
+    v_fc[0] = -1
+    v_ps = 1
+    v_dps = 0
+    v_xo = 0
+    v_dim = 1
+    if v_mode == 0 then
+        v_mname = "LIGHTS ON"
+        v_lighton = 1
+        v_secs = 7
+    elseif v_mode == 1 then
+        v_mname = "FROZEN"
+        v_secs = 8
+    elseif v_mode == 2 then
+        v_mname = "SLOW FALL"
+        v_ps = 1.025
+        v_secs = 11
+    elseif v_mode == 3 then
+        v_mname = "RISING"
+        v_ps = 0.975
+        v_secs = 11
+    elseif v_mode == 4 then
+        v_mname = "DOUBLE"
+        v_nflash = 2
+        v_fo[1] = 0.5
+        v_fc[1] = -1
+        v_ps = 1.0
+        v_dps = 0.000025
+        v_secs = 12
+    elseif v_mode == 5 then
+        v_mname = "RAINBOW"
+        v_nflash = 3
+        v_fo[0] = 0
+        v_fc[0] = 0
+        v_fo[1] = 0.18
+        v_fc[1] = 33
+        v_fo[2] = 0.36
+        v_fc[2] = 64
+        v_ps = 1.012
+        v_dim = 0.6
+        v_secs = 13
+    elseif v_mode == 6 then
+        v_mname = "NOZZLE WAVE"
+        v_nn = 7
+        for v_i in (0, 6, 1)
+            v_nx[v_i] = 8 + v_i * 8
+            v_np[v_i] = 1 + (v_i - 3) * 0.007
+            v_noff[v_i] = 0
+            v_nh[v_i] = (v_i * 14) % 100
+        endfor v_i
+        v_secs = 18
+    else
+        v_mname = "SINE SNAKE"
+        v_snake = 1
+        v_nn = 1
+        v_nx[0] = 32
+        v_pv = 2
+        v_ps = 2
+        v_dps = 0.0002
+        v_secs = 15
+    endif
+}
+
+v_mode = 0
+v_tau = 0
+set_background(basin, 0, 0)
+while true then
+    call setup_mode
+    v_namet = 120
+    v_ps0 = v_ps
+    for v_f in (1, v_secs * 30, 1)
+        begin_frame
+            call draw_nozzles
+            if v_lighton == 1 then
+                call draw_stream
+            elseif v_snake == 1 then
+                call draw_snake
+            else
+                for v_fl in (0, v_nflash - 1, 1)
+                    v_flc = v_fc[v_fl]
+                    v_tsave = v_tau
+                    v_tau = v_tau + v_fo[v_fl]
+                    call draw_flash
+                    v_tau = v_tsave
+                endfor v_fl
+            endif
+            call draw_hud
+        end_frame
+        # time moves on by one strobe cycle per frame; the strobe may drift
+        v_ps = v_ps + v_dps
+        if v_mode == 4 and v_f > v_secs * 15 then
+            v_dps = 0
+        endif
+        v_tau = v_tau + v_ps
+        if v_lighton == 1 then
+            v_tau = v_tau + 0.37
+        endif
+    endfor v_f
+    v_mode = (v_mode + 1) % 8
+endwhile

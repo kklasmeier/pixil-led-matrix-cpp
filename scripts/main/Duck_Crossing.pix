@@ -1,0 +1,1075 @@
+# ===========================================================================
+# DUCK CROSSING - a self-playing road-and-river crossing game (64x64)
+#   ./run interactive -- main/Duck_Crossing.pix
+#
+# A duckling must hop across five lanes of traffic, rest on the grassy
+# median, then cross a river on drifting logs and lily pads to reach one of
+# five nests on the far bank. Fill all five nests to clear the level; each
+# level the traffic and the current get faster.
+#
+#   - Lily pads with a pink flower are safe; plain pad groups marked as
+#     "sinkers" fade, then slip under the water for a while.
+#   - Riding a log too far off the screen edge, falling in the water,
+#     getting hit, or landing on the bank between nests costs a life.
+#   - Now and then a golden egg appears in an empty nest: bonus points.
+#
+# The duck is played by a look-ahead AI: before each hop it predicts where
+# every car, log and pad will be over the next second, keeps only safe
+# moves, and steers toward the nearest empty nest. It is not perfect - at
+# times it misjudges a gap (v_ERR), so it loses lives like a real player.
+#
+# Tuning: v_ERR (mistake chance), v_LOOK (look-ahead frames), lane table in
+# setup_lanes, v_TIME (frames per life).
+# ===========================================================================
+
+fps(30)
+
+v_T = 104            # object track length (screen 64 + 20 px hidden each side)
+v_HOP = 5            # frames per hop
+v_LOOK = 30          # AI look-ahead (frames)
+v_ERR = 0.08         # chance the duck misjudges a tight gap
+v_TIME = 1200        # frames per life (40 s)
+v_SINKC = 240        # lily pad sink cycle (frames)
+
+# rows: 0 nests, 1-5 river, 6 median, 7-11 road, 12 start. Row y = 6 + 4*row
+create_array(v_ltype, 13)    # 0 safe, 1 road, 2 river
+create_array(v_lspd, 13)     # px per frame (signed)
+create_array(v_ln, 13)       # objects in lane
+create_array(v_obx, 78)      # lane*6 + k: track position 0..v_T
+create_array(v_oblen, 78)
+create_array(v_obkind, 78)   # 1 car, 2 truck, 3 racer, 4 tractor, 5 log, 6 pads
+create_array(v_obcol, 78)
+create_array(v_obsink, 78)   # 1 = this pad group sinks
+create_array(v_obph, 78)     # sink phase offset
+
+create_array(v_nc, 5)        # nest centres
+v_nc[0] = 7
+v_nc[1] = 19
+v_nc[2] = 32
+v_nc[3] = 44
+v_nc[4] = 56
+create_array(v_nest, 5)      # 1 = a duckling is home
+
+create_array(v_cpal, 8, string)
+v_cpal[0] = "red"
+v_cpal[1] = "royal_blue"
+v_cpal[2] = "white"
+v_cpal[3] = "gold"
+v_cpal[4] = "magenta"
+v_cpal[5] = "cyan"
+v_cpal[6] = "orange"
+v_cpal[7] = "lime"
+
+# AI option tables: 0 up, 1 left, 2 right, 3 down, 4 wait
+create_array(v_opr, 5)
+create_array(v_opx, 5)
+create_array(v_opok, 5)
+create_array(v_opsv, 5)
+create_array(v_opsc, 5)
+
+# ---------------------------------------------------------------------------
+# Playfield background
+# ---------------------------------------------------------------------------
+define_sprite(field, 64, 64)
+    sprite_cel(0)
+    # far bank (row 0) with nest coves
+    draw_rectangle(0, 6, 64, 4, forest_green, 40, true)
+    for v_x in (1, 63, 3)
+        plot(v_x, 6, green, 55)
+        plot(v_x + 1, 8, forest_green, 60)
+    endfor v_x
+    for v_n in (0, 4, 1)
+        draw_rectangle(v_nc[v_n] - 3, 6, 6, 4, blue, 35, true)
+        draw_line(v_nc[v_n] - 2, 9, v_nc[v_n] + 1, 9, wood_brown, 50)
+        plot(v_nc[v_n] - 3, 8, tan, 45)
+        plot(v_nc[v_n] + 2, 8, tan, 45)
+    endfor v_n
+    # river (rows 1-5)
+    draw_rectangle(0, 10, 64, 20, blue, 30, true)
+    for v_y in (11, 29, 4)
+        for v_x in (2, 62, 9)
+            plot(v_x + (v_y % 3) * 2, v_y, sky_blue, 30)
+            plot(v_x + (v_y % 3) * 2 + 1, v_y, sky_blue, 20)
+        endfor v_x
+    endfor v_y
+    # median (row 6)
+    draw_rectangle(0, 30, 64, 4, green, 30, true)
+    draw_line(0, 30, 63, 30, forest_green, 50)
+    for v_x in (3, 63, 7)
+        plot(v_x, 32, pink, 60)
+        plot(v_x + 3, 31, yellow, 50)
+    endfor v_x
+    # road (rows 7-11)
+    draw_rectangle(0, 34, 64, 20, gray, 16, true)
+    for v_y in (37, 49, 4)
+        for v_x in (0, 63, 4)
+            plot(v_x, v_y, white, 25)
+            plot(v_x + 1, v_y, white, 25)
+        endfor v_x
+    endfor v_y
+    draw_line(0, 53, 63, 53, yellow, 30)
+    # start sidewalk (row 12)
+    draw_rectangle(0, 54, 64, 4, light_gray, 22, true)
+    for v_x in (0, 63, 4)
+        plot(v_x, 54, gray, 30)
+        plot(v_x, 55, gray, 30)
+        plot(v_x, 56, gray, 30)
+        plot(v_x, 57, gray, 30)
+    endfor v_x
+endsprite
+
+# ---------------------------------------------------------------------------
+# Lanes
+# ---------------------------------------------------------------------------
+# v_r, v_ty, v_sp (signed px/frame), v_n, v_kd, v_len
+def lane {
+    v_ltype[v_r] = v_ty
+    v_lspd[v_r] = v_sp * v_lvmul
+    v_ln[v_r] = v_n
+    for v_k in (0, v_n - 1, 1)
+        v_o = v_r * 6 + v_k
+        v_obx[v_o] = (v_k * v_T / v_n + random(0, v_T / v_n / 3, 1)) % v_T
+        v_oblen[v_o] = v_len
+        v_obkind[v_o] = v_kd
+        v_obcol[v_o] = random(0, 7, 0)
+        v_obsink[v_o] = 0
+        v_obph[v_o] = random(0, v_SINKC - 1, 0)
+    endfor v_k
+}
+
+def setup_lanes {
+    v_lvmul = 1 + (v_level - 1) * 0.22
+    for v_r in (0, 12, 1)
+        v_ltype[v_r] = 0
+        v_ln[v_r] = 0
+        v_lspd[v_r] = 0
+    endfor v_r
+    # river
+    v_r = 1
+    v_ty = 2
+    v_sp = 0.30
+    v_n = 3
+    v_kd = 5
+    v_len = 14
+    call lane
+    v_r = 2
+    v_sp = -0.38
+    v_n = 4
+    v_kd = 6
+    v_len = 9
+    call lane
+    v_obsink[2 * 6 + 1] = 1
+    if v_level >= 3 then
+        v_obsink[2 * 6 + 3] = 1
+    endif
+    v_r = 3
+    v_sp = 0.48
+    v_n = 2
+    v_kd = 5
+    v_len = 20
+    call lane
+    v_r = 4
+    v_sp = -0.32
+    v_n = 4
+    v_kd = 6
+    v_len = 6
+    call lane
+    v_obsink[4 * 6 + 2] = 1
+    if v_level >= 2 then
+        v_obsink[4 * 6 + 0] = 1
+    endif
+    v_r = 5
+    v_sp = 0.42
+    v_n = 3
+    v_kd = 5
+    v_len = 11
+    call lane
+    # road
+    v_r = 7
+    v_ty = 1
+    v_sp = -0.34
+    v_n = 2
+    v_kd = 2
+    v_len = 8
+    call lane
+    v_r = 8
+    v_sp = 0.95
+    v_n = 1
+    if v_level >= 3 then
+        v_n = 2
+    endif
+    v_kd = 3
+    v_len = 4
+    call lane
+    v_r = 9
+    v_sp = -0.45
+    v_n = 3
+    v_kd = 1
+    v_len = 4
+    call lane
+    v_r = 10
+    v_sp = 0.30
+    v_n = 3
+    v_kd = 4
+    v_len = 5
+    call lane
+    v_r = 11
+    v_sp = -0.55
+    v_n = 3
+    if v_level >= 2 then
+        v_n = 4
+    endif
+    v_kd = 1
+    v_len = 4
+    call lane
+}
+
+def move_lanes {
+    for v_r in (1, 11, 1)
+        if v_ln[v_r] > 0 then
+            for v_k in (0, v_ln[v_r] - 1, 1)
+                v_o = v_r * 6 + v_k
+                v_obx[v_o] = (v_obx[v_o] + v_lspd[v_r]) % v_T
+            endfor v_k
+        endif
+    endfor v_r
+}
+
+# pad group v_o at frame offset v_tt -> v_sst (0 up, 1 fading, 2 under, 3 rising)
+def sink_state {
+    v_sst = 0
+    if v_obsink[v_o] == 1 then
+        v_p = (v_frame + v_tt + v_obph[v_o]) % v_SINKC
+        if v_p >= 230 then
+            v_sst = 3
+        elseif v_p >= 180 then
+            v_sst = 2
+        elseif v_p >= 140 then
+            v_sst = 1
+        endif
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Safety prediction (used by the AI and for the live checks)
+# ---------------------------------------------------------------------------
+# Is a duck at x v_qx on row v_qr safe at v_tt frames from now?  -> v_safe
+#   road: no vehicle overlaps the duck's middle 2 px
+#   river: duck centre is over a log or an above-water pad, inside the screen
+def safe_at {
+    v_safe = 1
+    v_t2 = v_ltype[v_qr]
+    if v_t2 == 1 then
+        for v_k in (0, v_ln[v_qr] - 1, 1)
+            v_o = v_qr * 6 + v_k
+            v_sx = (v_obx[v_o] + v_lspd[v_qr] * v_tt) % v_T - 20
+            if v_qx + 2 >= v_sx and v_qx + 1 <= v_sx + v_oblen[v_o] - 1 then
+                v_safe = 0
+            endif
+        endfor v_k
+    elseif v_t2 == 2 then
+        v_safe = 0
+        if v_qx >= -1 and v_qx <= 61 then
+            v_cc = v_qx + 1.5
+            for v_k in (0, v_ln[v_qr] - 1, 1)
+                v_o = v_qr * 6 + v_k
+                v_sx = (v_obx[v_o] + v_lspd[v_qr] * v_tt) % v_T - 20
+                if v_cc >= v_sx - 0.5 and v_cc <= v_sx + v_oblen[v_o] - 0.5 then
+                    call sink_state
+                    if v_sst == 0 or v_sst == 1 then
+                        v_safe = 1
+                    endif
+                endif
+            endfor v_k
+        endif
+    endif
+}
+
+# How long would the duck survive after hopping to row v_sr, x v_sx0,
+# landing in v_t0 frames?  -> v_surv (v_LOOK + 1 means "safe")
+def simulate {
+    v_surv = v_LOOK + 1
+    if v_sr == 0 then
+        # nest row: must line up with an empty nest (or the egg)
+        v_surv = 0
+        for v_n in (0, 4, 1)
+            if v_nest[v_n] == 0 and abs(v_sx0 + 1.5 - v_nc[v_n] + 0.5) <= 2 then
+                v_surv = v_LOOK + 1
+            endif
+        endfor v_n
+    elseif v_ltype[v_sr] != 0 then
+        # the game starts checking 2 frames before the hop lands
+        for v_tt in (max(0, v_t0 - 2), v_LOOK, 1)
+            v_qr = v_sr
+            v_qx = v_sx0
+            if v_ltype[v_sr] == 2 then
+                v_qx = v_sx0 + v_lspd[v_sr] * max(0, v_tt - v_t0)
+            endif
+            call safe_at
+            if v_safe == 0 then
+                v_surv = v_tt
+                break
+            endif
+        endfor v_tt
+    endif
+}
+
+# On the top river row: riding from x v_sx0 (landing in v_t0 frames), how
+# soon does the log carry the duck in line with an empty nest?
+#   -> v_reach (frames, or 999 if it falls off / drifts out first)
+def reach_nest {
+    v_reach = 999
+    for v_tt in (v_t0, 75, 1)
+        v_qr = 1
+        v_qx = v_sx0 + v_lspd[1] * (v_tt - v_t0)
+        call safe_at
+        if v_safe == 0 then
+            break
+        endif
+        for v_n in (0, 4, 1)
+            if v_nest[v_n] == 0 and abs(v_qx + 2 - v_nc[v_n]) <= 1.5 then
+                v_reach = v_tt
+            endif
+        endfor v_n
+        if v_reach < 999 then
+            break
+        endif
+    endfor v_tt
+}
+
+# ---------------------------------------------------------------------------
+# The AI
+# ---------------------------------------------------------------------------
+def pick_target_nest {
+    v_tn = -1
+    v_bd = 999
+    for v_n in (0, 4, 1)
+        if v_nest[v_n] == 0 then
+            v_dd = abs(v_dx + 2 - v_nc[v_n])
+            if v_egg == v_n then
+                v_dd = v_dd - 20
+            endif
+            if v_dd < v_bd then
+                v_bd = v_dd
+                v_tn = v_n
+            endif
+        endif
+    endfor v_n
+}
+
+def ai_decide {
+    call pick_target_nest
+    v_goal = v_nc[v_tn] - 2
+    # where to step up from row 2 so row 1's current carries the duck home
+    v_g2 = v_goal - 3
+    if v_lspd[1] < 0 then
+        v_g2 = v_goal + 3
+    endif
+    # candidate moves
+    for v_m in (0, 4, 1)
+        v_opok[v_m] = 1
+        v_opr[v_m] = v_dr
+        v_opx[v_m] = v_dx
+    endfor v_m
+    v_opr[0] = v_dr - 1
+    v_opx[1] = v_dx - 4
+    v_opx[2] = v_dx + 4
+    v_opr[3] = v_dr + 1
+    if v_dx - 4 < -1 then
+        v_opok[1] = 0
+    endif
+    if v_dx + 4 > 61 then
+        v_opok[2] = 0
+    endif
+    if v_dr >= 12 then
+        v_opok[3] = 0
+    endif
+    v_dist = abs(v_dx - v_goal)
+    for v_m in (0, 4, 1)
+        if v_opok[v_m] == 1 then
+            v_sr = v_opr[v_m]
+            v_sx0 = v_opx[v_m]
+            v_t0 = v_HOP
+            if v_m == 4 then
+                v_t0 = 0
+            endif
+            call simulate
+            v_opsv[v_m] = v_surv
+            # how much does the duck want this move?
+            v_reach = 999
+            if v_opr[v_m] == 1 and v_surv > v_LOOK then
+                call reach_nest
+            endif
+            if v_opr[v_m] == 1 then
+                # top river row: only worth it if this log passes a nest
+                if v_reach < 999 then
+                    v_sc = 90 - v_reach // 3
+                    if v_m == 4 then
+                        v_sc = v_sc + 8
+                    endif
+                else
+                    v_sc = 6
+                    if v_m == 4 then
+                        v_sc = 3
+                    endif
+                    # work against the current toward the nest
+                    if v_dr == 1 and (v_m == 1 or v_m == 2) then
+                        if abs(v_opx[v_m] - v_goal) < v_dist then
+                            v_sc = 45
+                        else
+                            v_sc = 2
+                        endif
+                    endif
+                endif
+            elseif v_m == 0 then
+                v_sc = 100
+            elseif v_m == 4 then
+                v_sc = 30
+                if v_dr <= 1 and v_dist > 2 then
+                    v_sc = 10
+                endif
+            elseif v_m == 3 then
+                v_sc = 4
+                # nest is upstream on the top row: drop back to row 2,
+                # whose current runs the other way
+                if v_dr == 1 and v_dist > 6 then
+                    if (v_lspd[2] < 0 and v_goal < v_dx) or (v_lspd[2] > 0 and v_goal > v_dx) then
+                        v_sc = 35
+                    endif
+                endif
+            elseif v_dr == 2 then
+                # line up just upstream of the nest before stepping up
+                v_sc = 12
+                if abs(v_opx[v_m] - v_g2) < abs(v_dx - v_g2) then
+                    v_sc = 40
+                endif
+            else
+                v_sc = 12
+                if abs(v_opx[v_m] - v_goal) < v_dist then
+                    v_sc = 26
+                    if v_dr <= 1 then
+                        v_sc = 50
+                    endif
+                endif
+            endif
+            # river ahead and we're near its downstream edge: walk upstream
+            if (v_m == 1 or v_m == 2) and v_dr >= 2 and v_dr <= 6 then
+                v_up = v_lspd[v_dr - 1]
+                if v_up > 0 and v_dx > 38 and v_m == 1 then
+                    v_sc = max(v_sc, 45)
+                elseif v_up < 0 and v_dx < 22 and v_m == 2 then
+                    v_sc = max(v_sc, 45)
+                endif
+            endif
+            v_opsc[v_m] = v_sc + random(0, 4, 0)
+        else
+            v_opsv[v_m] = -1
+            v_opsc[v_m] = -1
+        endif
+    endfor v_m
+    # best safe move; if nothing is safe, the one that survives longest
+    v_best = 4
+    v_bs = -1
+    # running out of time: settle for tighter windows
+    v_need = v_LOOK
+    if v_dtime < v_TIME / 4 then
+        v_need = 14
+    endif
+    for v_m in (0, 4, 1)
+        if v_opsv[v_m] > v_need and v_opsc[v_m] > v_bs then
+            v_bs = v_opsc[v_m]
+            v_best = v_m
+        endif
+    endfor v_m
+    if v_bs < 0 then
+        v_bsv = -1
+        for v_m in (0, 4, 1)
+            if v_opsv[v_m] > v_bsv then
+                v_bsv = v_opsv[v_m]
+                v_best = v_m
+            endif
+        endfor v_m
+    endif
+    # every now and then the duck misjudges a gap
+    # (only on a tight gap - the hop would be safe for a moment, not for long)
+    if v_best != 0 and v_opok[0] == 1 and v_dr != 1 and v_opsv[0] >= 8 and v_opsv[0] <= v_LOOK then
+        v_e = v_ERR
+        if v_dr == 12 then
+            # it waits longest at the curb - don't let all the mistakes happen there
+            v_e = v_ERR / 5
+        endif
+        if random(0, 1, 3) < v_e then
+            v_best = 0
+        endif
+    endif
+    v_move = v_best
+}
+
+# ---------------------------------------------------------------------------
+# The duck
+# ---------------------------------------------------------------------------
+def duck_reset {
+    v_dx = 30
+    v_dr = 12
+    v_dface = 0
+    v_hop = 0
+    v_think = 20
+    v_dtime = v_TIME
+    v_bestrow = 12
+}
+
+def start_hop {
+    v_hfx = v_dx
+    v_hfy = 6 + 4 * v_dr
+    v_hop = v_HOP
+    if v_move == 0 then
+        v_dr = v_dr - 1
+        v_dface = 0
+    elseif v_move == 1 then
+        v_dx = v_dx - 4
+        v_dface = 3
+    elseif v_move == 2 then
+        v_dx = v_dx + 4
+        v_dface = 1
+    elseif v_move == 3 then
+        v_dr = v_dr + 1
+        v_dface = 2
+    endif
+    if v_dr < v_bestrow then
+        v_bestrow = v_dr
+        v_score = v_score + 10
+    endif
+}
+
+# v_why: 1 hit, 2 splash, 3 bank, 4 time
+def die {
+    v_state = 1
+    v_stt = 0
+    v_why = v_dwhy
+    v_deadx = v_dx
+    v_deady = 6 + 4 * v_dr
+    v_deaths = v_deaths + 1
+}
+
+def duck_update {
+    v_dtime = v_dtime - 1
+    if v_hop > 0 then
+        v_hop = v_hop - 1
+        if v_hop == 0 then
+            # landed
+            if v_dr == 0 then
+                v_home = -1
+                for v_n in (0, 4, 1)
+                    if v_nest[v_n] == 0 and abs(v_dx + 1.5 - v_nc[v_n] + 0.5) <= 2 then
+                        v_home = v_n
+                    endif
+                endfor v_n
+                if v_home >= 0 then
+                    v_nest[v_home] = 1
+                    v_score = v_score + 50 + (v_dtime // 30) * 10
+                    if v_egg == v_home then
+                        v_score = v_score + 200
+                        v_egg = -1
+                        v_eggpop = 45
+                        v_eggpx = v_nc[v_home]
+                    endif
+                    v_state = 2
+                    v_stt = 0
+                    v_homed = v_homed + 1
+                else
+                    v_dwhy = 3
+                    call die
+                endif
+            endif
+        endif
+    else
+        if v_ltype[v_dr] == 2 then
+            v_dx = v_dx + v_lspd[v_dr]
+        endif
+        v_think = v_think - 1
+        if v_think <= 0 then
+            call ai_decide
+            if v_move == 4 then
+                v_think = random(2, 6, 0)
+            else
+                call start_hop
+                v_think = random(1, 7, 0)
+            endif
+        else
+            # panic: decide right away if staying put is about to go wrong
+            v_qr = v_dr
+            v_qx = v_dx
+            if v_ltype[v_dr] == 2 then
+                v_qx = v_dx + v_lspd[v_dr] * 8
+            endif
+            v_tt = 8
+            call safe_at
+            if v_safe == 0 then
+                v_think = 0
+            endif
+        endif
+    endif
+    # live checks (once the hop is mostly done)
+    if v_state == 0 and v_hop <= 2 and v_dr >= 1 and v_dr <= 11 then
+        v_qr = v_dr
+        v_qx = v_dx
+        v_tt = 0
+        call safe_at
+        if v_safe == 0 then
+            v_dwhy = 1
+            if v_ltype[v_dr] == 2 then
+                v_dwhy = 2
+            endif
+            call die
+        endif
+    endif
+    if v_state == 0 and v_dtime <= 0 then
+        v_dwhy = 4
+        call die
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Drawing
+# ---------------------------------------------------------------------------
+# duckling 4x4 at v_px, v_py facing v_fc (0 up, 1 right, 2 down, 3 left)
+def draw_duck {
+    if v_fc == 0 then
+        mplot(v_px + 1, v_py, orange, 100)
+        mplot(v_px + 2, v_py, orange, 100)
+        mplot(v_px + 1, v_py + 1, yellow, 100)
+        mplot(v_px + 2, v_py + 1, yellow, 100)
+        mplot(v_px, v_py + 2, gold, 80)
+        mplot(v_px + 1, v_py + 2, yellow, 90)
+        mplot(v_px + 2, v_py + 2, yellow, 90)
+        mplot(v_px + 3, v_py + 2, gold, 80)
+        mplot(v_px + 1, v_py + 3, yellow, 70)
+        mplot(v_px + 2, v_py + 3, yellow, 70)
+    elseif v_fc == 2 then
+        mplot(v_px + 1, v_py + 3, orange, 100)
+        mplot(v_px + 2, v_py + 3, orange, 100)
+        mplot(v_px + 1, v_py + 2, yellow, 100)
+        mplot(v_px + 2, v_py + 2, yellow, 100)
+        mplot(v_px, v_py + 1, gold, 80)
+        mplot(v_px + 1, v_py + 1, yellow, 90)
+        mplot(v_px + 2, v_py + 1, yellow, 90)
+        mplot(v_px + 3, v_py + 1, gold, 80)
+        mplot(v_px + 1, v_py, yellow, 70)
+        mplot(v_px + 2, v_py, yellow, 70)
+    elseif v_fc == 3 then
+        mplot(v_px, v_py + 1, orange, 100)
+        mplot(v_px, v_py + 2, orange, 100)
+        mplot(v_px + 1, v_py + 1, yellow, 100)
+        mplot(v_px + 1, v_py + 2, yellow, 100)
+        mplot(v_px + 2, v_py, gold, 80)
+        mplot(v_px + 2, v_py + 1, yellow, 90)
+        mplot(v_px + 2, v_py + 2, yellow, 90)
+        mplot(v_px + 2, v_py + 3, gold, 80)
+        mplot(v_px + 3, v_py + 1, yellow, 70)
+        mplot(v_px + 3, v_py + 2, yellow, 70)
+    else
+        mplot(v_px + 3, v_py + 1, orange, 100)
+        mplot(v_px + 3, v_py + 2, orange, 100)
+        mplot(v_px + 2, v_py + 1, yellow, 100)
+        mplot(v_px + 2, v_py + 2, yellow, 100)
+        mplot(v_px + 1, v_py, gold, 80)
+        mplot(v_px + 1, v_py + 1, yellow, 90)
+        mplot(v_px + 1, v_py + 2, yellow, 90)
+        mplot(v_px + 1, v_py + 3, gold, 80)
+        mplot(v_px, v_py + 1, yellow, 70)
+        mplot(v_px, v_py + 2, yellow, 70)
+    endif
+}
+
+# object v_o in lane v_r -> drawn at its screen position
+def draw_obj {
+    v_sx = int(v_obx[v_o]) - 20
+    v_y = 6 + 4 * v_r
+    v_l = v_oblen[v_o]
+    v_kd = v_obkind[v_o]
+    v_dir = 1
+    if v_lspd[v_r] < 0 then
+        v_dir = -1
+    endif
+    # x of the front column, and one step back from it
+    v_fx = v_sx
+    v_bk = 1
+    if v_dir == 1 then
+        v_fx = v_sx + v_l - 1
+        v_bk = -1
+    endif
+    v_col = v_cpal[v_obcol[v_o]]
+    if v_kd == 1 then
+        draw_rectangle(v_sx, v_y, v_l, 3, v_col, 75, true)
+        draw_line(v_fx + v_bk, v_y, v_fx + v_bk, v_y + 2, sky_blue, 60)
+        mplot(v_fx, v_y, yellow, 100)
+        mplot(v_fx, v_y + 2, yellow, 100)
+        mplot(v_fx - 3 * v_bk, v_y, red, 60)
+        mplot(v_fx - 3 * v_bk, v_y + 2, red, 60)
+    elseif v_kd == 2 then
+        draw_rectangle(v_sx, v_y, v_l, 3, silver, 55, true)
+        draw_line(v_sx, v_y + 1, v_sx + v_l - 1, v_y + 1, light_gray, 70)
+        draw_rectangle(min(v_fx, v_fx + v_bk), v_y, 2, 3, v_col, 80, true)
+        mplot(v_fx, v_y, yellow, 100)
+        mplot(v_fx, v_y + 2, yellow, 100)
+    elseif v_kd == 3 then
+        draw_rectangle(v_sx, v_y, v_l, 3, red, 90, true)
+        draw_line(v_sx, v_y + 1, v_sx + v_l - 1, v_y + 1, white, 90)
+        mplot(v_fx, v_y, yellow, 100)
+        mplot(v_fx, v_y + 2, yellow, 100)
+    elseif v_kd == 4 then
+        draw_rectangle(v_sx + 1, v_y, v_l - 2, 3, green, 70, true)
+        mplot(v_sx, v_y, dark_gray, 90)
+        mplot(v_sx, v_y + 2, dark_gray, 90)
+        mplot(v_sx + v_l - 1, v_y, dark_gray, 90)
+        mplot(v_sx + v_l - 1, v_y + 2, dark_gray, 90)
+        mplot(v_sx + v_l // 2, v_y + 1, yellow, 90)
+        mplot(v_fx + v_bk, v_y + 1, gray, 60)
+    elseif v_kd == 5 then
+        draw_rectangle(v_sx, v_y, v_l, 3, wood_brown, 55, true)
+        draw_line(v_sx + 1, v_y, v_sx + v_l - 2, v_y, tan, 40)
+        draw_line(v_sx + 1, v_y + 2, v_sx + v_l - 2, v_y + 2, dark_brown, 55)
+        draw_line(v_sx, v_y, v_sx, v_y + 2, tan, 65)
+        draw_line(v_sx + v_l - 1, v_y, v_sx + v_l - 1, v_y + 2, tan, 65)
+        for v_k2 in (v_sx + 3, v_sx + v_l - 3, 4)
+            mplot(v_k2, v_y + 1, dark_brown, 60)
+        endfor v_k2
+    else
+        v_tt = 0
+        call sink_state
+        v_pi = 70
+        if v_sst == 1 or v_sst == 3 then
+            v_pi = 30
+            if v_sst == 1 and (v_frame // 5) % 2 == 0 then
+                v_pi = 18
+            endif
+        endif
+        for v_k2 in (0, v_l // 3 - 1, 1)
+            v_px = v_sx + v_k2 * 3
+            if v_sst == 2 then
+                mplot(v_px + 1, v_y + 1, sky_blue, 18)
+            else
+                mplot(v_px + 1, v_y, green, v_pi)
+                mplot(v_px, v_y + 1, green, v_pi)
+                mplot(v_px + 1, v_y + 1, lime, v_pi)
+                mplot(v_px + 2, v_y + 1, forest_green, v_pi)
+                mplot(v_px + 1, v_y + 2, green, v_pi)
+                mplot(v_px + 2, v_y + 2, green, v_pi)
+                if v_obsink[v_o] == 0 and v_k2 == 1 then
+                    mplot(v_px + 1, v_y + 1, pink, 90)
+                endif
+            endif
+        endfor v_k2
+    endif
+}
+
+def draw_lanes {
+    for v_r in (1, 11, 1)
+        if v_ln[v_r] > 0 then
+            for v_k in (0, v_ln[v_r] - 1, 1)
+                v_o = v_r * 6 + v_k
+                call draw_obj
+            endfor v_k
+        endif
+    endfor v_r
+}
+
+def draw_nests {
+    for v_n in (0, 4, 1)
+        v_px = v_nc[v_n] - 2
+        if v_nest[v_n] == 1 then
+            # a duckling sitting in the nest, bobbing a little
+            v_by = 6 + ((v_frame // 20 + v_n) % 2)
+            mplot(v_px + 1, v_by, orange, 100)
+            mplot(v_px + 2, v_by, orange, 100)
+            mplot(v_px + 1, v_by + 1, yellow, 100)
+            mplot(v_px + 2, v_by + 1, yellow, 100)
+            mplot(v_px, v_by + 2, gold, 80)
+            mplot(v_px + 1, v_by + 2, yellow, 90)
+            mplot(v_px + 2, v_by + 2, yellow, 90)
+            mplot(v_px + 3, v_by + 2, gold, 80)
+        elseif v_egg == v_n then
+            mplot(v_px + 1, 7, gold, 100)
+            mplot(v_px + 2, 7, gold, 100)
+            mplot(v_px + 1, 8, gold, 85)
+            mplot(v_px + 2, 8, yellow, 85)
+            if (v_frame // 6) % 4 == 0 then
+                mplot(v_px + 2, 6, white, 100)
+            endif
+        endif
+    endfor v_n
+    if v_eggpop > 0 then
+        draw_text(v_eggpx, max(6, 14 - (45 - v_eggpop) // 5), "200", tiny64_font, 5, gold, 100, NORMAL, CENTER)
+    endif
+}
+
+def pad5 {
+    # v_num -> v_str, 5 digits
+    v_str = "" & int(v_num)
+    if v_num < 10000 then
+        v_str = "0" & v_str
+    endif
+    if v_num < 1000 then
+        v_str = "0" & v_str
+    endif
+    if v_num < 100 then
+        v_str = "0" & v_str
+    endif
+    if v_num < 10 then
+        v_str = "0" & v_str
+    endif
+}
+
+def draw_hud {
+    set_layer(20)
+    v_num = v_score
+    call pad5
+    draw_text(1, 0, v_str, tiny64_font, 5, white, 90)
+    v_num = v_hi
+    call pad5
+    draw_text(24, 0, "HI", tiny64_font, 5, gray, 70)
+    draw_text(33, 0, v_str, tiny64_font, 5, light_gray, 70)
+    draw_text(56, 0, "L" & int(v_level), tiny64_font, 5, yellow, 80)
+    # spare ducklings
+    for v_i in (0, min(4, v_lives - 2), 1)
+        v_px = 1 + v_i * 5
+        mplot(v_px + 1, 59, orange, 100)
+        mplot(v_px, 60, yellow, 90)
+        mplot(v_px + 1, 60, yellow, 90)
+        mplot(v_px + 2, 60, gold, 70)
+        mplot(v_px, 61, yellow, 70)
+        mplot(v_px + 1, 61, yellow, 70)
+    endfor v_i
+    # time left
+    v_bw = int(34 * max(0, v_dtime) / v_TIME)
+    v_tc = "lime"
+    if v_dtime < v_TIME / 2 then
+        v_tc = "yellow"
+    endif
+    if v_dtime < v_TIME / 4 then
+        v_tc = "red"
+    endif
+    draw_rectangle(28, 60, 35, 2, gray, 15, true)
+    if v_bw > 0 then
+        draw_rectangle(63 - v_bw, 60, v_bw, 2, v_tc, 80, true)
+    endif
+}
+
+# death effects; v_stt counts up
+def draw_death {
+    v_px = int(v_deadx + 0.5)
+    v_py = v_deady
+    if v_why == 2 then
+        # splash rings
+        v_rr = v_stt // 6
+        if v_rr <= 4 then
+            draw_circle(v_px + 2, v_py + 1, v_rr, white, max(10, 90 - v_stt * 3), false)
+            draw_circle(v_px + 2, v_py + 1, max(0, v_rr - 1), sky_blue, max(10, 70 - v_stt * 3), false)
+        endif
+        if v_stt < 8 then
+            mplot(v_px + 1, v_py - 1, white, 100)
+            mplot(v_px + 3, v_py, white, 100)
+        endif
+    else
+        # flattened duckling and a puff of feathers
+        draw_rectangle(v_px, v_py + 1, 4, 2, yellow, max(20, 90 - v_stt), true)
+        mplot(v_px, v_py + 1, orange, max(20, 90 - v_stt))
+        if v_stt < 30 then
+            for v_k in (0, 3, 1)
+                mplot(v_px + 1 + random(-3, 3, 0), v_py + 1 + random(-3, 3, 0), white, 90 - v_stt * 2)
+            endfor v_k
+        endif
+        if v_why == 3 then
+            # bonked into the bank: little stars
+            if (v_stt // 4) % 2 == 0 then
+                mplot(v_px - 1, v_py - 1, yellow, 100)
+                mplot(v_px + 4, v_py - 1, white, 100)
+            else
+                mplot(v_px + 4, v_py - 1, yellow, 100)
+                mplot(v_px - 1, v_py - 1, white, 100)
+            endif
+        endif
+    endif
+}
+
+def draw_scene {
+    call draw_lanes
+    call draw_nests
+    if v_state == 1 then
+        call draw_death
+    elseif v_state == 0 then
+        v_px = v_dx
+        v_py = 6 + 4 * v_dr
+        if v_hop > 0 then
+            v_u = (v_HOP - v_hop) / v_HOP
+            v_px = v_hfx + (v_dx - v_hfx) * v_u
+            v_py = v_hfy + (v_py - v_hfy) * v_u
+        endif
+        v_px = int(v_px + 0.5)
+        v_py = int(v_py + 0.5)
+        v_fc = v_dface
+        call draw_duck
+    endif
+    call draw_hud
+}
+
+# ---------------------------------------------------------------------------
+# Game flow
+# ---------------------------------------------------------------------------
+def frame_common {
+    call move_lanes
+    if v_eggpop > 0 then
+        v_eggpop = v_eggpop - 1
+    endif
+    # the golden egg comes and goes
+    v_eggt = v_eggt - 1
+    if v_eggt <= 0 then
+        if v_egg >= 0 then
+            v_egg = -1
+            v_eggt = random(300, 600, 0)
+        else
+            v_n = random(0, 4, 0)
+            if v_nest[v_n] == 0 then
+                v_egg = v_n
+            endif
+            v_eggt = 240
+        endif
+    endif
+    v_frame = v_frame + 1
+}
+
+def title {
+    v_level = 1
+    call setup_lanes
+    for v_f in (0, 149, 1)
+        call frame_common
+        begin_frame
+            call draw_lanes
+            set_layer(20)
+            draw_rectangle(6, 16, 52, 30, black, 100, true)
+            draw_rectangle(6, 16, 52, 30, yellow, 40, false)
+            draw_text(32, 20, "DUCK", tiny64_font, 5, yellow, 100, NORMAL, CENTER)
+            draw_text(32, 28, "CROSSING", tiny64_font, 5, yellow, 100, NORMAL, CENTER)
+            v_num = v_hi
+            call pad5
+            draw_text(32, 38, "HI " & v_str, tiny64_font, 5, light_gray, 70, NORMAL, CENTER)
+            v_px = 4 + (v_f // 3) % 56
+            v_py = 50 + ((v_f // 3) % 2)
+            v_fc = 1
+            call draw_duck
+        end_frame
+    endfor v_f
+}
+
+def banner {
+    # v_msg over the playfield for v_len frames
+    for v_f in (1, v_blen, 1)
+        call frame_common
+        begin_frame
+            call draw_lanes
+            call draw_nests
+            call draw_hud
+            set_layer(21)
+            draw_rectangle(10, 28, 44, 9, black, 100, true)
+            draw_text(32, 30, v_msg, tiny64_font, 5, v_mcol, 100, NORMAL, CENTER)
+        end_frame
+    endfor v_f
+}
+
+def play_game {
+    v_score = 0
+    v_level = 1
+    v_lives = 3
+    v_deaths = 0
+    v_homed = 0
+    for v_n in (0, 4, 1)
+        v_nest[v_n] = 0
+    endfor v_n
+    v_egg = -1
+    v_eggt = 400
+    v_eggpop = 0
+    call setup_lanes
+    call duck_reset
+    v_state = 0
+    v_msg = "READY"
+    v_mcol = "yellow"
+    v_blen = 45
+    call banner
+    while v_lives > 0 then
+        call frame_common
+        if v_state == 0 then
+            call duck_update
+        elseif v_state == 1 then
+            v_stt = v_stt + 1
+            if v_stt >= 60 then
+                v_lives = v_lives - 1
+                if v_lives > 0 then
+                    call duck_reset
+                    v_state = 0
+                endif
+            endif
+        elseif v_state == 2 then
+            # a duckling made it home
+            v_stt = v_stt + 1
+            if v_stt >= 20 then
+                v_full = 1
+                for v_n in (0, 4, 1)
+                    if v_nest[v_n] == 0 then
+                        v_full = 0
+                    endif
+                endfor v_n
+                if v_full == 1 then
+                    v_score = v_score + 1000
+                    v_msg = "LEVEL " & int(v_level + 1)
+                    v_mcol = "lime"
+                    v_blen = 75
+                    v_state = 3
+                else
+                    call duck_reset
+                    v_state = 0
+                endif
+            endif
+        endif
+        if v_score > v_hi then
+            v_hi = v_score
+        endif
+        begin_frame
+            set_background_offset(0, 0, 0, 0)
+            call draw_scene
+        end_frame
+        if v_state == 3 then
+            call banner
+            v_level = v_level + 1
+            # a bonus duckling every other level
+            if v_level % 2 == 1 and v_lives < 6 then
+                v_lives = v_lives + 1
+            endif
+            for v_n in (0, 4, 1)
+                v_nest[v_n] = 0
+            endfor v_n
+            v_egg = -1
+            call setup_lanes
+            call duck_reset
+            v_state = 0
+        endif
+    endwhile
+    v_msg = "GAME OVER"
+    v_mcol = "red"
+    v_blen = 120
+    call banner
+}
+
+v_hi = 0
+v_frame = 0
+v_egg = -1
+v_eggt = 400
+v_eggpop = 0
+v_eggpx = 0
+for v_n in (0, 4, 1)
+    v_nest[v_n] = 0
+endfor v_n
+set_background(field, 0, 0)
+while true then
+    call title
+    call play_game
+endwhile

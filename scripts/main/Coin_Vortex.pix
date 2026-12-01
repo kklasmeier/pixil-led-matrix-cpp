@@ -1,0 +1,269 @@
+# ===========================================================================
+# COIN VORTEX - the spiral wishing-well funnel (64x64)
+#   ./run interactive -- main/Coin_Vortex.pix
+#
+# Looking down into a big funnel. A coin rolls in from the chute at the rim
+# and circles the slope. Friction slowly takes its energy, so it sinks
+# lower - and the lower it goes, the FASTER it has to circle to stay up, so
+# it speeds up into a dizzy whirl before it drops through the hole.
+# (The funnel's slope makes it behave like a planet orbiting a sun.)
+#
+# Sequences:
+#   ONE COIN     the classic spiral
+#   THREE COINS  launched together at slightly different speeds
+#   TOO FAST     launched faster than the funnel can hold: it flies out
+#   ELLIPSE      launched too slowly: a looping, swinging orbit (rosette)
+#   PARADE       a coin every second and a half
+# ===========================================================================
+
+fps(60)
+
+v_CX = 31.5
+v_CY = 31.5
+v_RIM = 30
+v_HOLE = 3
+v_GM = 96000         # pull of the funnel (px^3 / s^2)
+v_DRAG = 0.062       # rolling friction: ~18 s from rim to hole
+v_MAXC = 10
+v_TL = 40            # trail length
+
+create_array(v_cx, 10)
+create_array(v_cy, 10)
+create_array(v_vx, 10)
+create_array(v_vy, 10)
+create_array(v_st, 10)       # 0 unused, 1 rolling, 2 flying out, 3 dropped in
+create_array(v_cc, 10, string)
+create_array(v_age, 10)
+create_array(v_trx, 400)     # trail ring buffers: coin*40 + k
+create_array(v_try, 400)
+create_array(v_tpos, 10)
+
+# ---------------------------------------------------------------------------
+# The funnel, shaded deeper toward the middle
+# ---------------------------------------------------------------------------
+define_sprite(funnel, 64, 64)
+    sprite_cel(0)
+    for v_r in (30, 4, -1)
+        v_in = 3 + (v_r - 4) * 0.55
+        draw_circle(32, 32, v_r, gray, v_in, true)
+    endfor v_r
+    for v_r in (30, 6, -4)
+        draw_circle(32, 32, v_r, light_gray, 10 + v_r // 3, false)
+    endfor v_r
+    # a soft highlight on the upper-left slope
+    for v_k in (0, 20, 1)
+        v_a = 3.6 + v_k * 0.05
+        plot(int(32 + 26 * cos(v_a)), int(32 + 26 * sin(v_a)), white, 22)
+        plot(int(32 + 22 * cos(v_a)), int(32 + 22 * sin(v_a)), white, 14)
+    endfor v_k
+    # rim
+    draw_circle(32, 32, 31, silver, 45, false)
+    # the hole
+    draw_circle(32, 32, 3, black, 100, true)
+    draw_circle(32, 32, 3, silver, 40, false)
+    # coin chute at the top
+    draw_rectangle(10, 0, 22, 2, gray, 35, true)
+    draw_line(10, 2, 31, 2, silver, 45)
+endsprite
+
+# ---------------------------------------------------------------------------
+# Coins
+# ---------------------------------------------------------------------------
+# launch coin slot v_c at the top of the rim moving right at v_sp x circular
+def launch {
+    v_r0 = 28
+    v_cx[v_c] = v_CX + v_r0 * cos(v_lang)
+    v_cy[v_c] = v_CY + v_r0 * sin(v_lang)
+    v_vc = sqrt(v_GM / v_r0) * v_sp
+    # tangential, clockwise on screen
+    v_vx[v_c] = 0 - sin(v_lang) * v_vc
+    v_vy[v_c] = cos(v_lang) * v_vc
+    v_st[v_c] = 1
+    v_age[v_c] = 0
+    v_tpos[v_c] = 0
+    for v_k in (0, v_TL - 1, 1)
+        v_trx[v_c * 40 + v_k] = v_cx[v_c]
+        v_try[v_c * 40 + v_k] = v_cy[v_c]
+    endfor v_k
+    v_metal = random(0, 2, 0)
+    if v_metal == 0 then
+        v_cc[v_c] = "gold"
+    elseif v_metal == 1 then
+        v_cc[v_c] = "orange"
+    else
+        v_cc[v_c] = "silver"
+    endif
+}
+
+def move_coins {
+    for v_c in (0, v_MAXC - 1, 1)
+        if v_st[v_c] == 1 or v_st[v_c] == 2 then
+            v_dx = v_cx[v_c] - v_CX
+            v_dy = v_cy[v_c] - v_CY
+            v_r = sqrt(v_dx * v_dx + v_dy * v_dy)
+            # more, smaller steps when it is whirling fast near the hole
+            v_ns = 4 + int(60 / max(3, v_r))
+            v_h = 1 / 60 / v_ns
+            for v_s in (1, v_ns, 1)
+                v_dx = v_cx[v_c] - v_CX
+                v_dy = v_cy[v_c] - v_CY
+                v_r2 = v_dx * v_dx + v_dy * v_dy
+                v_r = sqrt(v_r2)
+                if v_st[v_c] == 1 then
+                    v_a = 0 - v_GM / (v_r2 * v_r)
+                    v_vx[v_c] = v_vx[v_c] + (v_a * v_dx - v_DRAG * v_vx[v_c]) * v_h
+                    v_vy[v_c] = v_vy[v_c] + (v_a * v_dy - v_DRAG * v_vy[v_c]) * v_h
+                endif
+                v_cx[v_c] = v_cx[v_c] + v_vx[v_c] * v_h
+                v_cy[v_c] = v_cy[v_c] + v_vy[v_c] * v_h
+            endfor v_s
+            v_age[v_c] = v_age[v_c] + 1
+            if v_st[v_c] == 1 and v_r < v_HOLE then
+                # plink - through the hole
+                v_st[v_c] = 3
+                v_age[v_c] = 0
+                v_count = v_count + 1
+            elseif v_st[v_c] == 1 and v_r > v_RIM + 1 then
+                v_st[v_c] = 2
+                v_outt = 90
+            elseif v_st[v_c] == 2 and (v_cx[v_c] < -10 or v_cx[v_c] > 74 or v_cy[v_c] < -10 or v_cy[v_c] > 74) then
+                v_st[v_c] = 0
+            endif
+            v_tpos[v_c] = (v_tpos[v_c] + 1) % v_TL
+            v_trx[v_c * 40 + v_tpos[v_c]] = v_cx[v_c]
+            v_try[v_c * 40 + v_tpos[v_c]] = v_cy[v_c]
+        elseif v_st[v_c] == 3 then
+            v_age[v_c] = v_age[v_c] + 1
+            if v_age[v_c] > 40 then
+                v_st[v_c] = 0
+            endif
+        endif
+    endfor v_c
+}
+
+def draw_coins {
+    for v_c in (0, v_MAXC - 1, 1)
+        if v_st[v_c] == 1 or v_st[v_c] == 2 then
+            # fading trail
+            for v_k in (1, v_tlen - 1, 1)
+                v_j = (v_tpos[v_c] - v_k + v_TL) % v_TL
+                mplot(int(v_trx[v_c * 40 + v_j] + 0.5), int(v_try[v_c * 40 + v_j] + 0.5), v_cc[v_c], int(75 * (1 - v_k / v_tlen)) + 4)
+            endfor v_k
+            # the coin: a 2x2 disc that glints as it rolls
+            v_x0 = floor(v_cx[v_c] - 0.5)
+            v_y0 = floor(v_cy[v_c] - 0.5)
+            mplot(v_x0, v_y0, v_cc[v_c], 100)
+            mplot(v_x0 + 1, v_y0, v_cc[v_c], 85)
+            mplot(v_x0, v_y0 + 1, v_cc[v_c], 85)
+            mplot(v_x0 + 1, v_y0 + 1, v_cc[v_c], 70)
+            if (v_age[v_c] // 7 + v_c) % 5 == 0 then
+                mplot(v_x0, v_y0, white, 100)
+            endif
+        elseif v_st[v_c] == 3 then
+            # ripple of light as it drops through
+            draw_circle(32, 32, 3 + v_age[v_c] // 6, v_cc[v_c], max(5, 70 - v_age[v_c] * 2), false)
+        endif
+    endfor v_c
+}
+
+def draw_hud {
+    draw_text(1, 58, v_name, tiny64_font, 5, yellow, 75)
+    draw_text(63, 58, "" & int(v_count), tiny64_font, 5, gold, 80, NORMAL, RIGHT)
+    if v_outt > 0 then
+        draw_text(32, 26, "OUT!", tiny64_font, 5, red, min(100, v_outt * 3), NORMAL, CENTER)
+        v_outt = v_outt - 1
+    endif
+}
+
+def active_count {
+    v_live = 0
+    for v_c in (0, v_MAXC - 1, 1)
+        if v_st[v_c] != 0 then
+            v_live = v_live + 1
+        endif
+    endfor v_c
+}
+
+def frame {
+    call move_coins
+    begin_frame
+        call draw_coins
+        call draw_hud
+    end_frame
+}
+
+# run until every coin is gone (or v_cap frames)
+def run_until_empty {
+    v_f = 0
+    v_live = 1
+    while v_live > 0 and v_f < v_cap then
+        call frame
+        call active_count
+        v_f = v_f + 1
+    endwhile
+    for v_f in (1, 60, 1)
+        call frame
+    endfor v_f
+}
+
+def clear_coins {
+    for v_c in (0, v_MAXC - 1, 1)
+        v_st[v_c] = 0
+    endfor v_c
+}
+
+v_count = 0
+v_outt = 0
+v_cap = 2700
+set_background(funnel, 0, 0)
+while true then
+    call clear_coins
+    v_tlen = v_TL
+    v_name = "ONE COIN"
+    v_c = 0
+    v_lang = -1.57
+    v_sp = 1.0
+    call launch
+    call run_until_empty
+
+    v_name = "THREE COINS"
+    for v_c in (0, 2, 1)
+        v_lang = -1.57 + v_c * 2.094
+        v_sp = 0.9 + v_c * 0.055
+        call launch
+    endfor v_c
+    call run_until_empty
+
+    v_name = "TOO FAST"
+    v_c = 0
+    v_lang = -1.57
+    v_sp = 1.5
+    call launch
+    for v_f in (1, 150, 1)
+        call frame
+    endfor v_f
+    v_c = 1
+    v_sp = 1.0
+    call launch
+    call run_until_empty
+
+    v_name = "ELLIPSE"
+    v_c = 0
+    v_lang = -1.57
+    v_sp = 0.62
+    call launch
+    call run_until_empty
+
+    v_name = "PARADE"
+    v_tlen = 24
+    for v_n in (0, 7, 1)
+        v_c = v_n
+        v_lang = -1.57
+        v_sp = 0.95 + random(0, 0.1, 2)
+        call launch
+        for v_f in (1, 90, 1)
+            call frame
+        endfor v_f
+    endfor v_n
+    call run_until_empty
+endwhile

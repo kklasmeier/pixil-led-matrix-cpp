@@ -1,0 +1,520 @@
+# ===========================================================================
+# CLOCK HANDS - kinetic clock-hand choreography that tells the time (64x64)
+#   ./run interactive -- main/Clock_Hands.pix
+#
+# A wall of 56 tiny analog clocks (8 x 7). Each clock has two hands and each
+# hand only knows its own angle - yet together they ripple, swirl, flock and
+# scissor across the wall. Every so often the hands sweep into place and the
+# whole wall spells out the current time (hours in gold, minutes in white),
+# holds, and then unwinds into the next pattern.
+#
+# Digits are drawn with 2 x 3 clocks: each clock's two hands point toward the
+# neighbours that continue the stroke. Clocks that are not part of a digit
+# rest with both hands pointing down-left.
+#
+# Tuning: v_PAT_S (seconds per pattern), v_TIME_S (seconds showing time),
+# v_W (base hand speed, rad/s).
+# ===========================================================================
+
+fps(60)
+
+v_PAT_S = 11         # seconds of each pattern
+v_TIME_S = 7         # seconds the time is shown
+v_W = 1.2            # base hand speed (rad / s)
+v_PI = 3.14159265
+
+v_COLS = 8
+v_ROWS = 7
+v_NC = 56
+v_HL = 4.4           # hand length (reaches the neighbouring clock)
+
+create_array(v_ccx, 56)      # clock centres
+create_array(v_ccy, 56)
+create_array(v_cd, 56)       # distance / angle from the wall centre
+create_array(v_ca, 56)
+create_array(v_a1, 56)       # current hand angles
+create_array(v_a2, 56)
+create_array(v_s1, 56)       # snapshot (start of a transition)
+create_array(v_s2, 56)
+create_array(v_d1, 56)       # transition: total turn to make
+create_array(v_d2, 56)
+create_array(v_p1, 56)       # pattern angle at transition start
+create_array(v_p2, 56)
+create_array(v_t1, 56)       # time-display target angles
+create_array(v_t2, 56)
+create_array(v_role, 56)     # 0 rest, 1 hour digit, 2 minute digit
+
+for v_r in (0, v_ROWS - 1, 1)
+    for v_c in (0, v_COLS - 1, 1)
+        v_i = v_r * v_COLS + v_c
+        v_ccx[v_i] = 3.5 + 8 * v_c
+        v_ccy[v_i] = 4 + 9 * v_r
+        v_dx = v_ccx[v_i] - 31.5
+        v_dy = v_ccy[v_i] - 31
+        v_cd[v_i] = sqrt(v_dx * v_dx + v_dy * v_dy)
+        v_ca[v_i] = atan2(v_dy, v_dx)
+        v_a1[v_i] = 3 * v_PI / 4
+        v_a2[v_i] = 3 * v_PI / 4
+    endfor v_c
+endfor v_r
+
+# ---------------------------------------------------------------------------
+# Digit glyphs: 10 digits x 6 clocks x 2 hands, direction codes
+#   0 right, 1 down, 2 left, 3 up, 4 rest (down-left)
+# ---------------------------------------------------------------------------
+create_array(v_gh1, 60)
+create_array(v_gh2, 60)
+def g(v_dg, v_q, v_h1, v_h2) {
+    v_gh1[v_dg * 6 + v_q] = v_h1
+    v_gh2[v_dg * 6 + v_q] = v_h2
+}
+# clocks in a digit: 0 top-left, 1 top-right, 2 mid-left, 3 mid-right,
+#                    4 bottom-left, 5 bottom-right
+call g(0, 0, 0, 1)
+call g(0, 1, 2, 1)
+call g(0, 2, 3, 1)
+call g(0, 3, 3, 1)
+call g(0, 4, 3, 0)
+call g(0, 5, 3, 2)
+call g(1, 0, 4, 4)
+call g(1, 1, 1, 1)
+call g(1, 2, 4, 4)
+call g(1, 3, 3, 1)
+call g(1, 4, 4, 4)
+call g(1, 5, 3, 3)
+call g(2, 0, 0, 0)
+call g(2, 1, 2, 1)
+call g(2, 2, 0, 1)
+call g(2, 3, 2, 3)
+call g(2, 4, 3, 0)
+call g(2, 5, 2, 2)
+call g(3, 0, 0, 0)
+call g(3, 1, 2, 1)
+call g(3, 2, 0, 0)
+call g(3, 3, 3, 1)
+call g(3, 4, 0, 0)
+call g(3, 5, 2, 3)
+call g(4, 0, 1, 1)
+call g(4, 1, 1, 1)
+call g(4, 2, 3, 0)
+call g(4, 3, 3, 1)
+call g(4, 4, 4, 4)
+call g(4, 5, 3, 3)
+call g(5, 0, 0, 1)
+call g(5, 1, 2, 2)
+call g(5, 2, 3, 0)
+call g(5, 3, 2, 1)
+call g(5, 4, 0, 0)
+call g(5, 5, 2, 3)
+call g(6, 0, 0, 1)
+call g(6, 1, 2, 2)
+call g(6, 2, 3, 1)
+call g(6, 3, 2, 1)
+call g(6, 4, 3, 0)
+call g(6, 5, 3, 2)
+call g(7, 0, 0, 0)
+call g(7, 1, 2, 1)
+call g(7, 2, 4, 4)
+call g(7, 3, 3, 1)
+call g(7, 4, 4, 4)
+call g(7, 5, 3, 3)
+call g(8, 0, 0, 1)
+call g(8, 1, 2, 1)
+call g(8, 2, 3, 1)
+call g(8, 3, 3, 2)
+call g(8, 4, 3, 0)
+call g(8, 5, 3, 2)
+call g(9, 0, 0, 1)
+call g(9, 1, 2, 1)
+call g(9, 2, 3, 0)
+call g(9, 3, 3, 1)
+call g(9, 4, 0, 0)
+call g(9, 5, 3, 2)
+
+# direction code -> angle (screen coords: y down)
+def code_angle {
+    if v_code == 0 then
+        v_ang = 0
+    elseif v_code == 1 then
+        v_ang = v_PI / 2
+    elseif v_code == 2 then
+        v_ang = v_PI
+    elseif v_code == 3 then
+        v_ang = 3 * v_PI / 2
+    else
+        v_ang = 3 * v_PI / 4
+    endif
+}
+
+# Fill v_t1 / v_t2 / v_role with the current time (rows 2-4 of the wall)
+def time_targets {
+    for v_i in (0, v_NC - 1, 1)
+        v_t1[v_i] = 3 * v_PI / 4
+        v_t2[v_i] = 3 * v_PI / 4
+        v_role[v_i] = 0
+    endfor v_i
+    v_hh = get_datetime("h")
+    v_mm = get_datetime("mi")
+    # a single-digit hour leaves column pair 0 blank: shift everything one
+    # clock to the left so the three digits sit centred on the wall
+    v_xoff = 0
+    if v_hh < 10 then
+        v_xoff = -1
+    endif
+    for v_dpos in (0, 3, 1)
+        if v_dpos == 0 then
+            v_dig = v_hh // 10
+        elseif v_dpos == 1 then
+            v_dig = v_hh % 10
+        elseif v_dpos == 2 then
+            v_dig = v_mm // 10
+        else
+            v_dig = v_mm % 10
+        endif
+        # a leading zero on the hour stays blank
+        if not (v_dpos == 0 and v_dig == 0) then
+            for v_q in (0, 5, 1)
+                v_i = (2 + v_q // 2) * v_COLS + v_dpos * 2 + v_xoff + v_q % 2
+                v_code = v_gh1[v_dig * 6 + v_q]
+                call code_angle
+                v_t1[v_i] = v_ang
+                v_code = v_gh2[v_dig * 6 + v_q]
+                call code_angle
+                v_t2[v_i] = v_ang
+                # clocks resting inside a digit stay dim
+                if v_gh1[v_dig * 6 + v_q] != 4 then
+                    v_role[v_i] = 1
+                    if v_dpos >= 2 then
+                        v_role[v_i] = 2
+                    endif
+                endif
+            endfor v_q
+        endif
+    endfor v_dpos
+}
+
+# ---------------------------------------------------------------------------
+# Patterns: v_pat, clock v_i, time v_ts -> v_ph1, v_ph2 (continuous in time)
+# ---------------------------------------------------------------------------
+def pattern {
+    v_c = v_i % v_COLS
+    v_r = v_i // v_COLS
+    if v_pat == 0 then
+        # SWEEP: straight lines turning, each column a little behind
+        v_ph1 = v_ts * v_W + v_c * 0.45
+        v_ph2 = v_ph1 + v_PI
+    elseif v_pat == 1 then
+        # SCISSORS: hands open and close in mirror image
+        v_ph1 = v_ts * v_W + (v_c + v_r) * 0.4
+        v_ph2 = v_PI / 2 - v_ts * v_W - (v_c + v_r) * 0.4
+    elseif v_pat == 2 then
+        # RIPPLE: rings travel out from the middle
+        v_ph1 = v_cd[v_i] * 0.14 - v_ts * v_W * 1.3
+        v_ph2 = v_ph1 + v_PI / 2
+    elseif v_pat == 3 then
+        # PINWHEEL: hands follow the angle around the centre
+        v_ph1 = v_ca[v_i] + v_ts * v_W
+        v_ph2 = v_ca[v_i] + v_PI - v_ts * v_W * 0.5
+    elseif v_pat == 4 then
+        # FLOCK: every clock moves exactly alike
+        v_ph1 = v_ts * v_W * 1.1
+        v_ph2 = 0 - v_ts * v_W * 0.75
+    elseif v_pat == 5 then
+        # LATTICE: a diamond net that breathes
+        v_sg = 1
+        if (v_c + v_r) % 2 == 1 then
+            v_sg = -1
+        endif
+        v_br = sin(v_ts * 0.9 + v_c * 0.25 + v_r * 0.25) * v_PI / 4
+        v_ph1 = v_PI / 4 + v_sg * v_br
+        v_ph2 = v_PI / 4 + v_PI - v_sg * v_br
+    elseif v_pat == 6 then
+        # REEDS: vertical lines swaying in a breeze
+        v_sw = sin(v_ts * 1.8 - v_c * 0.55 + v_r * 0.2) * 0.7
+        v_ph1 = v_PI / 2 + v_sw
+        v_ph2 = 3 * v_PI / 2 + v_sw * 0.6
+    else
+        # VORTEX: hands lie along circles, inner rings turn faster
+        v_ph1 = v_ca[v_i] + v_PI / 2 + v_ts * v_W * (1.6 - v_cd[v_i] / 30)
+        v_ph2 = v_ph1 + v_PI
+    endif
+}
+
+# The same patterns for the whole wall at once: the branch is picked once
+# per frame and each loop is kept tight (this is the per-frame hot path).
+create_array(v_cc, 56)       # column / row of each clock
+create_array(v_cr, 56)
+for v_i in (0, 55, 1)
+    v_cc[v_i] = v_i % 8
+    v_cr[v_i] = v_i // 8
+endfor v_i
+
+def pattern_frame {
+    v_tw = v_ts * v_W
+    if v_pat == 0 then
+        for v_i in (0, v_NC - 1, 1)
+            v_ph1 = v_tw + v_cc[v_i] * 0.45
+            v_a1[v_i] = v_ph1
+            v_a2[v_i] = v_ph1 + v_PI
+        endfor v_i
+    elseif v_pat == 1 then
+        for v_i in (0, v_NC - 1, 1)
+            v_q = (v_cc[v_i] + v_cr[v_i]) * 0.4
+            v_a1[v_i] = v_tw + v_q
+            v_a2[v_i] = v_PI / 2 - v_tw - v_q
+        endfor v_i
+    elseif v_pat == 2 then
+        for v_i in (0, v_NC - 1, 1)
+            v_ph1 = v_cd[v_i] * 0.14 - v_tw * 1.3
+            v_a1[v_i] = v_ph1
+            v_a2[v_i] = v_ph1 + v_PI / 2
+        endfor v_i
+    elseif v_pat == 3 then
+        for v_i in (0, v_NC - 1, 1)
+            v_a1[v_i] = v_ca[v_i] + v_tw
+            v_a2[v_i] = v_ca[v_i] + v_PI - v_tw * 0.5
+        endfor v_i
+    elseif v_pat == 4 then
+        v_ph1 = v_tw * 1.1
+        v_ph2 = 0 - v_tw * 0.75
+        for v_i in (0, v_NC - 1, 1)
+            v_a1[v_i] = v_ph1
+            v_a2[v_i] = v_ph2
+        endfor v_i
+    elseif v_pat == 5 then
+        for v_i in (0, v_NC - 1, 1)
+            v_br = sin(v_ts * 0.9 + (v_cc[v_i] + v_cr[v_i]) * 0.25) * v_PI / 4
+            if (v_cc[v_i] + v_cr[v_i]) % 2 == 1 then
+                v_br = 0 - v_br
+            endif
+            v_a1[v_i] = v_PI / 4 + v_br
+            v_a2[v_i] = v_PI / 4 + v_PI - v_br
+        endfor v_i
+    elseif v_pat == 6 then
+        for v_i in (0, v_NC - 1, 1)
+            v_sw = sin(v_ts * 1.8 - v_cc[v_i] * 0.55 + v_cr[v_i] * 0.2) * 0.7
+            v_a1[v_i] = v_PI / 2 + v_sw
+            v_a2[v_i] = 3 * v_PI / 2 + v_sw * 0.6
+        endfor v_i
+    else
+        for v_i in (0, v_NC - 1, 1)
+            v_ph1 = v_ca[v_i] + v_PI / 2 + v_tw * (1.6 - v_cd[v_i] / 30)
+            v_a1[v_i] = v_ph1
+            v_a2[v_i] = v_ph1 + v_PI
+        endfor v_i
+    endif
+}
+
+# wrap an angle difference into -pi..pi
+def wrapd {
+    v_wd = (v_wd + v_PI) % (2 * v_PI) - v_PI
+}
+
+def pat_name {
+    if v_pat == 0 then
+        v_pname = "SWEEP"
+    elseif v_pat == 1 then
+        v_pname = "SCISSORS"
+    elseif v_pat == 2 then
+        v_pname = "RIPPLE"
+    elseif v_pat == 3 then
+        v_pname = "PINWHEEL"
+    elseif v_pat == 4 then
+        v_pname = "FLOCK"
+    elseif v_pat == 5 then
+        v_pname = "LATTICE"
+    elseif v_pat == 6 then
+        v_pname = "REEDS"
+    else
+        v_pname = "VORTEX"
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Drawing
+# ---------------------------------------------------------------------------
+define_sprite(faces, 64, 64)
+    sprite_cel(0)
+    for v_i in (0, 55, 1)
+        draw_circle(int(v_ccx[v_i]), int(v_ccy[v_i]), 4, gray, 6, false)
+    endfor v_i
+endsprite
+
+# Hand pixels come from a table: 72 directions (5 degrees apart) x 4 pixels,
+# as offsets from each clock's centre pixel - no trig while drawing.
+create_array(v_tdx, 288)
+create_array(v_tdy, 288)
+for v_k in (0, 71, 1)
+    v_ang = v_k * 2 * v_PI / 72
+    for v_s in (0, 3, 1)
+        v_ll = (v_s + 1) * v_HL / 4
+        v_tdx[v_k * 4 + v_s] = floor(0.5 + 0.5 + cos(v_ang) * v_ll) - 1
+        v_tdy[v_k * 4 + v_s] = floor(0.5 + sin(v_ang) * v_ll)
+    endfor v_s
+endfor v_k
+create_array(v_cpx, 56)      # centre pixel of each clock
+create_array(v_cpy, 56)
+create_array(v_chue, 56)     # colour offset across the wall
+for v_i in (0, 55, 1)
+    v_cpx[v_i] = int(v_ccx[v_i] + 0.5)
+    v_cpy[v_i] = int(v_ccy[v_i] + 0.5)
+    v_chue[v_i] = (v_i % 8) * 4 + (v_i // 8) * 3
+endfor v_i
+v_TK = 72 / (2 * v_PI)
+
+def draw_wall {
+    for v_i in (0, v_NC - 1, 1)
+        if v_mode >= 1 then
+            # the time: digits bright, the rest dimmed
+            if v_role[v_i] == 1 then
+                v_hc = "gold"
+                v_hin = 100
+            elseif v_role[v_i] == 2 then
+                v_hc = "white"
+                v_hin = 95
+            else
+                v_hc = v_hue0i
+                v_hin = 22
+            endif
+        else
+            v_hc = (v_hue0i + v_chue[v_i]) % 100
+            v_hin = 85
+        endif
+        v_x = v_cpx[v_i]
+        v_y = v_cpy[v_i]
+        v_k = (int(v_a1[v_i] * v_TK + 0.5) % 72) * 4
+        mplot(v_x + v_tdx[v_k], v_y + v_tdy[v_k], v_hc, v_hin)
+        mplot(v_x + v_tdx[v_k + 1], v_y + v_tdy[v_k + 1], v_hc, v_hin)
+        mplot(v_x + v_tdx[v_k + 2], v_y + v_tdy[v_k + 2], v_hc, v_hin)
+        mplot(v_x + v_tdx[v_k + 3], v_y + v_tdy[v_k + 3], v_hc, v_hin)
+        v_k = (int(v_a2[v_i] * v_TK + 0.5) % 72) * 4
+        mplot(v_x + v_tdx[v_k], v_y + v_tdy[v_k], v_hc, v_hin)
+        mplot(v_x + v_tdx[v_k + 1], v_y + v_tdy[v_k + 1], v_hc, v_hin)
+        mplot(v_x + v_tdx[v_k + 2], v_y + v_tdy[v_k + 2], v_hc, v_hin)
+        mplot(v_x + v_tdx[v_k + 3], v_y + v_tdy[v_k + 3], v_hc, v_hin)
+        mplot(v_x, v_y, v_hc, v_hin)
+    endfor v_i
+}
+
+def draw_name {
+    if v_namet > 0 then
+        v_ni = min(70, v_namet * 3, (120 - v_namet) * 4)
+        if v_ni > 0 then
+            draw_rectangle(0, 0, v_namew, 7, black, 100, true)
+            draw_text(1, 1, v_pname, tiny64_font, 5, v_hue0, v_ni)
+        endif
+        v_namet = v_namet - 1
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Transitions
+# ---------------------------------------------------------------------------
+# blend from the current angles into pattern v_pat over v_bf frames;
+# columns start a little apart so the change sweeps across the wall
+def blend_to_pattern {
+    for v_i in (0, v_NC - 1, 1)
+        v_s1[v_i] = v_a1[v_i]
+        v_s2[v_i] = v_a2[v_i]
+        call pattern
+        v_p1[v_i] = v_ph1
+        v_p2[v_i] = v_ph2
+        v_wd = v_ph1 - v_s1[v_i]
+        call wrapd
+        v_d1[v_i] = v_wd
+        v_wd = v_ph2 - v_s2[v_i]
+        call wrapd
+        v_d2[v_i] = v_wd
+    endfor v_i
+    v_t0 = v_ts
+}
+
+def blend_step {
+    # v_bf frames, current frame v_bk -> updates angles
+    for v_i in (0, v_NC - 1, 1)
+        v_c = v_i % v_COLS
+        v_u = max(0, min(1, (v_bk - v_c * 4) / (v_bf - 28)))
+        v_e = v_u * v_u * (3 - 2 * v_u)
+        call pattern
+        v_a1[v_i] = v_s1[v_i] + v_e * (v_d1[v_i] + v_ph1 - v_p1[v_i])
+        v_a2[v_i] = v_s2[v_i] + v_e * (v_d2[v_i] + v_ph2 - v_p2[v_i])
+    endfor v_i
+}
+
+# ---------------------------------------------------------------------------
+# Main loop
+# ---------------------------------------------------------------------------
+v_ts = 0
+v_hue0 = 55
+v_hue0i = 55
+v_pat = 0
+v_namet = 0
+v_namew = 30
+set_background(faces, 0, 0)
+call time_targets
+
+while true then
+    # ---- pattern: blend in, then run
+    call pat_name
+    v_namet = 120
+    v_namew = 4 * 8 + 1
+    v_mode = 0
+    call blend_to_pattern
+    v_bf = 90
+    v_frames = int(v_PAT_S * 30)
+    for v_f in (0, v_frames, 1)
+        v_ts = v_ts + 1 / 30
+        v_hue0 = (v_hue0 + 0.05) % 100
+        v_hue0i = int(v_hue0)
+        if v_f <= v_bf then
+            v_bk = v_f
+            call blend_step
+        else
+            call pattern_frame
+        endif
+        begin_frame
+            call draw_wall
+            call draw_name
+        end_frame
+    endfor v_f
+
+    # ---- the hands sweep into the time, column by column
+    call time_targets
+    v_mode = 1
+    for v_i in (0, v_NC - 1, 1)
+        v_s1[v_i] = v_a1[v_i]
+        v_s2[v_i] = v_a2[v_i]
+        # always turn forward, at least one extra full turn
+        v_d1[v_i] = (v_t1[v_i] - v_s1[v_i]) % (2 * v_PI) + 2 * v_PI
+        v_d2[v_i] = (v_t2[v_i] - v_s2[v_i]) % (2 * v_PI) + 2 * v_PI
+    endfor v_i
+    for v_f in (1, 110, 1)
+        v_ts = v_ts + 1 / 30
+        for v_i in (0, v_NC - 1, 1)
+            v_c = v_i % v_COLS
+            v_u = max(0, min(1, (v_f - v_c * 5) / 70))
+            v_e = v_u * v_u * (3 - 2 * v_u)
+            v_a1[v_i] = v_s1[v_i] + v_d1[v_i] * v_e
+            v_a2[v_i] = v_s2[v_i] + v_d2[v_i] * v_e
+        endfor v_i
+        begin_frame
+            call draw_wall
+        end_frame
+    endfor v_f
+
+    # ---- hold the time
+    v_mode = 2
+    for v_f in (1, int(v_TIME_S * 30), 1)
+        v_ts = v_ts + 1 / 30
+        begin_frame
+            call draw_wall
+        end_frame
+    endfor v_f
+
+    # ---- next pattern (never the same one twice in a row)
+    v_last = v_pat
+    v_pat = random(0, 7, 0)
+    while v_pat == v_last then
+        v_pat = random(0, 7, 0)
+    endwhile
+endwhile

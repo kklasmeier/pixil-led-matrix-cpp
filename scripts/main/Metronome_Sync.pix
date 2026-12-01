@@ -1,0 +1,308 @@
+# ===========================================================================
+# METRONOME SYNC - fifteen metronomes find the beat together (64x64)
+#   ./run interactive -- main/Metronome_Sync.pix
+#
+# Three rows of metronomes, each row standing on a board that rests on two
+# soda cans. Each metronome ticks at almost - but not exactly - the same
+# tempo. Every swing pushes its board a tiny bit sideways, and the moving
+# board nudges all the other metronomes on it. Started at random, they drift
+# into lock-step over half a minute. Clamp the boards down and they slowly
+# drift apart again.
+#
+# The coupling is the classic Kuramoto model: each metronome's phase is
+# pulled toward the group's average phase, with a strength set by how free
+# the boards are to slide. The bar on the right edge shows how synchronised
+# they are (0 = random, full = perfect lock-step). The little light at the
+# foot of each metronome flashes on every tick.
+#
+# Sequences: RANDOM START, CLAMPED, TWO CAMPS (they split into two groups
+# swinging opposite ways), THE ODD ONE (one is tuned too fast to join in),
+# RIPPLE START, and WEAK BOARD (barely enough coupling - clusters form and
+# break apart).
+# ===========================================================================
+
+fps(60)
+
+v_DT = 1 / 60
+v_N = 15
+v_W0 = 2 * 3.14159265   # base tempo: one full swing a second (120 ticks/min)
+v_SPREAD = 0.035     # tempo differences, as a fraction of v_W0
+v_AMP = 0.5          # swing amplitude (radians)
+v_ARM = 14           # arm length (px)
+
+create_array(v_ph, 15)       # phase
+create_array(v_om, 15)       # natural tempo (rad/s)
+create_array(v_mx, 15)       # centre x
+create_array(v_myb, 15)      # base y (top of the board)
+create_array(v_row, 15)
+create_array(v_flash, 15)    # tick light timer
+create_array(v_side, 15)     # sign of the last swing, for tick detection
+create_array(v_mhue, 15)
+
+for v_i in (0, 14, 1)
+    v_mx[v_i] = 6 + (v_i % 5) * 12
+    v_row[v_i] = v_i // 5
+    v_myb[v_i] = 18 + v_row[v_i] * 20
+endfor v_i
+
+# ---------------------------------------------------------------------------
+# Metronome body (9 x 13), a wooden pyramid with a dark face plate
+# ---------------------------------------------------------------------------
+define_sprite(mbody, 9, 13)
+    sprite_cel(0)
+    for v_y in (0, 12, 1)
+        v_hw = 1 + v_y * 3 / 12
+        draw_line(int(4 - v_hw + 0.5), v_y, int(4 + v_hw + 0.5), v_y, wood_brown, 45)
+    endfor v_y
+    for v_y in (2, 11, 1)
+        plot(4, v_y, dark_brown, 60)
+    endfor v_y
+    for v_y in (3, 10, 2)
+        plot(3, v_y, tan, 30)
+        plot(5, v_y, tan, 30)
+    endfor v_y
+    draw_line(0, 12, 8, 12, dark_brown, 55)
+endsprite
+
+for v_i in (0, 14, 1)
+    show_sprite(mbody, v_mx[v_i] - 4, v_myb[v_i] - 13, v_i, 1)
+endfor v_i
+
+# ---------------------------------------------------------------------------
+# Sequences
+# ---------------------------------------------------------------------------
+def set_tempos {
+    # natural tempos spread evenly (shuffled) within +/- v_SPREAD
+    for v_i in (0, v_N - 1, 1)
+        v_om[v_i] = v_W0 * (1 + v_SPREAD * (2 * random(0, 1, 3) - 1))
+        v_mhue[v_i] = 52
+    endfor v_i
+}
+
+def random_phases {
+    for v_i in (0, v_N - 1, 1)
+        v_ph[v_i] = random(0, 6.283, 3)
+    endfor v_i
+}
+
+def setup_seq {
+    v_harm = 1           # 1 = in-phase pull, 2 = in-phase or anti-phase
+    v_kmax = 0.5         # coupling once the boards are free
+    v_kdelay = 4         # seconds clamped before the boards are freed
+    v_secs = 32
+    v_clamp = 0
+    if v_seq == 0 then
+        v_name = "RANDOM START"
+        call set_tempos
+        call random_phases
+    elseif v_seq == 1 then
+        v_name = "CLAMPED"
+        v_clamp = 1
+        v_secs = 22
+    elseif v_seq == 2 then
+        v_name = "TWO CAMPS"
+        v_harm = 2
+        v_kmax = 0.6
+        call set_tempos
+        call random_phases
+    elseif v_seq == 3 then
+        v_name = "THE ODD ONE"
+        call set_tempos
+        call random_phases
+        # the middle metronome's weight is set much too low: far too fast
+        v_om[7] = v_W0 * 1.22
+        v_mhue[7] = 0
+    elseif v_seq == 4 then
+        v_name = "RIPPLE START"
+        call set_tempos
+        # started one after another, a wave of phase across the boards
+        for v_i in (0, v_N - 1, 1)
+            v_ph[v_i] = v_i * 6.283 / v_N * 2
+        endfor v_i
+        v_kdelay = 3
+    else
+        v_name = "WEAK BOARD"
+        v_kmax = 0.32
+        v_secs = 36
+        call set_tempos
+        call random_phases
+    endif
+    for v_i in (0, v_N - 1, 1)
+        v_side[v_i] = 0
+        v_flash[v_i] = 0
+    endfor v_i
+}
+
+# ---------------------------------------------------------------------------
+# One time step: order parameter, coupling, phases
+# ---------------------------------------------------------------------------
+def step {
+    v_sc = 0
+    v_ss = 0
+    v_sc2 = 0
+    v_ss2 = 0
+    for v_i in (0, v_N - 1, 1)
+        v_sc = v_sc + cos(v_ph[v_i])
+        v_ss = v_ss + sin(v_ph[v_i])
+        if v_harm == 2 then
+            v_sc2 = v_sc2 + cos(2 * v_ph[v_i])
+            v_ss2 = v_ss2 + sin(2 * v_ph[v_i])
+        endif
+    endfor v_i
+    v_r = sqrt(v_sc * v_sc + v_ss * v_ss) / v_N
+    v_psi = atan2(v_ss, v_sc)
+    if v_harm == 2 then
+        v_r2 = sqrt(v_sc2 * v_sc2 + v_ss2 * v_ss2) / v_N
+        v_psi2 = atan2(v_ss2, v_sc2)
+    endif
+    for v_i in (0, v_N - 1, 1)
+        if v_harm == 1 then
+            v_dp = v_om[v_i] + v_k * v_r * sin(v_psi - v_ph[v_i])
+        else
+            v_dp = v_om[v_i] + v_k * v_r2 * sin(v_psi2 - 2 * v_ph[v_i])
+        endif
+        v_ph[v_i] = (v_ph[v_i] + v_dp * v_DT) % 6.2831853
+    endfor v_i
+}
+
+# ---------------------------------------------------------------------------
+# Drawing
+# ---------------------------------------------------------------------------
+def draw_scene {
+    # each board slides a little opposite to the swinging arms on it
+    for v_rw in (0, 2, 1)
+        v_sum = 0
+        for v_i in (v_rw * 5, v_rw * 5 + 4, 1)
+            v_sum = v_sum + sin(v_ph[v_i])
+        endfor v_i
+        v_bdx = 0
+        if v_clamp == 0 then
+            v_bdx = floor(0.5 - v_sum / 5 * 1.6 * v_k / max(0.01, v_kmax))
+        endif
+        v_by = 19 + v_rw * 20
+        draw_line(0 + v_bdx, v_by, 59 + v_bdx, v_by, wood_brown, 55)
+        # soda cans under the board (or clamps holding it down)
+        if v_clamp == 1 then
+            draw_line(2, v_by - 1, 2, v_by + 2, silver, 60)
+            draw_line(57, v_by - 1, 57, v_by + 2, silver, 60)
+        else
+            draw_rectangle(5, v_by + 1, 3, 2, red, 45, true)
+            draw_rectangle(52, v_by + 1, 3, 2, red, 45, true)
+            mplot(6, v_by + 1, silver, 60)
+            mplot(53, v_by + 1, silver, 60)
+        endif
+        for v_i in (v_rw * 5, v_rw * 5 + 4, 1)
+            move_sprite(mbody, v_mx[v_i] - 4 + v_bdx, v_myb[v_i] - 13, v_i)
+            # arm, with its sliding weight (higher weight = slower tempo)
+            v_th = v_AMP * sin(v_ph[v_i])
+            v_px = v_mx[v_i] + v_bdx
+            v_py = v_myb[v_i] - 2
+            v_sx = sin(v_th)
+            v_cy = cos(v_th)
+            draw_line(v_px, v_py, int(v_px + v_sx * v_ARM + 0.5), int(v_py - v_cy * v_ARM + 0.5), silver, 65)
+            v_wf = max(0.3, min(0.85, 0.55 + (v_W0 - v_om[v_i]) / v_W0 * 4))
+            v_wx = v_px + v_sx * v_ARM * v_wf
+            v_wy = v_py - v_cy * v_ARM * v_wf
+            if v_mhue[v_i] == 0 then
+                mplot(int(v_wx + 0.5), int(v_wy + 0.5), red, 100)
+                mplot(int(v_wx + 0.5), int(v_wy + 1.5), red, 70)
+            else
+                mplot(int(v_wx + 0.5), int(v_wy + 0.5), gold, 100)
+                mplot(int(v_wx + 0.5), int(v_wy + 1.5), gold, 70)
+            endif
+            # tick light at the foot
+            if v_flash[v_i] > 0 then
+                mplot(v_px, v_myb[v_i] - 1, v_tcol, 30 + v_flash[v_i] * 14)
+                mplot(v_px - 1, v_myb[v_i] - 1, v_tcol, v_flash[v_i] * 8)
+                mplot(v_px + 1, v_myb[v_i] - 1, v_tcol, v_flash[v_i] * 8)
+            endif
+        endfor v_i
+    endfor v_rw
+    # sync meter on the right edge
+    v_rr = v_r
+    if v_harm == 2 then
+        v_rr = v_r2
+    endif
+    v_mh = int(v_rr * 62 + 0.5)
+    draw_line(62, 63, 62, 1, gray, 12)
+    draw_line(63, 63, 63, 1, gray, 12)
+    if v_mh > 0 then
+        v_mc = int(v_rr * 33)
+        draw_rectangle(62, 63 - v_mh, 2, v_mh, v_mc, 85, true)
+    endif
+    if v_namet > 0 then
+        v_ni = min(80, v_namet * 2, (240 - v_namet) * 3)
+        if v_ni > 0 then
+            draw_rectangle(0, 0, v_namew, 7, black, 100, true)
+            draw_text(1, 1, v_name, tiny64_font, 5, yellow, v_ni)
+        endif
+        v_namet = v_namet - 1
+    endif
+    if v_msgt > 0 then
+        draw_rectangle(0, 0, 41, 7, black, 100, true)
+        draw_text(1, 1, v_msg, tiny64_font, 5, v_msgc, min(90, v_msgt * 3))
+        v_msgt = v_msgt - 1
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Main loop
+# ---------------------------------------------------------------------------
+v_seq = 0
+v_k = 0
+v_r = 0
+v_r2 = 0
+v_msgt = 0
+while true then
+    call setup_seq
+    v_namet = 240
+    v_namew = 4 * 12 + 1
+    v_frames = v_secs * 60
+    v_freed = 0
+    for v_f in (1, v_frames, 1)
+        v_t = v_f / 60
+        # couple once the boards are free (ramp up over 3 s)
+        if v_clamp == 1 then
+            v_k = 0
+        else
+            v_k = v_kmax * max(0, min(1, (v_t - v_kdelay) / 3))
+            if v_t >= v_kdelay and v_freed == 0 then
+                v_freed = 1
+                v_msg = "BOARDS FREE"
+                v_msgc = "lime"
+                v_msgt = 120
+                v_namet = 0
+            endif
+        endif
+        if v_seq == 1 and v_f == 1 then
+            v_msg = "CLAMPED"
+            v_msgc = "orange"
+            v_msgt = 150
+            v_namet = 0
+        endif
+        call step
+        # ticks: each time an arm swings through the middle
+        for v_i in (0, v_N - 1, 1)
+            v_sg = 1
+            if sin(v_ph[v_i]) < 0 then
+                v_sg = -1
+            endif
+            if v_sg != v_side[v_i] then
+                v_side[v_i] = v_sg
+                v_flash[v_i] = 5
+            elseif v_flash[v_i] > 0 then
+                v_flash[v_i] = v_flash[v_i] - 1
+            endif
+        endfor v_i
+        v_tcol = "white"
+        if v_harm == 2 then
+            v_tcol = "cyan"
+        endif
+        begin_frame(true)
+            set_layer(5)
+            clear_layer(5)
+            call draw_scene
+        end_frame
+    endfor v_f
+    v_seq = (v_seq + 1) % 6
+endwhile

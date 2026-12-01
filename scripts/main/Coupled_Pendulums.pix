@@ -1,0 +1,226 @@
+# ===========================================================================
+# COUPLED PENDULUMS - energy passed back and forth along a string (64x64)
+#   ./run interactive -- main/Coupled_Pendulums.pix
+#
+# Pendulums hang from a slightly slack string. Set one swinging and its
+# motion tugs the string, which tugs the others. Bit by bit the first one
+# hands all of its energy to its neighbour and stops dead - then the energy
+# flows back again. The bars along the bottom show how much energy each
+# pendulum has at that moment.
+#
+# Sequences:
+#   ENERGY SWAP     two equal pendulums trade all their energy, back and forth
+#   NORMAL MODES    started together (or exactly opposite) they never trade
+#   DETUNED         different lengths: the hand-over is never complete
+#   THREE           energy wanders between three
+#   CHAIN OF EIGHT  the energy runs down the line like a wave and spreads out
+#   MIDDLE KICK     start the middle one: the energy splits both ways
+#
+# Physics: each pendulum swings under gravity and is pulled toward its
+# neighbours' angles by the string (weak spring coupling), with a little air
+# drag. Integrated in small steps.
+# ===========================================================================
+
+fps(60)
+
+v_SUB = 4
+v_DT = 1 / 60 / v_SUB
+v_G = 460            # gravity (px / s^2): a 30 px pendulum swings in ~1.6 s
+v_TOPY = 6           # the string
+v_DRAG = 0.015
+
+create_array(v_th, 8)        # angle
+create_array(v_om, 8)        # angular speed
+create_array(v_len, 8)       # length (px)
+create_array(v_ax, 8)        # anchor x
+create_array(v_hue, 8)
+create_array(v_e, 8)         # energy (for the bars)
+create_array(v_tx1, 8)       # trail
+create_array(v_ty1, 8)
+
+# ---------------------------------------------------------------------------
+# Sequences
+# ---------------------------------------------------------------------------
+def place {
+    # spread v_n pendulums of length v_l0 under the string
+    for v_i in (0, v_n - 1, 1)
+        v_ax[v_i] = 32 + (v_i - (v_n - 1) / 2) * v_gap
+        v_len[v_i] = v_l0
+        v_th[v_i] = 0
+        v_om[v_i] = 0
+        v_hue[v_i] = (v_i * 100 / v_n + 5) % 100
+    endfor v_i
+}
+
+def setup_seq {
+    v_k = 1.6            # coupling strength
+    v_secs = 30
+    v_msg2 = ""
+    if v_seq == 0 then
+        v_name = "ENERGY SWAP"
+        v_n = 2
+        v_gap = 24
+        v_l0 = 32
+        call place
+        v_th[0] = 0.55
+    elseif v_seq == 1 then
+        v_name = "NORMAL MODES"
+        v_n = 2
+        v_gap = 24
+        v_l0 = 32
+        call place
+        v_th[0] = 0.5
+        v_th[1] = 0.5
+        v_secs = 24
+    elseif v_seq == 2 then
+        v_name = "DETUNED"
+        v_n = 2
+        v_gap = 24
+        v_l0 = 32
+        call place
+        v_len[1] = 26
+        v_th[0] = 0.55
+    elseif v_seq == 3 then
+        v_name = "THREE"
+        v_n = 3
+        v_gap = 18
+        v_l0 = 32
+        v_k = 1.4
+        call place
+        v_th[0] = 0.5
+        v_secs = 34
+    elseif v_seq == 4 then
+        v_name = "CHAIN OF EIGHT"
+        v_n = 8
+        v_gap = 7.4
+        v_l0 = 34
+        v_k = 2.6
+        call place
+        v_th[0] = 0.26
+        v_secs = 34
+    else
+        v_name = "MIDDLE KICK"
+        v_n = 5
+        v_gap = 11
+        v_l0 = 32
+        v_k = 2.2
+        call place
+        v_th[2] = 0.34
+        v_secs = 30
+    endif
+    for v_i in (0, v_n - 1, 1)
+        v_tx1[v_i] = v_ax[v_i] + v_len[v_i] * sin(v_th[v_i])
+        v_ty1[v_i] = v_TOPY + v_len[v_i] * cos(v_th[v_i])
+    endfor v_i
+    # total energy at the start, for scaling the bars
+    call energies
+    v_etot = max(0.001, v_esum)
+}
+
+def energies {
+    v_esum = 0
+    for v_i in (0, v_n - 1, 1)
+        v_e[v_i] = 0.5 * v_len[v_i] * v_len[v_i] * v_om[v_i] * v_om[v_i] + v_G * v_len[v_i] * (1 - cos(v_th[v_i]))
+        v_esum = v_esum + v_e[v_i]
+    endfor v_i
+}
+
+# ---------------------------------------------------------------------------
+# Physics
+# ---------------------------------------------------------------------------
+def physics {
+    for v_s in (1, v_SUB, 1)
+        for v_i in (0, v_n - 1, 1)
+            v_acc = 0 - v_G / v_len[v_i] * sin(v_th[v_i]) - v_DRAG * v_om[v_i]
+            if v_i > 0 then
+                v_acc = v_acc + v_k * (v_th[v_i - 1] - v_th[v_i])
+            endif
+            if v_i < v_n - 1 then
+                v_acc = v_acc + v_k * (v_th[v_i + 1] - v_th[v_i])
+            endif
+            v_om[v_i] = v_om[v_i] + v_acc * v_DT
+        endfor v_i
+        for v_i in (0, v_n - 1, 1)
+            v_th[v_i] = v_th[v_i] + v_om[v_i] * v_DT
+        endfor v_i
+    endfor v_s
+}
+
+# ---------------------------------------------------------------------------
+# Drawing
+# ---------------------------------------------------------------------------
+def draw_scene {
+    # posts and the slack string (it sags a little between the posts and
+    # is tugged sideways by the pendulums)
+    draw_line(1, v_TOPY - 4, 1, 63, gray, 30)
+    draw_line(62, v_TOPY - 4, 62, 63, gray, 30)
+    v_px = 1
+    v_py = v_TOPY - 3
+    for v_i in (0, v_n - 1, 1)
+        v_sx = v_ax[v_i] + sin(v_th[v_i]) * 1.2
+        draw_line(int(v_px + 0.5), int(v_py + 0.5), int(v_sx + 0.5), v_TOPY, light_gray, 40)
+        v_px = v_sx
+        v_py = v_TOPY
+    endfor v_i
+    draw_line(int(v_px + 0.5), v_TOPY, 62, v_TOPY - 3, light_gray, 40)
+    # pendulums
+    for v_i in (0, v_n - 1, 1)
+        v_sx = v_ax[v_i] + sin(v_th[v_i]) * 1.2
+        v_bx = v_ax[v_i] + v_len[v_i] * sin(v_th[v_i])
+        v_by = v_TOPY + v_len[v_i] * cos(v_th[v_i])
+        draw_line(int(v_sx + 0.5), v_TOPY, int(v_bx + 0.5), int(v_by + 0.5), gray, 35)
+        # faint trail, then a soft 3x3 bob
+        mplot(int(v_tx1[v_i] + 0.5), int(v_ty1[v_i] + 0.5), v_hue[v_i], 25)
+        v_cx = int(v_bx + 0.5)
+        v_cy = int(v_by + 0.5)
+        mplot(v_cx, v_cy, v_hue[v_i], 100)
+        mplot(v_cx - 1, v_cy, v_hue[v_i], 60)
+        mplot(v_cx + 1, v_cy, v_hue[v_i], 60)
+        mplot(v_cx, v_cy - 1, v_hue[v_i], 60)
+        mplot(v_cx, v_cy + 1, v_hue[v_i], 60)
+        mplot(v_cx - 1, v_cy - 1, white, 25)
+        v_tx1[v_i] = v_bx
+        v_ty1[v_i] = v_by
+        # energy bar
+        v_bw = max(2, int(v_gap) - 2)
+        if v_n == 2 then
+            v_bw = 14
+        endif
+        v_bh = int(13 * v_e[v_i] / v_etot + 0.5)
+        v_bx0 = int(v_ax[v_i] - v_bw / 2 + 0.5)
+        draw_rectangle(v_bx0, 50, v_bw, 13, v_hue[v_i], 8, true)
+        if v_bh > 0 then
+            draw_rectangle(v_bx0, 63 - v_bh, v_bw, v_bh, v_hue[v_i], 80, true)
+        endif
+    endfor v_i
+    if v_namet > 0 then
+        v_ni = min(80, v_namet * 2, (240 - v_namet) * 3)
+        if v_ni > 0 then
+            draw_text(32, 0, v_name, tiny64_font, 5, yellow, v_ni, NORMAL, CENTER)
+        endif
+        v_namet = v_namet - 1
+    endif
+}
+
+v_seq = 0
+while true then
+    call setup_seq
+    v_namet = 240
+    for v_f in (1, v_secs * 60, 1)
+        # NORMAL MODES: halfway through, restart them swinging opposite ways
+        if v_seq == 1 and v_f == v_secs * 30 then
+            v_th[0] = 0.5
+            v_th[1] = -0.5
+            v_om[0] = 0
+            v_om[1] = 0
+            v_name = "OPPOSITE WAYS"
+            v_namet = 240
+        endif
+        call physics
+        call energies
+        begin_frame
+            call draw_scene
+        end_frame
+    endfor v_f
+    v_seq = (v_seq + 1) % 6
+endwhile

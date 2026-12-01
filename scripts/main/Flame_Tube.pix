@@ -1,0 +1,251 @@
+# ===========================================================================
+# FLAME TUBE - a Rubens' tube: sound you can see as fire (64x64)
+#   ./run interactive -- main/Flame_Tube.pix
+#
+# A long pipe full of gas has a row of small holes along the top, each with
+# its own little flame. A loudspeaker seals one end. When the speaker plays
+# a note that fits the tube exactly (a resonance), a standing sound wave
+# forms inside: where the air pressure swings hardest, more gas is pushed
+# out and the flames leap up; at the quiet spots (nodes) they stay low.
+# So the row of flames draws the sound wave.
+#
+# Sequences: GAS ON (silence), MODE 1 to MODE 6 (the tube's resonances, one
+# more hump each time), SWEEP (a rising tone: the flames only dance when the
+# pitch passes through a resonance), BEATS (two nearly equal notes make the
+# pattern swell and fade), CHORD (two resonances at once) and ARPEGGIO.
+#
+# Model: flame height follows the time-averaged pressure swing,
+# |cos(n * pi * x / L)| for resonance n, weighted by how close the tone is
+# to that resonance. Flames lag and flicker like real gas jets.
+# ===========================================================================
+
+fps(60)
+
+v_NF = 28            # flames
+v_FX0 = 5            # first hole x
+v_BASEY = 48         # flame base (just above the tube)
+v_HMAX = 36          # tallest flame (px)
+v_F1 = 95            # fundamental frequency of the tube (Hz)
+
+create_array(v_h, 28)        # current flame height
+create_array(v_nz, 28)       # flicker
+create_array(v_u, 28)        # position along the tube 0..1
+
+for v_i in (0, v_NF - 1, 1)
+    v_u[v_i] = (v_FX0 + 2 * v_i - 4) / 56
+    v_h[v_i] = 4
+    v_nz[v_i] = 0
+endfor v_i
+
+# ---------------------------------------------------------------------------
+# Scenery: the tube, its stand and the speaker
+# ---------------------------------------------------------------------------
+define_sprite(tube, 64, 64)
+    sprite_cel(0)
+    draw_rectangle(3, 50, 58, 3, gray, 30, true)
+    draw_line(3, 50, 60, 50, silver, 45)
+    draw_line(3, 52, 60, 52, dark_gray, 40)
+    for v_i in (0, 27, 1)
+        plot(5 + 2 * v_i, 49, dark_gray, 50)
+    endfor v_i
+    # end cap and stand
+    draw_rectangle(60, 49, 2, 5, silver, 40, true)
+    draw_line(12, 53, 9, 62, gray, 30)
+    draw_line(12, 53, 15, 62, gray, 30)
+    draw_line(52, 53, 49, 62, gray, 30)
+    draw_line(52, 53, 55, 62, gray, 30)
+    # speaker box
+    draw_rectangle(0, 46, 3, 10, dark_gray, 45, true)
+    draw_line(0, 46, 0, 55, gray, 40)
+    # gas valve
+    plot(31, 54, red, 40)
+    draw_line(31, 53, 31, 54, gray, 30)
+endsprite
+
+# ---------------------------------------------------------------------------
+# The sound: frequency v_freq (Hz) -> target heights
+# ---------------------------------------------------------------------------
+create_array(v_tgt, 28)
+def sound_pattern {
+    # how strongly each resonance is excited
+    v_fr = v_freq / v_F1
+    v_wsum = 0
+    for v_i in (0, v_NF - 1, 1)
+        v_tgt[v_i] = 0
+    endfor v_i
+    if v_freq > 0 then
+        for v_n in (1, 7, 1)
+            v_wn = exp(0 - ((v_fr - v_n) / 0.13) * ((v_fr - v_n) / 0.13))
+            if v_wn > 0.02 then
+                for v_i in (0, v_NF - 1, 1)
+                    v_tgt[v_i] = v_tgt[v_i] + v_wn * cos(v_n * 3.14159265 * v_u[v_i])
+                endfor v_i
+                v_wsum = max(v_wsum, v_wn)
+            endif
+        endfor v_n
+    endif
+    # a second tone (chord / beats)
+    if v_freq2 > 0 then
+        v_n2 = v_freq2 / v_F1
+        for v_i in (0, v_NF - 1, 1)
+            v_c2 = cos(v_n2 * 3.14159265 * v_u[v_i])
+            v_tgt[v_i] = sqrt(v_tgt[v_i] * v_tgt[v_i] + v_c2 * v_c2) * 0.75
+        endfor v_i
+        v_wsum = 1
+    endif
+    for v_i in (0, v_NF - 1, 1)
+        v_tgt[v_i] = 4 + v_HMAX * min(1, abs(v_tgt[v_i])) * v_level
+    endfor v_i
+}
+
+# ---------------------------------------------------------------------------
+# Drawing
+# ---------------------------------------------------------------------------
+def draw_flames {
+    for v_i in (0, v_NF - 1, 1)
+        # flames rise and fall with a little lag, and flicker
+        v_h[v_i] = v_h[v_i] + (v_tgt[v_i] - v_h[v_i]) * 0.12
+        v_nz[v_i] = max(-1, min(1, v_nz[v_i] + random(-0.35, 0.35, 2)))
+        v_hh = max(2, v_h[v_i] * (1 + 0.1 * v_nz[v_i]))
+        v_x = v_FX0 + 2 * v_i
+        v_top = int(v_BASEY - v_hh + 0.5)
+        # blue root, yellow body, orange, red tip
+        draw_line(v_x, v_BASEY, v_x, v_BASEY - 1, royal_blue, 80)
+        v_y2 = int(v_BASEY - 2 - (v_hh - 2) * 0.55)
+        if v_y2 < v_BASEY - 2 then
+            draw_line(v_x, v_BASEY - 2, v_x, v_y2, yellow, 95)
+        endif
+        v_y3 = int(v_BASEY - 2 - (v_hh - 2) * 0.85)
+        if v_y3 < v_y2 then
+            draw_line(v_x, v_y2 - 1, v_x, v_y3, orange, 90)
+        endif
+        if v_top < v_y3 then
+            draw_line(v_x, v_y3 - 1, v_x, v_top, red, 70)
+        endif
+        mplot(v_x, v_top - 1, red, 25)
+        # glow between the jets on tall flames
+        if v_hh > 12 then
+            draw_line(v_x + 1, v_BASEY - 3, v_x + 1, int(v_BASEY - v_hh * 0.5), orange, 14)
+        endif
+    endfor v_i
+    # speaker cone buzzing
+    if v_freq > 0 then
+        v_cn = 40 + 50 * abs(sin(v_frame * 1.7))
+        mplot(1, 50, white, v_cn)
+        mplot(1, 51, white, v_cn * 0.7)
+        mplot(2, 49, white, v_cn * 0.3)
+        mplot(2, 52, white, v_cn * 0.3)
+    endif
+    # labels
+    draw_text(1, 0, v_name, tiny64_font, 5, yellow, 80)
+    if v_freq > 0 then
+        v_hz = int(v_freq)
+        if v_freq2 > 0 then
+            draw_text(63, 6, int(v_freq2) & "HZ", tiny64_font, 5, sky_blue, 70, NORMAL, RIGHT)
+        endif
+        draw_text(63, 0, v_hz & "HZ", tiny64_font, 5, sky_blue, 70, NORMAL, RIGHT)
+    endif
+}
+
+# one frame at the current settings
+def frame {
+    call sound_pattern
+    begin_frame
+        call draw_flames
+    end_frame
+    v_frame = v_frame + 1
+}
+
+# glide the tone from its current pitch to v_goal over v_gf frames
+def glide {
+    v_fs = v_freq
+    for v_g in (1, v_gf, 1)
+        v_e = v_g / v_gf
+        v_freq = v_fs + (v_goal - v_fs) * v_e * v_e * (3 - 2 * v_e)
+        call frame
+    endfor v_g
+}
+
+def hold {
+    for v_g in (1, v_hf, 1)
+        call frame
+    endfor v_g
+}
+
+v_frame = 0
+v_freq = 0
+v_freq2 = 0
+v_level = 1
+set_background(tube, 0, 0)
+while true then
+    # silence: just the gas
+    v_name = "GAS ON"
+    v_freq = 0
+    v_freq2 = 0
+    v_hf = 300
+    call hold
+    # step through the resonances
+    for v_m in (1, 6, 1)
+        v_name = "MODE " & int(v_m)
+        v_goal = v_F1 * v_m
+        v_gf = 50
+        if v_m == 1 then
+            v_freq = v_goal
+            v_gf = 1
+        endif
+        call glide
+        v_hf = 300
+        call hold
+    endfor v_m
+    # a slow rising sweep through all of them
+    v_name = "SWEEP"
+    v_goal = v_F1 * 0.5
+    v_gf = 60
+    call glide
+    v_goal = v_F1 * 7
+    v_gf = 1500
+    call glide
+    # beats: two almost equal notes - the pattern breathes
+    v_name = "BEATS"
+    v_goal = v_F1 * 4
+    v_gf = 60
+    call glide
+    for v_g in (1, 600, 1)
+        v_level = 0.55 + 0.45 * cos(2 * 3.14159265 * v_g / 75)
+        call frame
+    endfor v_g
+    v_level = 1
+    # two resonances at once
+    v_name = "CHORD"
+    v_goal = v_F1 * 3
+    v_gf = 50
+    call glide
+    v_freq2 = v_F1 * 5
+    v_hf = 360
+    call hold
+    v_freq2 = 0
+    # a little arpeggio up and down the resonances
+    v_name = "ARPEGGIO"
+    for v_rep in (1, 3, 1)
+        for v_q in (0, 5, 1)
+            if v_q == 0 then
+                v_m = 2
+            elseif v_q == 1 then
+                v_m = 3
+            elseif v_q == 2 then
+                v_m = 4
+            elseif v_q == 3 then
+                v_m = 6
+            elseif v_q == 4 then
+                v_m = 4
+            else
+                v_m = 3
+            endif
+            v_goal = v_F1 * v_m
+            v_gf = 8
+            call glide
+            v_hf = 34
+            call hold
+        endfor v_q
+    endfor v_rep
+endwhile

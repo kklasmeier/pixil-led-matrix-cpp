@@ -526,7 +526,18 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
         // Fingerprint needs every emitted command applied (ADR-001 T is drawing-
         // buffer only). Drain before T races mid-frame clears → empty hashes.
         if (early && !opt.fingerprint) link.drain();
-        else link.sync();
+        else {
+            // A full inbox of fps-paced frames + rest can take >30s to drain
+            // (Dropped_ball filled 5000 then timed out on the default fence).
+            int sync_ms = 30000;
+            const ConsumerLink::QueueSample q = link.sample_queue();
+            if (q.known && q.depth > 0) {
+                // ~40ms/command worst case for paced end_frame+rest; floor 30s, cap 10min.
+                const int scaled = static_cast<int>(q.depth) * 40 + 30000;
+                sync_ms = std::max(30000, std::min(600000, scaled));
+            }
+            link.sync(sync_ms);
+        }
         // Snapshot before script_reset clears the drawing buffer (C5 parity).
         if (opt.fingerprint && !g_stop.load()) {
             try {

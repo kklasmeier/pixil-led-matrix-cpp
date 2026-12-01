@@ -1,0 +1,652 @@
+# ===========================================================================
+# BRACHISTOCHRONE - which slide is fastest? (64x64)
+#   ./run interactive -- main/Brachistochrone.pix
+#
+# Balls roll (without friction) from the same start to the same finish on
+# different tracks. The fastest one is never the shortest: it's the CYCLOID,
+# the curve a point on a rolling wheel traces. It dives steeply to pick up
+# speed early, but not so deep that it wastes time.
+#
+# Every race is different: new start and finish points (sometimes right to
+# left), and three challengers drawn at random from STRAIGHT, ARC, DROP,
+# WAVY, STEEP, LATE DROP and SWOOP. Can any of them beat the cycloid?
+#
+# EVOLVE: a track starts as a straight line and is randomly bent, again and
+# again, keeping every change that makes it faster. Watch it discover the
+# cycloid on its own - then race it against the real thing.
+#
+# BOWLS: balls let go at random heights from both sides. In a round bowl
+# they arrive at the bottom at different times. In a cycloid bowl they ALL
+# reach the bottom at the same instant and meet in the middle (the
+# "tautochrone").
+#
+# Times are seconds for a track ~2 m across; the races run in slow motion.
+# ===========================================================================
+
+fps(60)
+
+v_K = 100            # samples per track
+v_GR = 20            # gravity for the races (screen px / s^2, slow motion)
+v_GB = 120           # gravity for the bowls
+v_SLOW = 4           # slow-motion factor (times shown are real seconds)
+v_PI = 3.14159265
+
+create_array(v_px, 400)      # track slot c, sample k -> c*100+k
+create_array(v_py, 400)
+create_array(v_ps, 400)      # arc length from the start
+create_array(v_slen, 4)
+create_array(v_bs, 4)        # ball position along its track
+create_array(v_bk, 4)
+create_array(v_done, 4)      # finish time (0 = still running)
+create_array(v_rank, 4)
+create_array(v_tcol, 4, string)
+create_array(v_tname, 4, string)
+create_array(v_ttype, 4)
+create_array(v_usedt, 8)
+create_array(v_bx, 8)
+create_array(v_by, 8)
+create_array(v_ox1, 4)
+create_array(v_oy1, 4)
+create_array(v_spx, 24)      # finish sparks
+create_array(v_spy, 24)
+create_array(v_svx, 24)
+create_array(v_svy, 24)
+
+v_tcol[0] = "sky_blue"
+v_tcol[1] = "lime"
+v_tcol[2] = "orange"
+v_tcol[3] = "magenta"
+
+# ---------------------------------------------------------------------------
+# Track shapes, built left to right from A (v_ax, v_ay) to B (v_bxx, v_byy)
+#   0 STRAIGHT 1 ARC 2 DROP 3 CYCLOID 4 WAVY 5 STEEP 6 LATE DROP 7 SWOOP
+#   8 EVOLVED (from the evolve sequence)
+# ---------------------------------------------------------------------------
+def type_name {
+    if v_tt2 == 0 then
+        v_nm = "STRAIGHT"
+    elseif v_tt2 == 1 then
+        v_nm = "ARC"
+    elseif v_tt2 == 2 then
+        v_nm = "DROP"
+    elseif v_tt2 == 3 then
+        v_nm = "CYCLOID"
+    elseif v_tt2 == 4 then
+        v_nm = "WAVY"
+    elseif v_tt2 == 5 then
+        v_nm = "STEEP"
+    elseif v_tt2 == 6 then
+        v_nm = "LATE DROP"
+    elseif v_tt2 == 7 then
+        v_nm = "SWOOP"
+    else
+        v_nm = "EVOLVED"
+    endif
+}
+
+def finish_track {
+    v_ps[v_c * 100] = 0
+    for v_k in (1, v_K - 1, 1)
+        v_q = v_c * 100 + v_k
+        v_ddx = v_px[v_q] - v_px[v_q - 1]
+        v_ddy = v_py[v_q] - v_py[v_q - 1]
+        v_ps[v_q] = v_ps[v_q - 1] + sqrt(v_ddx * v_ddx + v_ddy * v_ddy)
+    endfor v_k
+    v_slen[v_c] = v_ps[v_c * 100 + v_K - 1]
+}
+
+# the cycloid through A and B: roll angle v_phb, radius v_rc
+def cycloid_fit {
+    v_lo = 0.01
+    v_hi = 2 * v_PI - 0.01
+    v_want = (v_bxx - v_ax) / (v_byy - v_ay)
+    for v_it in (1, 40, 1)
+        v_mid = (v_lo + v_hi) / 2
+        if (v_mid - sin(v_mid)) / (1 - cos(v_mid)) < v_want then
+            v_lo = v_mid
+        else
+            v_hi = v_mid
+        endif
+    endfor v_it
+    v_phb = v_lo
+    v_rc = (v_byy - v_ay) / (1 - cos(v_phb))
+}
+
+# fill slot v_c with track type v_tt2
+def build_track {
+    v_dx = v_bxx - v_ax
+    v_dy = v_byy - v_ay
+    v_q0 = v_c * 100
+    if v_tt2 == 1 then
+        v_ccx = v_ax + (v_dx * v_dx + v_dy * v_dy) / (2 * v_dx)
+        v_rr = v_ccx - v_ax
+        v_a2 = atan2(v_dy, v_bxx - v_ccx)
+        if v_a2 < 0 then
+            v_a2 = v_a2 + 2 * v_PI
+        endif
+    endif
+    if v_tt2 == 3 then
+        call cycloid_fit
+    endif
+    for v_k in (0, v_K - 1, 1)
+        v_u = v_k / (v_K - 1)
+        v_x = v_ax + v_dx * v_u
+        v_y = v_ay + v_dy * v_u
+        if v_tt2 == 1 then
+            v_an = v_PI + (v_a2 - v_PI) * v_u
+            v_x = v_ccx + v_rr * cos(v_an)
+            v_y = v_ay + v_rr * sin(v_an)
+        elseif v_tt2 == 2 then
+            v_yb = max(v_byy, v_ay + 16) + 2
+            if v_u < 0.35 then
+                v_x = v_ax + 2 * v_u / 0.35
+                v_y = v_ay + (v_yb - 3 - v_ay) * v_u / 0.35
+            elseif v_u < 0.45 then
+                v_w = (v_u - 0.35) / 0.1
+                v_x = v_ax + 2 + 3 * v_w
+                v_y = v_yb - 3 + 3 * sin(v_w * v_PI / 2)
+            else
+                v_w = (v_u - 0.45) / 0.55
+                v_x = v_ax + 5 + (v_dx - 5) * v_w
+                v_y = v_yb + (v_byy - v_yb) * v_w
+            endif
+        elseif v_tt2 == 3 then
+            v_phi = v_phb * v_u
+            v_x = v_ax + v_rc * (v_phi - sin(v_phi))
+            v_y = v_ay + v_rc * (1 - cos(v_phi))
+        elseif v_tt2 == 4 then
+            v_y = v_ay + v_dy * v_u + 5 * sin(v_u * 3 * v_PI) * v_wav
+            v_y = max(v_ay + 0.6 * v_u * 10, v_y)
+        elseif v_tt2 == 5 then
+            v_y = v_ay + v_dy * sqrt(v_u) + 10 * sin(v_u * v_PI) * 0.6
+        elseif v_tt2 == 6 then
+            v_y = v_ay + v_dy * v_u * v_u
+            v_y = max(v_y, v_ay + 0.2 * v_u)
+        elseif v_tt2 == 7 then
+            # quadratic swoop through a low point chosen at random
+            v_qy = v_ay + v_dy + v_swd
+            v_x = (1 - v_u) * (1 - v_u) * v_ax + 2 * (1 - v_u) * v_u * (v_ax + v_dx * v_swx) + v_u * v_u * v_bxx
+            v_y = (1 - v_u) * (1 - v_u) * v_ay + 2 * (1 - v_u) * v_u * v_qy + v_u * v_u * v_byy
+        elseif v_tt2 == 8 then
+            # the evolved polyline (16 points)
+            v_seg = v_u * 15
+            v_si = min(14, int(v_seg))
+            v_sw = v_seg - v_si
+            v_y = v_eh[v_si] + (v_eh[v_si + 1] - v_eh[v_si]) * v_sw
+        endif
+        v_px[v_q0 + v_k] = v_x
+        v_py[v_q0 + v_k] = v_y
+    endfor v_k
+    call finish_track
+}
+
+def mirror_tracks {
+    for v_q in (0, 399, 1)
+        v_px[v_q] = 63 - v_px[v_q]
+    endfor v_q
+}
+
+def draw_tracks {
+    for v_c in (0, v_ntr - 1, 1)
+        for v_k in (2, v_K - 1, 2)
+            v_q = v_c * 100 + v_k
+            draw_line(int(v_px[v_q - 2] + 0.5), int(v_py[v_q - 2] + 0.5), int(v_px[v_q] + 0.5), int(v_py[v_q] + 0.5), v_tcol[v_c], 22)
+        endfor v_k
+    endfor v_c
+    v_sx0 = int(v_px[0] + 0.5)
+    v_sy0 = int(v_py[0] + 0.5)
+    v_fx0 = int(v_px[v_K - 1] + 0.5)
+    v_fy0 = int(v_py[v_K - 1] + 0.5)
+    draw_line(v_sx0, v_sy0 - 4, v_sx0, v_sy0 - 1, white, 50)
+    draw_line(v_fx0, v_fy0 - 6, v_fx0, v_fy0 - 1, white, 50)
+    mplot(v_fx0 + v_fd, v_fy0 - 6, red, 80)
+    mplot(v_fx0 + 2 * v_fd, v_fy0 - 6, white, 80)
+    mplot(v_fx0 + v_fd, v_fy0 - 5, white, 80)
+    mplot(v_fx0 + 2 * v_fd, v_fy0 - 5, red, 80)
+}
+
+# ---------------------------------------------------------------------------
+# Racing
+# ---------------------------------------------------------------------------
+def ball_xy {
+    v_q = v_c * 100
+    v_k = v_bk[v_c]
+    while v_k < v_K - 2 and v_ps[v_q + v_k + 1] < v_bs[v_c] then
+        v_k = v_k + 1
+    endwhile
+    v_bk[v_c] = v_k
+    v_seg = max(0.0001, v_ps[v_q + v_k + 1] - v_ps[v_q + v_k])
+    v_w = min(1, max(0, (v_bs[v_c] - v_ps[v_q + v_k]) / v_seg))
+    v_bx[v_c] = v_px[v_q + v_k] + (v_px[v_q + v_k + 1] - v_px[v_q + v_k]) * v_w
+    v_by[v_c] = v_py[v_q + v_k] + (v_py[v_q + v_k + 1] - v_py[v_q + v_k]) * v_w
+}
+
+def soft_ball {
+    v_x0 = floor(v_qx - 0.5)
+    v_y0 = floor(v_qy - 0.5)
+    v_fx = v_qx - 0.5 - v_x0
+    v_fy = v_qy - 0.5 - v_y0
+    mplot(v_x0, v_y0, v_qc, int(35 + 65 * (1 - v_fx) * (1 - v_fy)))
+    mplot(v_x0 + 1, v_y0, v_qc, int(35 + 65 * v_fx * (1 - v_fy)))
+    mplot(v_x0, v_y0 + 1, v_qc, int(35 + 65 * (1 - v_fx) * v_fy))
+    mplot(v_x0 + 1, v_y0 + 1, v_qc, int(35 + 65 * v_fx * v_fy))
+}
+
+def time_str {
+    v_t100 = int(v_tm * 100 + 0.5)
+    v_tstr = int(v_t100 // 100) & "." & int((v_t100 % 100) // 10) & int(v_t100 % 10)
+}
+
+def sparks_start {
+    for v_k in (0, 23, 1)
+        v_spx[v_k] = v_px[v_K - 1]
+        v_spy[v_k] = v_py[v_K - 1]
+        v_ang = random(0, 6.28, 2)
+        v_spd = random(0.3, 1.4, 2)
+        v_svx[v_k] = cos(v_ang) * v_spd
+        v_svy[v_k] = sin(v_ang) * v_spd - 0.8
+    endfor v_k
+    v_sparkt = 50
+}
+
+def run_race {
+    for v_c in (0, v_ntr - 1, 1)
+        v_bs[v_c] = 0.05
+        v_bk[v_c] = 0
+        v_done[v_c] = 0
+        call ball_xy
+        v_ox1[v_c] = v_bx[v_c]
+        v_oy1[v_c] = v_by[v_c]
+    endfor v_c
+    v_nfin = 0
+    v_t = 0
+    v_after = 0
+    v_f = 0
+    v_sparkt = 0
+    while v_after < 330 then
+        v_f = v_f + 1
+        if v_f > 70 then
+            for v_s in (1, 4, 1)
+                v_t = v_t + 1 / 240
+                for v_c in (0, v_ntr - 1, 1)
+                    if v_done[v_c] == 0 then
+                        call ball_xy
+                        v_v = sqrt(max(0, 2 * v_GR * (v_by[v_c] - v_py[v_c * 100])) + 0.5)
+                        v_bs[v_c] = v_bs[v_c] + v_v / 240
+                        if v_bs[v_c] >= v_slen[v_c] then
+                            v_bs[v_c] = v_slen[v_c]
+                            v_done[v_c] = v_t
+                            v_nfin = v_nfin + 1
+                            v_rank[v_c] = v_nfin
+                            if v_nfin == 1 then
+                                v_winner = v_c
+                                call sparks_start
+                            endif
+                        endif
+                    endif
+                endfor v_c
+            endfor v_s
+        endif
+        if v_nfin == v_ntr then
+            v_after = v_after + 1
+        endif
+        begin_frame
+            call draw_tracks
+            for v_c in (0, v_ntr - 1, 1)
+                call ball_xy
+                mplot(int(v_ox1[v_c] + 0.5), int(v_oy1[v_c] + 0.5), v_tcol[v_c], 30)
+                v_qx = v_bx[v_c]
+                v_qy = v_by[v_c]
+                v_qc = v_tcol[v_c]
+                call soft_ball
+                v_ox1[v_c] = v_bx[v_c]
+                v_oy1[v_c] = v_by[v_c]
+            endfor v_c
+            # winner's sparks
+            if v_sparkt > 0 then
+                for v_k in (0, 23, 1)
+                    v_spx[v_k] = v_spx[v_k] + v_svx[v_k]
+                    v_spy[v_k] = v_spy[v_k] + v_svy[v_k]
+                    v_svy[v_k] = v_svy[v_k] + 0.05
+                    mplot(int(v_spx[v_k]), int(v_spy[v_k]), v_tcol[v_winner], v_sparkt * 2)
+                endfor v_k
+                v_sparkt = v_sparkt - 1
+            endif
+            if v_fd == 1 then
+                draw_text(1, 0, v_title, tiny64_font, 5, yellow, 75)
+            else
+                draw_text(62, 0, v_title, tiny64_font, 5, yellow, 75, NORMAL, RIGHT)
+            endif
+            if v_f <= 70 then
+                # who's racing
+                for v_c in (0, v_ntr - 1, 1)
+                    draw_text(32, 22 + v_c * 7, v_tname[v_c], tiny64_font, 5, v_tcol[v_c], 80, NORMAL, CENTER)
+                endfor v_c
+            endif
+            # results
+            if v_nfin == v_ntr and v_after > 30 then
+                v_bh = v_ntr * 6 + 2
+                draw_rectangle(1, 63 - v_bh, 62, v_bh, black, 100, true)
+                draw_rectangle(1, 63 - v_bh, 62, v_bh, gray, 30, false)
+                for v_c in (0, v_ntr - 1, 1)
+                    v_yy = 64 - v_bh + (v_rank[v_c] - 1) * 6
+                    v_tm = v_done[v_c] / v_SLOW
+                    call time_str
+                    draw_text(3, v_yy, int(v_rank[v_c]) & " " & v_tname[v_c], tiny64_font, 5, v_tcol[v_c], 90)
+                    draw_text(61, v_yy, v_tstr, tiny64_font, 5, white, 70, NORMAL, RIGHT)
+                endfor v_c
+            endif
+        end_frame
+    endwhile
+}
+
+# a race with random start, finish and challengers
+def random_race {
+    v_ok = 0
+    while v_ok == 0 then
+        v_ax = random(3, 7, 0)
+        v_ay = random(8, 13, 0)
+        v_bxx = random(56, 60, 0)
+        v_byy = v_ay + random(13, 40, 0)
+        call cycloid_fit
+        # keep the cycloid's dip on the screen
+        v_low = v_ay + 2 * v_rc
+        if v_phb < v_PI then
+            v_low = v_byy
+        endif
+        if v_low < 62 then
+            v_ok = 1
+        endif
+    endwhile
+    v_wav = 1
+    if random(0, 1, 0) == 1 then
+        v_wav = -1
+    endif
+    v_swx = random(0.15, 0.6, 2)
+    v_swd = random(-4, 10, 0)
+    # three different challengers and the cycloid, in shuffled lanes
+    v_ntr = 4
+    v_lane = random(0, 3, 0)
+    for v_k in (0, 7, 1)
+        v_usedt[v_k] = 0
+    endfor v_k
+    v_usedt[3] = 1
+    for v_c in (0, 3, 1)
+        if v_c == v_lane then
+            v_ttype[v_c] = 3
+        else
+            v_pick = random(0, 7, 0)
+            while v_usedt[v_pick] == 1 then
+                v_pick = random(0, 7, 0)
+            endwhile
+            v_usedt[v_pick] = 1
+            v_ttype[v_c] = v_pick
+        endif
+        v_tt2 = v_ttype[v_c]
+        call type_name
+        v_tname[v_c] = v_nm
+        call build_track
+    endfor v_c
+    # sometimes race right to left
+    v_fd = 1
+    if random(0, 2, 0) == 0 then
+        call mirror_tracks
+        v_fd = -1
+    endif
+    v_title = "RACE"
+    call run_race
+}
+
+# ---------------------------------------------------------------------------
+# EVOLVE: bend a straight track at random, keep whatever is faster
+# ---------------------------------------------------------------------------
+create_array(v_eh, 16)       # heights of the evolving track
+create_array(v_et, 16)       # trial heights
+create_array(v_ex, 16)
+
+def track_time {
+    # time along polyline v_et (x = v_ex): sum of ds / average speed
+    v_tt = 0
+    v_va = 0
+    v_bad = 0
+    for v_k in (1, 15, 1)
+        v_h2 = v_et[v_k] - v_ay
+        if v_h2 <= 0 then
+            v_bad = 1
+        endif
+        v_vb = sqrt(max(0, 2 * v_GR * v_h2))
+        v_ddx = v_ex[v_k] - v_ex[v_k - 1]
+        v_ddy = v_et[v_k] - v_et[v_k - 1]
+        v_tt = v_tt + sqrt(v_ddx * v_ddx + v_ddy * v_ddy) / max(0.05, (v_va + v_vb) / 2)
+        v_va = v_vb
+    endfor v_k
+    if v_bad == 1 then
+        v_tt = 999
+    endif
+}
+
+def evolve {
+    v_ax = 4
+    v_ay = 9
+    v_bxx = 59
+    v_byy = random(26, 40, 0)
+    for v_k in (0, 15, 1)
+        v_ex[v_k] = v_ax + (v_bxx - v_ax) * v_k / 15
+        v_eh[v_k] = v_ay + (v_byy - v_ay) * v_k / 15
+        v_et[v_k] = v_eh[v_k]
+    endfor v_k
+    # the reference cycloid, and its time on the same 16-point grid
+    call cycloid_fit
+    for v_k in (0, 15, 1)
+        v_et[v_k] = v_eh[v_k]
+    endfor v_k
+    call track_time
+    v_best = v_tt
+    v_cbest = 0
+    v_cyc_t = 0
+    # cycloid time from the closed form: phi * sqrt(r / g)
+    v_cyc_t = v_phb * sqrt(v_rc / v_GR)
+    v_gen = 0
+    v_step = 1.6
+    for v_f in (1, 1080, 1)
+        # slow at first so you can watch it bend, then faster
+        # one small try every 4 frames at first, then more and more
+        v_tries = 0
+        if v_f % 4 == 0 then
+            v_tries = 1
+        endif
+        if v_f > 360 then
+            v_tries = 2
+        endif
+        if v_f > 660 then
+            v_tries = 10
+        endif
+        for v_tr in (1, max(1, v_tries), 1)
+            for v_k in (0, 15, 1)
+                v_et[v_k] = v_eh[v_k]
+            endfor v_k
+            if v_tries == 0 then
+                break
+            endif
+            v_mk = random(1, 14, 0)
+            v_dd = random(0 - v_step, v_step, 2)
+            # nudge a point and, more gently, its neighbours
+            v_et[v_mk] = v_et[v_mk] + v_dd
+            if v_mk > 1 then
+                v_et[v_mk - 1] = v_et[v_mk - 1] + v_dd * 0.5
+            endif
+            if v_mk < 14 then
+                v_et[v_mk + 1] = v_et[v_mk + 1] + v_dd * 0.5
+            endif
+            v_ok2 = 1
+            for v_k in (1, 14, 1)
+                if v_et[v_k] > 62 then
+                    v_ok2 = 0
+                endif
+            endfor v_k
+            if v_ok2 == 1 then
+                call track_time
+                if v_tt < v_best then
+                    v_best = v_tt
+                    v_gen = v_gen + 1
+                    for v_k in (0, 15, 1)
+                        v_eh[v_k] = v_et[v_k]
+                    endfor v_k
+                endif
+            endif
+        endfor v_tr
+        v_step = max(0.4, v_step * 0.997)
+        begin_frame
+            # the cycloid it is heading for, faintly
+            for v_k in (2, 60, 2)
+                v_p1 = v_phb * (v_k - 2) / 60
+                v_p2 = v_phb * v_k / 60
+                draw_line(int(v_ax + v_rc * (v_p1 - sin(v_p1)) + 0.5), int(v_ay + v_rc * (1 - cos(v_p1)) + 0.5), int(v_ax + v_rc * (v_p2 - sin(v_p2)) + 0.5), int(v_ay + v_rc * (1 - cos(v_p2)) + 0.5), magenta, 30)
+            endfor v_k
+            # the evolving track
+            for v_k in (1, 15, 1)
+                draw_line(int(v_ex[v_k - 1] + 0.5), int(v_eh[v_k - 1] + 0.5), int(v_ex[v_k] + 0.5), int(v_eh[v_k] + 0.5), gold, 85)
+                mplot(int(v_ex[v_k] + 0.5), int(v_eh[v_k] + 0.5), white, 60)
+            endfor v_k
+            draw_text(1, 0, "EVOLVE", tiny64_font, 5, yellow, 75)
+            draw_text(63, 0, "GEN " & int(v_gen), tiny64_font, 5, white, 60, NORMAL, RIGHT)
+            v_tm = v_best / v_SLOW
+            call time_str
+            draw_text(1, 58, v_tstr, tiny64_font, 5, gold, 85)
+            v_tm = v_cyc_t / v_SLOW
+            call time_str
+            draw_text(63, 58, "CYC " & v_tstr, tiny64_font, 5, magenta, 70, NORMAL, RIGHT)
+        end_frame
+    endfor v_f
+    # now race it
+    v_ntr = 3
+    v_ttype[0] = 0
+    v_ttype[1] = 8
+    v_ttype[2] = 3
+    for v_c in (0, 2, 1)
+        v_tt2 = v_ttype[v_c]
+        call type_name
+        v_tname[v_c] = v_nm
+        call build_track
+    endfor v_c
+    v_tcol[1] = "gold"
+    v_tcol[2] = "magenta"
+    v_fd = 1
+    v_title = "EVOLVED VS"
+    call run_race
+    v_tcol[1] = "lime"
+    v_tcol[2] = "orange"
+}
+
+# ---------------------------------------------------------------------------
+# BOWLS: random balls from both sides
+# ---------------------------------------------------------------------------
+create_array(v_th0, 8)
+create_array(v_th, 8)
+create_array(v_om, 8)
+create_array(v_bcol, 8)
+
+def run_bowl {
+    v_R = 27
+    v_cxb = 32
+    v_cyb = 31
+    v_rc = 56 / (2 * v_PI)
+    v_nb = random(3, 7, 0)
+    for v_c in (0, v_nb - 1, 1)
+        v_mag = random(0.3, 1.45, 2)
+        if v_c % 2 == 1 then
+            v_mag = 0 - v_mag
+        endif
+        v_th0[v_c] = v_mag
+        v_th[v_c] = v_mag
+        v_om[v_c] = 0
+        v_bcol[v_c] = (v_c * 100 / v_nb + 7) % 100
+    endfor v_c
+    v_flash = 0
+    v_hits = 0
+    for v_f in (1, 960, 1)
+        v_t = max(0, (v_f - 70) / 60)
+        for v_c in (0, v_nb - 1, 1)
+            if v_f > 70 then
+                if v_cyc == 0 then
+                    for v_s in (1, 4, 1)
+                        v_om[v_c] = v_om[v_c] - v_GB / v_R * sin(v_th[v_c]) / 240
+                        v_th[v_c] = v_th[v_c] + v_om[v_c] / 240
+                    endfor v_s
+                else
+                    v_s0 = 4 * v_rc * sin(v_th0[v_c] / 2)
+                    v_sn = v_s0 * cos(sqrt(v_GB / (4 * v_rc)) * v_t)
+                    v_th[v_c] = 2 * asin(max(-1, min(1, v_sn / (4 * v_rc))))
+                endif
+            endif
+            if v_cyc == 0 then
+                v_bx[v_c] = v_cxb + v_R * sin(v_th[v_c])
+                v_by[v_c] = v_cyb + v_R * cos(v_th[v_c])
+            else
+                v_bx[v_c] = 32 + v_rc * (v_th[v_c] + sin(v_th[v_c]))
+                v_by[v_c] = 58 - v_rc * (1 - cos(v_th[v_c]))
+            endif
+        endfor v_c
+        v_near = 0
+        for v_c in (0, v_nb - 1, 1)
+            if abs(v_bx[v_c] - 32) < 1.6 then
+                v_near = v_near + 1
+            endif
+        endfor v_c
+        if v_near == v_nb and v_f > 70 and v_flash == 0 then
+            v_flash = 36
+            v_hits = v_hits + 1
+        endif
+        begin_frame
+            for v_k in (0, 60, 1)
+                v_a = 0 - v_PI / 2 + v_PI * v_k / 60
+                if v_cyc == 0 then
+                    mplot(int(v_cxb + (v_R + 1.5) * sin(v_a) + 0.5), int(v_cyb + (v_R + 1.5) * cos(v_a) + 0.5), gray, 45)
+                else
+                    v_tb = v_a * 2
+                    mplot(int(32 + v_rc * (v_tb + sin(v_tb)) + 0.5), int(59.5 - v_rc * (1 - cos(v_tb))), gray, 45)
+                endif
+            endfor v_k
+            for v_c in (0, v_nb - 1, 1)
+                v_qx = v_bx[v_c]
+                v_qy = v_by[v_c]
+                v_qc = v_bcol[v_c]
+                call soft_ball
+            endfor v_c
+            draw_text(1, 0, v_title, tiny64_font, 5, yellow, 75)
+            if v_flash > 0 then
+                # they all meet in the middle at once
+                draw_circle(32, 57, 1 + (36 - v_flash) // 5, white, v_flash * 2, false)
+                draw_text(32, 12, "ALL AT ONCE!", tiny64_font, 5, lime, min(100, v_flash * 5), NORMAL, CENTER)
+                v_flash = v_flash - 1
+            endif
+            if v_cyc == 0 and v_f > 200 then
+                draw_text(32, 12, "ARRIVE APART", tiny64_font, 5, orange, 60, NORMAL, CENTER)
+            endif
+            if v_cyc == 1 and v_hits > 0 then
+                draw_text(63, 0, "X" & int(v_hits), tiny64_font, 5, lime, 70, NORMAL, RIGHT)
+            endif
+        end_frame
+    endfor v_f
+}
+
+# ---------------------------------------------------------------------------
+# Programme: races, then evolve or the bowls, in a shifting mix
+# ---------------------------------------------------------------------------
+v_round = 0
+while true then
+    call random_race
+    call random_race
+    if v_round % 2 == 0 then
+        call evolve
+    else
+        v_title = "ROUND BOWL"
+        v_cyc = 0
+        call run_bowl
+        v_title = "CYCLOID BOWL"
+        v_cyc = 1
+        call run_bowl
+    endif
+    call random_race
+    v_round = v_round + 1
+endwhile

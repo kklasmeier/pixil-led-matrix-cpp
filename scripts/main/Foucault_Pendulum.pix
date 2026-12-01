@@ -1,0 +1,229 @@
+# ===========================================================================
+# FOUCAULT PENDULUM - watching the Earth turn (64x64)
+#   ./run interactive -- main/Foucault_Pendulum.pix
+#
+# Looking straight down on a long pendulum. Its swing stays fixed relative to
+# the stars, but the Earth - and the floor, and the ring of little pins around
+# the pit - turns underneath it. So, seen from the floor, the swing slowly
+# rotates and the bob knocks the pins over one by one. A trickle of sand from
+# the bob draws the swings on the floor, building up a star.
+#
+# How fast it turns depends on where you are:
+#   at the poles a full circle in 24 hours,
+#   at latitude L it takes 24 / sin(L) hours,
+#   at the equator it does not turn at all.
+# North of the equator it turns clockwise, south of it the other way.
+# Time is sped up: the clock shows simulated hours.
+#
+# Tuning: v_SWING (frames per full swing), v_PINS, v_HPF (sim hours/frame).
+# ===========================================================================
+
+fps(30)
+
+v_CX = 31.5
+v_CY = 31.5
+v_PI = 3.14159265
+v_PINS = 40          # pins in the ring
+v_RP = 25            # pin ring radius
+v_A = 24.6           # swing amplitude (reaches the pins)
+v_SWING = 72         # frames per full swing (there and back)
+v_HPF = 1 / 120      # simulated hours per frame (1 hour every 4 s)
+
+create_array(v_pst, 40)      # pin state: 0 standing, 1.. falling / fallen
+create_array(v_pang, 40)     # pin angle
+create_array(v_pfx, 40)      # pin position
+create_array(v_pfy, 40)
+create_array(v_trx, 180)     # recent path of the bob (ring buffer)
+create_array(v_try, 180)
+
+for v_i in (0, v_PINS - 1, 1)
+    v_pang[v_i] = v_i * 2 * v_PI / v_PINS - v_PI / 2
+    v_pfx[v_i] = v_CX + v_RP * cos(v_pang[v_i])
+    v_pfy[v_i] = v_CY + v_RP * sin(v_pang[v_i])
+endfor v_i
+
+# ---------------------------------------------------------------------------
+# The floor: pit, compass marks
+# ---------------------------------------------------------------------------
+define_sprite(floor, 64, 64)
+    sprite_cel(0)
+    draw_circle(32, 32, 28, tan, 10, false)
+    draw_circle(32, 32, 22, tan, 6, false)
+    for v_i in (0, 35, 1)
+        v_a = v_i * 10 * v_PI / 180
+        plot(int(31.5 + 28 * cos(v_a) + 0.5), int(31.5 + 28 * sin(v_a) + 0.5), tan, 18)
+    endfor v_i
+    # the point directly below the anchor
+    plot(31, 31, gray, 25)
+    plot(32, 32, gray, 25)
+    plot(31, 32, gray, 25)
+    plot(32, 31, gray, 25)
+endsprite
+
+# ---------------------------------------------------------------------------
+# Places
+# ---------------------------------------------------------------------------
+def setup_place {
+    if v_place == 0 then
+        v_pname = "PARIS 49N"
+        v_lat = 48.85
+    elseif v_place == 1 then
+        v_pname = "NORTH POLE"
+        v_lat = 90
+    elseif v_place == 2 then
+        v_pname = "SYDNEY 34S"
+        v_lat = -33.87
+    elseif v_place == 3 then
+        v_pname = "EQUATOR"
+        v_lat = 0
+    elseif v_place == 4 then
+        v_pname = "OSLO 60N"
+        v_lat = 59.91
+    else
+        v_pname = "SOUTH POLE"
+        v_lat = -90
+    endif
+    # turn of the floor per frame: 360 deg per 24 h * sin(latitude),
+    # clockwise in the north (screen angles grow clockwise)
+    v_rate = 2 * v_PI / 24 * v_HPF * sin(v_lat * v_PI / 180)
+}
+
+def draw_pins {
+    for v_i in (0, v_PINS - 1, 1)
+        v_px = v_pfx[v_i]
+        v_py = v_pfy[v_i]
+        if v_pst[v_i] == 0 then
+            mplot(int(v_px + 0.5), int(v_py + 0.5), white, 85)
+            mplot(int(v_px + 0.5 + cos(v_pang[v_i])), int(v_py + 0.5 + sin(v_pang[v_i])), red, 45)
+        else
+            # toppling outward, then lying on the floor
+            v_k = min(1, v_pst[v_i] / 10)
+            v_len = 1 + 2 * v_k
+            v_ex = v_px + cos(v_pang[v_i]) * v_len
+            v_ey = v_py + sin(v_pang[v_i]) * v_len
+            draw_line(int(v_px + 0.5), int(v_py + 0.5), int(v_ex + 0.5), int(v_ey + 0.5), white, 40 - 15 * v_k)
+            mplot(int(v_ex + 0.5), int(v_ey + 0.5), red, 55 - 20 * v_k)
+            if v_pst[v_i] < 8 then
+                # a little flash where the bob struck
+                mplot(int(v_px + 0.5), int(v_py + 0.5), yellow, 100 - v_pst[v_i] * 10)
+            endif
+        endif
+    endfor v_i
+}
+
+def draw_bob {
+    # the wire, seen from above: from the anchor overhead to the bob
+    draw_line(32, 32, int(v_bx + 0.5), int(v_by + 0.5), gray, 14)
+    v_x0 = floor(v_bx - 0.5)
+    v_y0 = floor(v_by - 0.5)
+    v_fx = v_bx - 0.5 - v_x0
+    v_fy = v_by - 0.5 - v_y0
+    mplot(v_x0, v_y0, gold, int(55 + 45 * (1 - v_fx) * (1 - v_fy)))
+    mplot(v_x0 + 1, v_y0, gold, int(55 + 45 * v_fx * (1 - v_fy)))
+    mplot(v_x0, v_y0 + 1, bronze, int(55 + 45 * (1 - v_fx) * v_fy))
+    mplot(v_x0 + 1, v_y0 + 1, bronze, int(55 + 45 * v_fx * v_fy))
+}
+
+def draw_hud {
+    draw_text(60, 29, "E", tiny64_font, 5, gray, 35)
+    draw_text(1, 29, "W", tiny64_font, 5, gray, 35)
+    draw_text(1, 0, v_pname, tiny64_font, 5, yellow, 75)
+    v_hh = int(v_hours)
+    draw_text(1, 59, v_hh & "H", tiny64_font, 5, sky_blue, 70)
+    draw_text(63, 59, int(v_down) & " OF " & int(v_PINS), tiny64_font, 5, white, 60, NORMAL, RIGHT)
+    if v_lat == 0 and v_hours > 3 then
+        draw_text(32, 50, "NO TURN", tiny64_font, 5, orange, 70, NORMAL, CENTER)
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# One place: reset pins, swing until the ring is cleared
+# ---------------------------------------------------------------------------
+def run_place {
+    call setup_place
+    for v_i in (0, v_PINS - 1, 1)
+        v_pst[v_i] = 0
+    endfor v_i
+    v_down = 0
+    v_hours = 0
+    v_psi = random(0, 2 * v_PI, 3)
+    v_f = 0
+    v_lastx = v_CX + v_A * cos(v_psi)
+    v_lasty = v_CY + v_A * sin(v_psi)
+    # fresh sand floor
+    begin_frame
+        set_layer(5)
+        clear_layer(5)
+    end_frame
+    v_done = 0
+    v_after = 0
+    # cap: a little over half a turn of the floor (or 40 s at the equator)
+    v_cap = 3600
+    if v_lat == 0 then
+        v_cap = 1200
+    endif
+    while v_done == 0 then
+        v_f = v_f + 1
+        v_hours = v_hours + v_HPF
+        v_psi = v_psi + v_rate
+        v_sw = cos(2 * v_PI * v_f / v_SWING)
+        v_bx = v_CX + v_A * v_sw * cos(v_psi)
+        v_by = v_CY + v_A * v_sw * sin(v_psi)
+        # at the ends of the swing the bob can strike a pin
+        if abs(v_sw) > 0.97 then
+            for v_i in (0, v_PINS - 1, 1)
+                if v_pst[v_i] == 0 then
+                    v_ddx = v_bx - v_pfx[v_i]
+                    v_ddy = v_by - v_pfy[v_i]
+                    if v_ddx * v_ddx + v_ddy * v_ddy < 4.2 then
+                        v_pst[v_i] = 1
+                        v_down = v_down + 1
+                    endif
+                endif
+            endfor v_i
+        endif
+        for v_i in (0, v_PINS - 1, 1)
+            if v_pst[v_i] > 0 and v_pst[v_i] < 30 then
+                v_pst[v_i] = v_pst[v_i] + 1
+            endif
+        endfor v_i
+        begin_frame(true)
+            # sand trickles from the bob onto the floor (kept between frames)
+            # faint sand on the floor: how far the swing has turned so far
+            set_layer(5)
+            mplot(int(v_bx + 0.5), int(v_by + 0.5), tan, 7)
+            mplot(int((v_bx + v_lastx) / 2 + 0.5), int((v_by + v_lasty) / 2 + 0.5), tan, 7)
+            # the last few swings, fading
+            set_layer(8)
+            clear_layer(8)
+            v_trx[v_f % 180] = v_bx
+            v_try[v_f % 180] = v_by
+            for v_k in (1, min(v_f, 179), 1)
+                v_j = (v_f - v_k) % 180
+                mplot(int(v_trx[v_j] + 0.5), int(v_try[v_j] + 0.5), sky_blue, int(32 * (1 - v_k / 180)) + 3)
+            endfor v_k
+            set_layer(10)
+            clear_layer(10)
+            call draw_pins
+            call draw_bob
+            set_layer(20)
+            clear_layer(20)
+            call draw_hud
+        end_frame
+        v_lastx = v_bx
+        v_lasty = v_by
+        if v_down >= v_PINS or v_f >= v_cap then
+            v_after = v_after + 1
+            if v_after > 120 then
+                v_done = 1
+            endif
+        endif
+    endwhile
+}
+
+v_place = 0
+set_background(floor, 0, 0)
+while true then
+    call run_place
+    v_place = (v_place + 1) % 6
+endwhile

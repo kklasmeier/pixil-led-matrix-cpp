@@ -1,0 +1,538 @@
+# ===========================================================================
+# OPTICS BENCH - light rays through lenses, prisms, mirrors and a raindrop
+#   ./run interactive -- main/Optics_Bench.pix
+#
+# Rays of light are traced through glass and water with Snell's law. Each
+# colour bends by a slightly different amount (dispersion - exaggerated a
+# little so it shows on 64 pixels), so white light can be split into a
+# spectrum.
+#
+#   CONVEX LENS     parallel rays meet at the focus; the lens changes
+#                   strength and the beam tilts, so the focus wanders
+#   CONCAVE LENS    rays spread out as if from a point behind the lens
+#   PRISM           a white beam fans into a rainbow; the prism rocks
+#   CRITICAL ANGLE  a laser inside a half-round glass block: past about 42
+#                   degrees no light gets out - total internal reflection
+#   MIRROR DISH     a parabolic mirror gathers parallel light to one point,
+#                   then a lamp at that point makes a parallel beam
+#   RAINDROP        sunlight bends into a drop, reflects off the back and
+#                   leaves split into colours - how a rainbow is made
+# ===========================================================================
+
+fps(60)
+
+v_PI = 3.14159265
+create_array(v_hue, 7)       # red .. violet
+create_array(v_ng, 7)        # glass index per colour
+create_array(v_nw, 7)        # water index per colour
+v_hue[0] = 0
+v_hue[1] = 8
+v_hue[2] = 15
+v_hue[3] = 30
+v_hue[4] = 50
+v_hue[5] = 62
+v_hue[6] = 74
+for v_c in (0, 6, 1)
+    v_ng[v_c] = 1.47 + v_c * 0.016
+    v_nw[v_c] = 1.315 + v_c * 0.008
+endfor v_c
+
+# raindrop: which heights of sunlight to trace (0.86 makes the bright bow)
+create_array(v_dropb, 6)
+v_dropb[0] = 0.25
+v_dropb[1] = 0.45
+v_dropb[2] = 0.62
+v_dropb[3] = 0.74
+v_dropb[4] = 0.86
+v_dropb[5] = 0.94
+create_array(v_px, 3)        # prism corners
+create_array(v_py, 3)
+
+def seg {
+    # draw ray segment (v_x1,v_y1)-(v_x2,v_y2) in v_rc at v_ri
+    draw_line(int(v_x1 + 0.5), int(v_y1 + 0.5), int(v_x2 + 0.5), int(v_y2 + 0.5), v_rc, v_ri)
+}
+
+# distance along (v_ox,v_oy)+t(v_dx,v_dy) to leave the screen -> v_tex
+def to_edge {
+    v_tex = 200
+    if v_dx > 0.001 then
+        v_tex = min(v_tex, (65 - v_ox) / v_dx)
+    elseif v_dx < -0.001 then
+        v_tex = min(v_tex, (-2 - v_ox) / v_dx)
+    endif
+    if v_dy > 0.001 then
+        v_tex = min(v_tex, (65 - v_oy) / v_dy)
+    elseif v_dy < -0.001 then
+        v_tex = min(v_tex, (-2 - v_oy) / v_dy)
+    endif
+}
+
+# Snell at a surface with unit normal (v_nx,v_ny) facing the incoming ray,
+# ratio v_eta = n1 / n2.  -> new (v_dx,v_dy), v_tir = 1 if totally reflected
+def refract {
+    v_ci = 0 - (v_nx * v_dx + v_ny * v_dy)
+    v_kk = 1 - v_eta * v_eta * (1 - v_ci * v_ci)
+    if v_kk < 0 then
+        v_tir = 1
+        v_dx = v_dx + 2 * v_ci * v_nx
+        v_dy = v_dy + 2 * v_ci * v_ny
+    else
+        v_tir = 0
+        v_sk = sqrt(v_kk)
+        v_dx = v_eta * v_dx + (v_eta * v_ci - v_sk) * v_nx
+        v_dy = v_eta * v_dy + (v_eta * v_ci - v_sk) * v_ny
+    endif
+    v_ln = sqrt(v_dx * v_dx + v_dy * v_dy)
+    v_dx = v_dx / v_ln
+    v_dy = v_dy / v_ln
+}
+
+def label {
+    draw_text(1, 0, v_name, tiny64_font, 5, yellow, 75)
+}
+
+# ---------------------------------------------------------------------------
+# Lenses (thin lens: each ray is bent by its height / focal length)
+# ---------------------------------------------------------------------------
+def scene_lens {
+    for v_f in (1, 840, 1)
+        v_t = v_f / 60
+        v_tilt = 0.16 * sin(v_t * 0.45)
+        if v_concave == 0 then
+            v_fl = 17 + 6 * sin(v_t * 0.6)
+        else
+            v_fl = 0 - (15 + 5 * sin(v_t * 0.6))
+        endif
+        v_m0 = tan(v_tilt)
+        begin_frame
+            # the lens
+            if v_concave == 0 then
+                draw_ellipse(30, 32, 2, 19, cyan, 30, false, 0)
+            else
+                draw_line(28, 13, 32, 13, cyan, 35)
+                draw_line(28, 51, 32, 51, cyan, 35)
+                draw_line(28, 13, 30, 32, cyan, 30)
+                draw_line(32, 13, 30, 32, cyan, 30)
+                draw_line(28, 51, 30, 32, cyan, 30)
+                draw_line(32, 51, 30, 32, cyan, 30)
+            endif
+            draw_line(0, 32, 63, 32, gray, 8)
+            for v_k in (0, 8, 1)
+                v_y0 = 16 + 4 * v_k - v_m0 * 30
+                v_yl = v_y0 + v_m0 * 30
+                v_x1 = 0
+                v_y1 = v_y0
+                v_x2 = 30
+                v_y2 = v_yl
+                v_rc = "white"
+                v_ri = 50
+                call seg
+                v_m1 = v_m0 - (v_yl - 32) / v_fl
+                v_x1 = 30
+                v_y1 = v_yl
+                v_x2 = 64
+                v_y2 = v_yl + v_m1 * 34
+                v_rc = "gold"
+                v_ri = 75
+                call seg
+                if v_concave == 1 then
+                    # traced back, the rays seem to come from one point
+                    for v_s in (2, 30, 3)
+                        mplot(int(30 - v_s + 0.5), int(v_yl - v_m1 * v_s + 0.5), gold, 14)
+                    endfor v_s
+                endif
+            endfor v_k
+            # the focus
+            v_fx = 30 + v_fl
+            v_fy = 32 + v_m0 * v_fl
+            draw_circle(int(v_fx + 0.5), int(v_fy + 0.5), 1, white, 90, true)
+            call label
+        end_frame
+    endfor v_f
+}
+
+# ---------------------------------------------------------------------------
+# Prism: full ray tracing through a triangle
+# ---------------------------------------------------------------------------
+def prism_trace {
+    # ray from (v_ox,v_oy) dir (v_dx,v_dy), colour v_c
+    v_inside = 0
+    v_last = -1
+    for v_b in (1, 6, 1)
+        if v_b <= 5 then
+            # nearest edge hit
+            v_bt = 999
+            v_be = -1
+            for v_e in (0, 2, 1)
+                if v_e != v_last then
+                    v_e2 = (v_e + 1) % 3
+                    v_sx = v_px[v_e2] - v_px[v_e]
+                    v_sy = v_py[v_e2] - v_py[v_e]
+                    v_den = v_dx * v_sy - v_dy * v_sx
+                    if abs(v_den) > 0.00001 then
+                        v_wx = v_px[v_e] - v_ox
+                        v_wy = v_py[v_e] - v_oy
+                        v_tt = (v_wx * v_sy - v_wy * v_sx) / v_den
+                        v_uu = (v_wx * v_dy - v_wy * v_dx) / v_den
+                        if v_tt > 0.01 and v_uu >= 0 and v_uu <= 1 and v_tt < v_bt then
+                            v_bt = v_tt
+                            v_be = v_e
+                        endif
+                    endif
+                endif
+            endfor v_e
+            v_x1 = v_ox
+            v_y1 = v_oy
+            if v_be < 0 then
+                call to_edge
+                v_x2 = v_ox + v_dx * v_tex
+                v_y2 = v_oy + v_dy * v_tex
+                v_rc = v_hue[v_c]
+                v_ri = 85
+                if v_inside == 0 and v_b == 1 then
+                    v_rc = "white"
+                    v_ri = 60
+                endif
+                call seg
+                break
+            endif
+            v_x2 = v_ox + v_dx * v_bt
+            v_y2 = v_oy + v_dy * v_bt
+            if v_b == 1 then
+                v_rc = "white"
+                v_ri = 60
+            else
+                v_rc = v_hue[v_c]
+                v_ri = 40
+                if v_inside == 0 then
+                    v_ri = 85
+                endif
+            endif
+            call seg
+            # outward normal of the edge, flipped to face the ray
+            v_e2 = (v_be + 1) % 3
+            v_nx = v_py[v_e2] - v_py[v_be]
+            v_ny = v_px[v_be] - v_px[v_e2]
+            v_ln = sqrt(v_nx * v_nx + v_ny * v_ny)
+            v_nx = v_nx / v_ln
+            v_ny = v_ny / v_ln
+            if v_nx * v_dx + v_ny * v_dy > 0 then
+                v_nx = 0 - v_nx
+                v_ny = 0 - v_ny
+            endif
+            if v_inside == 0 then
+                v_eta = 1 / v_ng[v_c]
+            else
+                v_eta = v_ng[v_c]
+            endif
+            call refract
+            if v_tir == 0 then
+                v_inside = 1 - v_inside
+            endif
+            v_ox = v_x2
+            v_oy = v_y2
+            v_last = v_be
+        endif
+    endfor v_b
+}
+
+def scene_prism {
+    for v_f in (1, 900, 1)
+        v_t = v_f / 60
+        v_rot = 0.22 * sin(v_t * 0.5) + 0.05
+        for v_k in (0, 2, 1)
+            v_a = v_rot - v_PI / 2 + v_k * 2 * v_PI / 3
+            v_px[v_k] = 28 + 15 * cos(v_a)
+            v_py[v_k] = 32 + 15 * sin(v_a)
+        endfor v_k
+        begin_frame
+            for v_k in (0, 2, 1)
+                v_k2 = (v_k + 1) % 3
+                draw_line(int(v_px[v_k] + 0.5), int(v_py[v_k] + 0.5), int(v_px[v_k2] + 0.5), int(v_py[v_k2] + 0.5), cyan, 35)
+            endfor v_k
+            for v_c in (0, 6, 1)
+                v_ox = 0
+                v_oy = 41
+                v_dx = 0.97
+                v_dy = -0.24
+                v_ln = sqrt(v_dx * v_dx + v_dy * v_dy)
+                v_dx = v_dx / v_ln
+                v_dy = v_dy / v_ln
+                call prism_trace
+            endfor v_c
+            call label
+        end_frame
+    endfor v_f
+}
+
+# ---------------------------------------------------------------------------
+# Critical angle: a laser inside a half-round glass block
+# ---------------------------------------------------------------------------
+def scene_critical {
+    v_n = 1.5
+    v_crit = asin(1 / v_n)
+    v_cx = 32
+    v_cy = 22
+    v_R = 24
+    for v_f in (1, 960, 1)
+        v_t = v_f / 60
+        # sweep 0 .. 70 degrees and back
+        v_th = (1 - cos(v_t * 0.42)) / 2 * 1.22
+        begin_frame
+            # the glass block (flat face on top)
+            for v_yy in (v_cy, v_cy + v_R, 1)
+                v_hw = sqrt(max(0, v_R * v_R - (v_yy - v_cy) * (v_yy - v_cy)))
+                draw_line(int(v_cx - v_hw + 0.5), v_yy, int(v_cx + v_hw + 0.5), v_yy, cyan, 8)
+            endfor v_yy
+            draw_line(v_cx - v_R, v_cy, v_cx + v_R, v_cy, cyan, 45)
+            # normal line
+            for v_yy in (v_cy - 18, v_cy + 18, 2)
+                mplot(v_cx, v_yy, gray, 18)
+            endfor v_yy
+            # laser in through the curved side, aimed at the centre
+            v_sx = v_cx - v_R * sin(v_th)
+            v_sy = v_cy + v_R * cos(v_th)
+            v_x1 = v_sx - 6 * sin(v_th)
+            v_y1 = v_sy + 6 * cos(v_th)
+            v_x2 = v_cx
+            v_y2 = v_cy
+            v_rc = "red"
+            v_ri = 100
+            call seg
+            # how much reflects (Schlick), and the bent ray out
+            v_sr = v_n * sin(v_th)
+            v_r0 = ((v_n - 1) / (v_n + 1)) * ((v_n - 1) / (v_n + 1))
+            if v_sr < 1 then
+                v_rf = asin(v_sr)
+                v_refl = v_r0 + (1 - v_r0) * pow(1 - cos(v_rf), 5)
+                v_refl = min(1, v_refl + 0.6 * pow(v_th / v_crit, 8))
+                v_x1 = v_cx
+                v_y1 = v_cy
+                v_x2 = v_cx + 40 * sin(v_rf)
+                v_y2 = v_cy - 40 * cos(v_rf)
+                v_rc = "red"
+                v_ri = int(15 + 85 * (1 - v_refl))
+                call seg
+            else
+                v_refl = 1
+            endif
+            v_x1 = v_cx
+            v_y1 = v_cy
+            v_x2 = v_cx + v_R * sin(v_th)
+            v_y2 = v_cy + v_R * cos(v_th)
+            v_rc = "red"
+            v_ri = int(10 + 90 * v_refl)
+            call seg
+            mplot(v_cx, v_cy, white, 90)
+            call label
+            v_deg = int(v_th * 180 / v_PI + 0.5)
+            draw_text(1, 58, v_deg & " DEG", tiny64_font, 5, white, 70)
+            if v_sr >= 1 then
+                draw_text(63, 58, "TOTAL!", tiny64_font, 5, lime, 90, NORMAL, RIGHT)
+            endif
+        end_frame
+    endfor v_f
+}
+
+# ---------------------------------------------------------------------------
+# Parabolic mirror
+# ---------------------------------------------------------------------------
+def scene_dish {
+    v_FF = 13
+    v_VX = 58
+    for v_f in (1, 960, 1)
+        v_t = v_f / 60
+        begin_frame
+            # mirror
+            for v_yy in (10, 54, 1)
+                mplot(int(v_VX - (v_yy - 32) * (v_yy - 32) / (4 * v_FF) + 0.5), v_yy, silver, 60)
+                mplot(int(v_VX - (v_yy - 32) * (v_yy - 32) / (4 * v_FF) + 1.5), v_yy, gray, 25)
+            endfor v_yy
+            v_fx = v_VX - v_FF
+            if v_t < 8 then
+                # parallel light in, all through the focus (with a small tilt)
+                v_tilt = 0.07 * sin(v_t * 0.8)
+                for v_k in (0, 9, 1)
+                    v_y0 = 13 + 4 * v_k
+                    v_dx = cos(v_tilt)
+                    v_dy = sin(v_tilt)
+                    # find where it meets the mirror (a few refinements)
+                    v_my = v_y0
+                    for v_it in (1, 4, 1)
+                        v_mx = v_VX - (v_my - 32) * (v_my - 32) / (4 * v_FF)
+                        v_my = v_y0 + v_dy / v_dx * v_mx
+                    endfor v_it
+                    v_x1 = 0
+                    v_y1 = v_y0
+                    v_x2 = v_mx
+                    v_y2 = v_my
+                    v_rc = "white"
+                    v_ri = 45
+                    call seg
+                    v_nx = -1
+                    v_ny = 0 - (v_my - 32) / (2 * v_FF)
+                    v_ln = sqrt(v_nx * v_nx + v_ny * v_ny)
+                    v_nx = v_nx / v_ln
+                    v_ny = v_ny / v_ln
+                    v_dd = v_dx * v_nx + v_dy * v_ny
+                    v_dx = v_dx - 2 * v_dd * v_nx
+                    v_dy = v_dy - 2 * v_dd * v_ny
+                    v_ox = v_mx
+                    v_oy = v_my
+                    call to_edge
+                    v_x1 = v_mx
+                    v_y1 = v_my
+                    v_x2 = v_mx + v_dx * v_tex
+                    v_y2 = v_my + v_dy * v_tex
+                    v_rc = "gold"
+                    v_ri = 70
+                    call seg
+                endfor v_k
+                draw_circle(int(v_fx + 0.5), 32, 1, white, 90, true)
+                v_name = "MIRROR DISH"
+            else
+                # a lamp at the focus: out comes a parallel beam
+                v_pulse = 60 + 30 * sin(v_t * 6)
+                for v_k in (0, 10, 1)
+                    v_my = 11 + 4.2 * v_k
+                    v_mx = v_VX - (v_my - 32) * (v_my - 32) / (4 * v_FF)
+                    v_x1 = v_fx
+                    v_y1 = 32
+                    v_x2 = v_mx
+                    v_y2 = v_my
+                    v_rc = "gold"
+                    v_ri = 45
+                    call seg
+                    v_x1 = v_mx
+                    v_y1 = v_my
+                    v_x2 = 0
+                    v_y2 = v_my
+                    v_rc = "gold"
+                    v_ri = int(v_pulse)
+                    call seg
+                endfor v_k
+                draw_circle(int(v_fx + 0.5), 32, 2, yellow, 100, true)
+                mplot(int(v_fx + 0.5), 32, white, 100)
+                v_name = "HEADLAMP"
+            endif
+            call label
+        end_frame
+    endfor v_f
+}
+
+# ---------------------------------------------------------------------------
+# Raindrop: in, bounce off the back, out - split by colour
+# ---------------------------------------------------------------------------
+def circle_exit {
+    # from inside point (v_ox,v_oy) along (v_dx,v_dy): far hit on the drop
+    v_wx = v_ox - v_CXd
+    v_wy = v_oy - v_CYd
+    v_bb = v_wx * v_dx + v_wy * v_dy
+    v_cc = v_wx * v_wx + v_wy * v_wy - v_Rd * v_Rd
+    v_tt = 0 - v_bb + sqrt(max(0, v_bb * v_bb - v_cc))
+}
+
+def scene_drop {
+    v_CXd = 38
+    v_CYd = 28
+    v_Rd = 19
+    for v_f in (1, 1080, 1)
+        v_t = v_f / 60
+        # rays appear one height at a time, then all together
+        v_show = min(6, 1 + int(v_t * 0.9))
+        begin_frame
+            draw_circle(v_CXd, v_CYd, v_Rd, sky_blue, 22, false)
+            draw_circle(v_CXd, v_CYd, v_Rd - 1, blue, 6, true)
+            for v_k in (0, v_show - 1, 1)
+                v_b = v_dropb[v_k] * v_Rd
+                v_y0 = v_CYd - v_b
+                v_xe = v_CXd - sqrt(v_Rd * v_Rd - v_b * v_b)
+                # sunlight in
+                v_x1 = 0
+                v_y1 = v_y0
+                v_x2 = v_xe
+                v_y2 = v_y0
+                v_rc = "white"
+                v_ri = 40
+                call seg
+                v_bright = 50
+                if v_k == 4 then
+                    v_bright = 100
+                endif
+                for v_c in (0, 6, 1)
+                    # enter
+                    v_ox = v_xe
+                    v_oy = v_y0
+                    v_dx = 1
+                    v_dy = 0
+                    v_nx = (v_ox - v_CXd) / v_Rd
+                    v_ny = (v_oy - v_CYd) / v_Rd
+                    v_eta = 1 / v_nw[v_c]
+                    call refract
+                    call circle_exit
+                    v_x1 = v_ox
+                    v_y1 = v_oy
+                    v_x2 = v_ox + v_dx * v_tt
+                    v_y2 = v_oy + v_dy * v_tt
+                    v_rc = v_hue[v_c]
+                    v_ri = 18
+                    call seg
+                    # bounce off the back
+                    v_ox = v_x2
+                    v_oy = v_y2
+                    v_nx = (v_CXd - v_ox) / v_Rd
+                    v_ny = (v_CYd - v_oy) / v_Rd
+                    v_dd = v_dx * v_nx + v_dy * v_ny
+                    v_dx = v_dx - 2 * v_dd * v_nx
+                    v_dy = v_dy - 2 * v_dd * v_ny
+                    call circle_exit
+                    v_x1 = v_ox
+                    v_y1 = v_oy
+                    v_x2 = v_ox + v_dx * v_tt
+                    v_y2 = v_oy + v_dy * v_tt
+                    call seg
+                    # out
+                    v_ox = v_x2
+                    v_oy = v_y2
+                    v_nx = (v_ox - v_CXd) / v_Rd
+                    v_ny = (v_oy - v_CYd) / v_Rd
+                    if v_nx * v_dx + v_ny * v_dy > 0 then
+                        v_nx = 0 - v_nx
+                        v_ny = 0 - v_ny
+                    endif
+                    v_eta = v_nw[v_c]
+                    call refract
+                    call to_edge
+                    v_x1 = v_ox
+                    v_y1 = v_oy
+                    v_x2 = v_ox + v_dx * v_tex
+                    v_y2 = v_oy + v_dy * v_tex
+                    v_ri = v_bright
+                    call seg
+                endfor v_c
+            endfor v_k
+            call label
+            if v_t > 9 then
+                draw_text(63, 0, "42 DEG", tiny64_font, 5, white, 60, NORMAL, RIGHT)
+            endif
+        end_frame
+    endfor v_f
+}
+
+while true then
+    v_name = "CONVEX LENS"
+    v_concave = 0
+    call scene_lens
+    v_name = "PRISM"
+    call scene_prism
+    v_name = "CRITICAL ANGLE"
+    call scene_critical
+    v_name = "CONCAVE LENS"
+    v_concave = 1
+    call scene_lens
+    v_name = "MIRROR DISH"
+    call scene_dish
+    v_name = "RAINDROP"
+    call scene_drop
+endwhile

@@ -1,0 +1,395 @@
+# ===========================================================================
+# KINETIC SCULPTURE - 100 balls on motorised winches (64x64)
+#   ./run interactive -- main/Kinetic_Sculpture.pix
+#
+# A 10 x 10 field of balls hangs on thin cables from a ceiling frame. Each
+# winch raises or lowers its ball, and together they form slow, flowing
+# shapes: rolling waves, ripples, a breathing dome, orbiting twin peaks, a
+# spiral, a turning saddle, sloshing water, pistons and interference.
+# The view orbits slowly around the sculpture; the balls cast shadows on
+# the floor below.
+#
+# Each shape plays for v_SHAPE_S seconds and morphs into the next over
+# v_MORPH_S seconds. Balls are drawn back-to-front with distance fog.
+# ===========================================================================
+
+fps(60)
+
+v_SHAPE_S = 13       # seconds per shape
+v_MORPH_S = 3.5      # seconds to morph between shapes
+v_G = 10             # balls per side
+v_S = 3.2            # spacing between cables (world units)
+v_H = 7              # height range of the balls (+/-)
+v_TOP = 10.5         # ceiling height
+v_FLOOR = -10        # floor height
+v_D = 70             # camera distance (perspective)
+v_K = 1.42           # screen scale
+v_CX = 32
+v_CY = 33
+v_PITCH = 0.78       # looking down (radians)
+
+create_array(v_h, 100)       # current ball heights (-1..1)
+create_array(v_sx, 100)      # projected ball / shadow / cable top
+create_array(v_sy, 100)
+create_array(v_sf, 100)      # perspective factor (near = bigger)
+create_array(v_shx, 100)
+create_array(v_shy, 100)
+create_array(v_tx, 100)
+create_array(v_ty, 100)
+
+v_cb = cos(v_PITCH)
+v_sb = sin(v_PITCH)
+
+# the grid never changes: work out each ball's position, and its place in
+# the -1..1 square (with radius and angle for the round shapes), just once
+create_array(v_wxa, 100)
+create_array(v_wza, 100)
+create_array(v_ua, 100)
+create_array(v_va, 100)
+create_array(v_ra, 100)
+create_array(v_aa, 100)
+create_array(v_ia, 100)
+create_array(v_ja, 100)
+for v_bj in (0, v_G - 1, 1)
+    for v_bi in (0, v_G - 1, 1)
+        v_n = v_bj * v_G + v_bi
+        v_wxa[v_n] = (v_bi - (v_G - 1) / 2) * v_S
+        v_wza[v_n] = (v_bj - (v_G - 1) / 2) * v_S
+        v_ua[v_n] = (v_bi - (v_G - 1) / 2) / ((v_G - 1) / 2)
+        v_va[v_n] = (v_bj - (v_G - 1) / 2) / ((v_G - 1) / 2)
+        v_ra[v_n] = sqrt(v_ua[v_n] * v_ua[v_n] + v_va[v_n] * v_va[v_n])
+        v_aa[v_n] = atan2(v_va[v_n], v_ua[v_n])
+        v_ia[v_n] = v_bi
+        v_ja[v_n] = v_bj
+    endfor v_bi
+endfor v_bj
+
+# ---------------------------------------------------------------------------
+# Shapes: v_shp at ball (v_u, v_v in -1..1, index v_bi, v_bj), time v_ts
+#   -> v_hv in -1..1
+# ---------------------------------------------------------------------------
+def shape {
+    if v_shp == 0 then
+        # WAVE: a long swell rolling across
+        v_hv = sin(v_u * 3.2 - v_ts * 1.6)
+    elseif v_shp == 1 then
+        # RIPPLE: rings spreading from the middle
+        v_hv = sin(v_r * 6.5 - v_ts * 2.2) * (1 - v_r * 0.3)
+    elseif v_shp == 2 then
+        # DOME: a bowl that breathes up into a dome and back
+        v_hv = cos(v_ts * 0.9) * (1 - 1.4 * v_r * v_r)
+    elseif v_shp == 3 then
+        # TWIN PEAKS: two hills circling each other
+        v_px = 0.5 * cos(v_ts * 0.7)
+        v_py = 0.5 * sin(v_ts * 0.7)
+        v_e1 = (v_u - v_px) * (v_u - v_px) + (v_v - v_py) * (v_v - v_py)
+        v_e2 = (v_u + v_px) * (v_u + v_px) + (v_v + v_py) * (v_v + v_py)
+        v_hv = 2 * (exp(0 - v_e1 * 5) + exp(0 - v_e2 * 5)) - 1
+    elseif v_shp == 4 then
+        # SPIRAL: a two-armed spiral staircase turning
+        v_hv = sin(2 * v_a + v_r * 5 - v_ts * 1.8)
+    elseif v_shp == 5 then
+        # SADDLE: a riding saddle slowly turning
+        v_ca = cos(v_ts * 0.5)
+        v_sa = sin(v_ts * 0.5)
+        v_uu = v_u * v_ca - v_v * v_sa
+        v_vv = v_u * v_sa + v_v * v_ca
+        v_hv = (v_uu * v_uu - v_vv * v_vv) * 1.1
+    elseif v_shp == 6 then
+        # SLOSH: a tilted surface swinging round, like water in a tray
+        v_hv = (v_u * cos(v_ts * 0.9) + v_v * sin(v_ts * 0.9)) * 0.85 + sin(v_r * 4 - v_ts * 2) * 0.12
+    elseif v_shp == 7 then
+        # PISTONS: a checkerboard pumping up and down
+        v_sg = 1
+        if (v_bi + v_bj) % 2 == 1 then
+            v_sg = -1
+        endif
+        v_hv = v_sg * sin(v_ts * 1.4) * 0.8 + 0.15 * sin(v_ts * 0.7 + v_r * 3)
+    elseif v_shp == 8 then
+        # DIAGONAL: waves running corner to corner
+        v_hv = sin((v_u + v_v) * 2.6 - v_ts * 1.8) * 0.9
+    else
+        # INTERFERENCE: two sources at opposite corners
+        v_e1 = sqrt((v_u + 1) * (v_u + 1) + (v_v + 1) * (v_v + 1))
+        v_e2 = sqrt((v_u - 1) * (v_u - 1) + (v_v - 1) * (v_v - 1))
+        v_hv = (sin(v_e1 * 6 - v_ts * 2.2) + sin(v_e2 * 6 - v_ts * 2.2)) * 0.5
+    endif
+}
+
+def shape_info {
+    # v_shp -> v_sname, v_cmode (0 rainbow by height, 1 gold, 2 ice, 3 sunset)
+    if v_shp == 0 then
+        v_sname = "WAVE"
+        v_cmode = 2
+    elseif v_shp == 1 then
+        v_sname = "RIPPLE"
+        v_cmode = 0
+    elseif v_shp == 2 then
+        v_sname = "DOME"
+        v_cmode = 1
+    elseif v_shp == 3 then
+        v_sname = "TWIN PEAKS"
+        v_cmode = 3
+    elseif v_shp == 4 then
+        v_sname = "SPIRAL"
+        v_cmode = 0
+    elseif v_shp == 5 then
+        v_sname = "SADDLE"
+        v_cmode = 1
+    elseif v_shp == 6 then
+        v_sname = "SLOSH"
+        v_cmode = 2
+    elseif v_shp == 7 then
+        v_sname = "PISTONS"
+        v_cmode = 3
+    elseif v_shp == 8 then
+        v_sname = "DIAGONAL"
+        v_cmode = 0
+    else
+        v_sname = "INTERFERE"
+        v_cmode = 2
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Projection: world v_wx, v_wy (up), v_wz -> v_px2, v_py2, v_pf
+# ---------------------------------------------------------------------------
+def project {
+    v_xr = v_wx * v_cyaw - v_wz * v_syaw
+    v_zr = v_wx * v_syaw + v_wz * v_cyaw
+    v_vy = 0 - v_wy * v_cb + v_zr * v_sb
+    v_dep = v_zr * v_cb + v_wy * v_sb
+    v_pf = v_D / (v_D - v_dep)
+    v_px2 = v_CX + v_xr * v_pf * v_K
+    v_py2 = v_CY + v_vy * v_pf * v_K
+}
+
+# anti-aliased dot: v_ax, v_ay, colour v_ac, intensity v_ai
+def aa_dot {
+    v_x0 = floor(v_ax)
+    v_y0 = floor(v_ay)
+    v_fx = v_ax - v_x0
+    v_fy = v_ay - v_y0
+    v_q = (1 - v_fx) * (1 - v_fy)
+    mplot(v_x0, v_y0, v_ac, int(min(100, v_ai * (0.3 + v_q))))
+    v_q = v_fx * (1 - v_fy)
+    mplot(v_x0 + 1, v_y0, v_ac, int(min(100, v_ai * (0.3 + v_q))))
+    v_q = (1 - v_fx) * v_fy
+    mplot(v_x0, v_y0 + 1, v_ac, int(min(100, v_ai * (0.3 + v_q))))
+    v_q = v_fx * v_fy
+    mplot(v_x0 + 1, v_y0 + 1, v_ac, int(min(100, v_ai * (0.3 + v_q))))
+}
+
+def ball_colour {
+    # v_hb (-1..1), v_cmode -> v_ac, v_ai base
+    if v_cmode == 0 then
+        v_ac = int(66 - (v_hb + 1) * 33) % 100
+        v_ai = 85 + v_hb * 15
+    elseif v_cmode == 1 then
+        if v_hb > 0.55 then
+            v_ac = "white"
+        elseif v_hb > -0.2 then
+            v_ac = "gold"
+        else
+            v_ac = "bronze"
+        endif
+        v_ai = 75 + v_hb * 25
+    elseif v_cmode == 2 then
+        if v_hb > 0.5 then
+            v_ac = "white"
+        elseif v_hb > -0.3 then
+            v_ac = "cyan"
+        else
+            v_ac = "royal_blue"
+        endif
+        v_ai = 78 + v_hb * 22
+    else
+        v_ac = int(90 + (v_hb + 1) * 9) % 100
+        v_ai = 82 + v_hb * 18
+    endif
+}
+
+# colour and brightness by height, 21 steps, rebuilt when the shape changes
+create_array(v_tcol, 21, string)
+create_array(v_tint, 21)
+def build_colours {
+    for v_q in (0, 20, 1)
+        v_hb = v_q / 10 - 1
+        call ball_colour
+        v_tcol[v_q] = "" & v_ac
+        v_tint[v_q] = v_ai
+    endfor v_q
+}
+
+def draw_sculpture {
+    v_cyaw = cos(v_yaw)
+    v_syaw = sin(v_yaw)
+    # ceiling frame
+    v_e = (v_G - 1) / 2 * v_S + 2
+    v_wy = v_TOP
+    v_wx = 0 - v_e
+    v_wz = 0 - v_e
+    call project
+    v_fx1 = v_px2
+    v_fy1 = v_py2
+    v_wx = v_e
+    call project
+    v_fx2 = v_px2
+    v_fy2 = v_py2
+    v_wz = v_e
+    call project
+    v_fx3 = v_px2
+    v_fy3 = v_py2
+    v_wx = 0 - v_e
+    call project
+    v_fx4 = v_px2
+    v_fy4 = v_py2
+    draw_line(int(v_fx1), int(v_fy1), int(v_fx2), int(v_fy2), silver, 22)
+    draw_line(int(v_fx2), int(v_fy2), int(v_fx3), int(v_fy3), silver, 22)
+    draw_line(int(v_fx3), int(v_fy3), int(v_fx4), int(v_fy4), silver, 22)
+    draw_line(int(v_fx4), int(v_fy4), int(v_fx1), int(v_fy1), silver, 22)
+    # project every ball, its shadow and its cable anchor. The ball, shadow
+    # and anchor share X / Z, so the yaw rotation is done once per ball and
+    # only the height terms differ.
+    v_kf = v_K
+    for v_n in (0, 99, 1)
+        v_xr = v_wxa[v_n] * v_cyaw - v_wza[v_n] * v_syaw
+        v_zr = v_wxa[v_n] * v_syaw + v_wza[v_n] * v_cyaw
+        v_zs = v_zr * v_sb
+        v_zc = v_zr * v_cb
+        # ball
+        v_wy = v_h[v_n] * v_H
+        v_pf = v_D / (v_D - v_zc - v_wy * v_sb)
+        v_sf[v_n] = v_pf
+        v_sx[v_n] = v_CX + v_xr * v_pf * v_kf
+        v_sy[v_n] = v_CY + (v_zs - v_wy * v_cb) * v_pf * v_kf
+        # shadow on the floor and cable anchor in the ceiling only move with
+        # the slow orbit: refresh them for alternate rows each frame
+        if (v_n // v_G) % 2 == v_half then
+            v_pf = v_D / (v_D - v_zc - v_FLOOR * v_sb)
+            v_shx[v_n] = int(v_CX + v_xr * v_pf * v_kf + 0.5)
+            v_shy[v_n] = int(v_CY + (v_zs - v_FLOOR * v_cb) * v_pf * v_kf + 0.5)
+            v_pf = v_D / (v_D - v_zc - v_TOP * v_sb)
+            v_tx[v_n] = int(v_CX + v_xr * v_pf * v_kf + 0.5)
+            v_ty[v_n] = int(v_CY + (v_zs - v_TOP * v_cb) * v_pf * v_kf + 0.5)
+        endif
+        mplot(v_shx[v_n], v_shy[v_n], gray, 6 + (1 - v_h[v_n]) * 5)
+    endfor v_n
+    # back-to-front: walk the grid so depth increases
+    v_i0 = 0
+    v_i1 = v_G - 1
+    v_di = 1
+    if v_syaw < 0 then
+        v_i0 = v_G - 1
+        v_i1 = 0
+        v_di = -1
+    endif
+    v_j0 = 0
+    v_j1 = v_G - 1
+    v_dj = 1
+    if v_cyaw < 0 then
+        v_j0 = v_G - 1
+        v_j1 = 0
+        v_dj = -1
+    endif
+    for v_bj in (v_j0, v_j1, v_dj)
+        for v_bi in (v_i0, v_i1, v_di)
+            v_n = v_bj * v_G + v_bi
+            v_ax = v_sx[v_n] - 0.5
+            v_ay = v_sy[v_n] - 0.5
+            v_x0 = floor(v_ax)
+            v_y0 = floor(v_ay)
+            # cable
+            draw_line(v_x0, v_y0, v_tx[v_n], v_ty[v_n], gray, 5)
+            # ball, dimmer with distance
+            v_q = int((v_h[v_n] + 1) * 10 + 0.5)
+            v_ac = v_tcol[v_q]
+            v_ai = v_tint[v_q] * max(0.55, min(1.2, 0.55 + (v_sf[v_n] - 0.85) * 2.4))
+            # 2x2 soft dot
+            v_fx = v_ax - v_x0
+            v_fy = v_ay - v_y0
+            v_gx = 1 - v_fx
+            v_gy = 1 - v_fy
+            mplot(v_x0, v_y0, v_ac, int(min(100, v_ai * (0.3 + v_gx * v_gy))))
+            mplot(v_x0 + 1, v_y0, v_ac, int(min(100, v_ai * (0.3 + v_fx * v_gy))))
+            mplot(v_x0, v_y0 + 1, v_ac, int(min(100, v_ai * (0.3 + v_gx * v_fy))))
+            mplot(v_x0 + 1, v_y0 + 1, v_ac, int(min(100, v_ai * (0.3 + v_fx * v_fy))))
+        endfor v_bi
+    endfor v_bj
+    if v_namet > 0 then
+        v_ni = min(70, v_namet * 3, (120 - v_namet) * 4)
+        if v_ni > 0 then
+            draw_text(1, 0, v_sname, tiny64_font, 5, white, v_ni)
+        endif
+    endif
+}
+
+# ---------------------------------------------------------------------------
+# Main loop
+# ---------------------------------------------------------------------------
+v_ts = 0
+v_yaw = 0.6
+v_shp = 0
+v_prev = 0
+v_mf = int(v_MORPH_S * 30)
+v_sf2 = int(v_SHAPE_S * 30)
+for v_n in (0, 99, 1)
+    v_h[v_n] = 0
+endfor v_n
+
+# first frame: work out every shadow and anchor
+v_namet = 0
+v_cyaw = cos(v_yaw)
+v_syaw = sin(v_yaw)
+for v_half in (0, 1, 1)
+    begin_frame
+        call shape_info
+        call build_colours
+        call draw_sculpture
+    end_frame
+endfor v_half
+
+while true then
+    call shape_info
+    call build_colours
+    v_namet = 120
+    for v_f in (0, v_sf2, 1)
+        v_ts = v_ts + 1 / 30
+        v_yaw = v_yaw + 0.0035
+        v_mix = 1
+        if v_f < v_mf then
+            v_u2 = v_f / v_mf
+            v_mix = v_u2 * v_u2 * (3 - 2 * v_u2)
+        endif
+        # heights: the winches are slow, so each frame refreshes half of the
+        # rows (even rows, then odd rows) - nobody can see the difference
+        for v_bj in (v_f % 2, v_G - 1, 2)
+            for v_n in (v_bj * v_G, v_bj * v_G + v_G - 1, 1)
+                v_u = v_ua[v_n]
+                v_v = v_va[v_n]
+                v_r = v_ra[v_n]
+                v_a = v_aa[v_n]
+                v_bi = v_ia[v_n]
+                call shape
+                v_hn = v_hv
+                if v_mix < 1 then
+                    v_keep = v_shp
+                    v_shp = v_prev
+                    call shape
+                    v_shp = v_keep
+                    v_hn = v_hv + (v_hn - v_hv) * v_mix
+                endif
+                v_h[v_n] = max(-1, min(1, v_hn))
+            endfor v_n
+        endfor v_bj
+        v_half = v_f % 2
+        begin_frame
+            call draw_sculpture
+        end_frame
+        if v_namet > 0 then
+            v_namet = v_namet - 1
+        endif
+    endfor v_f
+    v_prev = v_shp
+    v_shp = (v_shp + 1) % 10
+endwhile

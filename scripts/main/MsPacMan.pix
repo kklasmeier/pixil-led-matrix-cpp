@@ -2688,14 +2688,14 @@ def scene_ready {
     call scene_card
     call hide_all
     clear()
-    set_background(maze, v_maze_idx, 0)
+    set_background(maze, 0, v_maze_idx)
     call reset_actors
     call update_cam
     v_ghosts_vis = 1
     v_pac_vis = 1
     for v_f in (0, 59, 1)
         begin_frame
-            set_background_offset(v_camx, v_camy, 0, 0)
+            set_background_offset(v_camx, v_camy, 0, v_maze_idx)
             call draw_pellets
             if v_f < 30 then
                 v_ghosts_vis = 0
@@ -2750,7 +2750,7 @@ def scene_play {
         endif
         call update_cam
         begin_frame
-            set_background_offset(v_camx, v_camy, 0, 0)
+            set_background_offset(v_camx, v_camy, 0, v_maze_idx)
             call draw_pellets
             call draw_actors
         end_frame
@@ -2764,7 +2764,7 @@ def scene_death {
     # hold, drop the ghosts, then the death animation
     for v_f in (0, 29, 1)
         begin_frame
-            set_background_offset(v_camx, v_camy, 0, 0)
+            set_background_offset(v_camx, v_camy, 0, v_maze_idx)
             call draw_pellets
             call draw_actors
         end_frame
@@ -2774,7 +2774,7 @@ def scene_death {
     v_pac_vis = 0
     for v_f in (0, 59, 1)
         begin_frame
-            set_background_offset(v_camx, v_camy, 0, 0)
+            set_background_offset(v_camx, v_camy, 0, v_maze_idx)
             call draw_pellets
             call draw_actors
             set_layer(10)
@@ -2803,7 +2803,7 @@ def scene_over {
     v_camy = 36
     for v_f in (0, 119, 1)
         begin_frame
-            set_background_offset(v_camx, v_camy, 0, 0)
+            set_background_offset(v_camx, v_camy, 0, v_maze_idx)
             call draw_pellets
             call draw_actors
             set_layer(20)
@@ -2842,7 +2842,7 @@ def scene_clear {
     v_pop_t = 0
     for v_f in (0, 29, 1)
         begin_frame
-            set_background_offset(v_camx, v_camy, 0, 0)
+            set_background_offset(v_camx, v_camy, 0, v_maze_idx)
             call draw_actors
         end_frame
     endfor v_f
