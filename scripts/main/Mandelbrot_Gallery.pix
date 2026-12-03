@@ -1,40 +1,150 @@
-# Mandelbrot Odyssey - an endless zoom that never repeats the same dive
+# Mandelbrot Gallery — mini-brot zoom odyssey with a paint playlist
 #
-# The Mandelbrot set is full of tiny copies of itself ("mini-brots"). Each leg
-# of this zoom starts on the full set, spirals down through a different
-# region (seahorse valley, elephant valley, the antenna, the northern
-# filaments, the western bulbs...) and lands on a mini-brot. By the end of the
-# leg that mini-brot fills the screen exactly as the full set did at the start,
-# so the zoom dissolves back into the real full set and dives somewhere new.
-#
-# 18 hand-picked mini-brots, each randomly mirrored, give 36 different dives,
-# picked in random order and never the same one twice in a row.
-#
-# The math, per leg: the mini-brot with nucleus c0 is the full set scaled
-# and rotated by a complex factor lambda (c = c0 + lambda * m). The camera follows
-# view(t) = P + lambda^t * (start_view - P), with P = c0 / (1 - lambda),
-# a log-spiral that turns the start view into the mini-brot view at t = 1.
-# Escape counts near a mini-brot of period p are about alpha*n + beta
-# (alpha close to p), so colors are normalized by alpha^t and beta*t to stay
-# continuous. The target table below was computed offline (Newton's method for
-# the nucleus, the standard size estimate for lambda, a fit for alpha and beta).
+# Same camera as Mandelbrot_Zoom (log-spiral into hand-picked mini-brots,
+# dissolve back to the full set). Paint style is a shuffled gallery:
+#   0 SPECTRAL  1 EMBER  2 ICE  3 GHOST  4 ORBIT  5 EDGE
+# Each pass plays all six once, crossfading paint params while the zoom
+# keeps running, then reshuffles (never starting with the mode just finished).
 
 fps(60)
 throttle(0)
 
 v_field_size = 64
 v_half = 32
-v_main_iter = 64          # iterations for the full-set view
-v_zoom_in = 1.022         # zoom per frame
-v_fade_frames = 28        # length of the dissolve back to the full set
+v_main_iter = 64
+v_zoom_in = 1.022
+v_fade_frames = 28
 
-# Start view: the full set
 v_c0_re = -0.6
 v_c0_im = 0.0
-v_w0 = 0.0453125          # complex-plane units per pixel (2.9 / 64)
+v_w0 = 0.0453125
 
 v_hue_phase = 0
-v_hue_drift = 0.09
+v_hue_drift = 0.07
+
+v_hold_legs = 2
+v_legs_done = 0
+v_xfade_frames = 90
+
+v_num_modes = 6
+create_array(v_order, v_num_modes)
+
+# Paint presets: hue_c, hue_amp, hue_hi, bri0, bri_amp, bri_iter, ring, freq, edge
+create_array(v_mhue_c, v_num_modes)
+create_array(v_mhue_amp, v_num_modes)
+create_array(v_mhue_hi, v_num_modes)
+create_array(v_mbri0, v_num_modes)
+create_array(v_mbri_amp, v_num_modes)
+create_array(v_mbri_iter, v_num_modes)
+create_array(v_mring, v_num_modes)
+create_array(v_mfreq, v_num_modes)
+create_array(v_medge, v_num_modes)
+
+# 0 SPECTRAL
+v_mhue_c[0] = 52
+v_mhue_amp[0] = 47
+v_mhue_hi[0] = 52
+v_mbri0[0] = 76
+v_mbri_amp[0] = 22
+v_mbri_iter[0] = 0
+v_mring[0] = 0
+v_mfreq[0] = 0.55
+v_medge[0] = 0
+
+# 1 EMBER
+v_mhue_c[1] = 11
+v_mhue_amp[1] = 9
+v_mhue_hi[1] = 20
+v_mbri0[1] = 68
+v_mbri_amp[1] = 28
+v_mbri_iter[1] = 0
+v_mring[1] = 0
+v_mfreq[1] = 0.55
+v_medge[1] = 0
+
+# 2 ICE
+v_mhue_c[2] = 55
+v_mhue_amp[2] = 7
+v_mhue_hi[2] = 62
+v_mbri0[2] = 38
+v_mbri_amp[2] = 18
+v_mbri_iter[2] = 0
+v_mring[2] = 0
+v_mfreq[2] = 0.5
+v_medge[2] = 0
+
+# 3 GHOST
+v_mhue_c[3] = 64
+v_mhue_amp[3] = 0
+v_mhue_hi[3] = 64
+v_mbri0[3] = 28
+v_mbri_amp[3] = 20
+v_mbri_iter[3] = 0.45
+v_mring[3] = 0
+v_mfreq[3] = 0.55
+v_medge[3] = 0
+
+# 4 ORBIT
+v_mhue_c[4] = 52
+v_mhue_amp[4] = 0
+v_mhue_hi[4] = 70
+v_mbri0[4] = 18
+v_mbri_amp[4] = 8
+v_mbri_iter[4] = 0
+v_mring[4] = 1
+v_mfreq[4] = 0.9
+v_medge[4] = 0
+
+# 5 EDGE — dim far field, bright near the boundary
+v_mhue_c[5] = 48
+v_mhue_amp[5] = 10
+v_mhue_hi[5] = 58
+v_mbri0[5] = 12
+v_mbri_amp[5] = 8
+v_mbri_iter[5] = 0
+v_mring[5] = 0
+v_mfreq[5] = 0.55
+v_medge[5] = 1
+
+create_array(v_accent, 5)
+v_accent[0] = 52
+v_accent[1] = 78
+v_accent[2] = 18
+v_accent[3] = 36
+v_accent[4] = 8
+
+# Live paint params
+v_hue_c = v_mhue_c[0]
+v_hue_amp = v_mhue_amp[0]
+v_hue_hi = v_mhue_hi[0]
+v_bri0 = v_mbri0[0]
+v_bri_amp = v_mbri_amp[0]
+v_bri_iter = v_mbri_iter[0]
+v_ring = v_mring[0]
+v_freq = v_mfreq[0]
+v_edge = v_medge[0]
+
+v_f_hue_c = v_hue_c
+v_f_hue_amp = v_hue_amp
+v_f_hue_hi = v_hue_hi
+v_f_bri0 = v_bri0
+v_f_bri_amp = v_bri_amp
+v_f_bri_iter = v_bri_iter
+v_f_ring = v_ring
+v_f_freq = v_freq
+v_f_edge = v_edge
+
+v_t_hue_c = v_hue_c
+v_t_hue_amp = v_hue_amp
+v_t_hue_hi = v_hue_hi
+v_t_bri0 = v_bri0
+v_t_bri_amp = v_bri_amp
+v_t_bri_iter = v_bri_iter
+v_t_ring = v_ring
+v_t_freq = v_freq
+v_t_edge = v_edge
+
+v_last_mode = -1
 
 create_array(v_dummy_x, 1)
 create_array(v_dummy_y, 1)
@@ -182,8 +292,88 @@ v_target = -1
 v_t = 0
 v_dt = 0.01
 
+def capture_from {
+    v_f_hue_c = v_hue_c
+    v_f_hue_amp = v_hue_amp
+    v_f_hue_hi = v_hue_hi
+    v_f_bri0 = v_bri0
+    v_f_bri_amp = v_bri_amp
+    v_f_bri_iter = v_bri_iter
+    v_f_ring = v_ring
+    v_f_freq = v_freq
+    v_f_edge = v_edge
+}
+
+def load_mode_to {
+    v_t_hue_c = v_mhue_c[v_mode]
+    v_t_hue_amp = v_mhue_amp[v_mode]
+    v_t_hue_hi = v_mhue_hi[v_mode]
+    v_t_bri0 = v_mbri0[v_mode]
+    v_t_bri_amp = v_mbri_amp[v_mode]
+    v_t_bri_iter = v_mbri_iter[v_mode]
+    v_t_ring = v_mring[v_mode]
+    v_t_freq = v_mfreq[v_mode]
+    v_t_edge = v_medge[v_mode]
+    if v_mode == 3 then
+        if random(0, 1, 0) == 0 then
+            v_t_hue_c = 64
+        else
+            v_t_hue_c = 58
+        endif
+        v_t_hue_hi = v_t_hue_c
+    endif
+    if v_mode == 4 then
+        v_t_hue_c = v_accent[random(0, 4, 0)]
+        v_t_hue_hi = 70
+    endif
+}
+
+def apply_lerp {
+    v_hue_c = v_f_hue_c + (v_t_hue_c - v_f_hue_c) * v_u
+    v_hue_amp = v_f_hue_amp + (v_t_hue_amp - v_f_hue_amp) * v_u
+    v_hue_hi = v_f_hue_hi + (v_t_hue_hi - v_f_hue_hi) * v_u
+    v_bri0 = v_f_bri0 + (v_t_bri0 - v_f_bri0) * v_u
+    v_bri_amp = v_f_bri_amp + (v_t_bri_amp - v_f_bri_amp) * v_u
+    v_bri_iter = v_f_bri_iter + (v_t_bri_iter - v_f_bri_iter) * v_u
+    v_ring = v_f_ring + (v_t_ring - v_f_ring) * v_u
+    v_freq = v_f_freq + (v_t_freq - v_f_freq) * v_u
+    v_edge = v_f_edge + (v_t_edge - v_f_edge) * v_u
+}
+
+def snap_to_target {
+    v_hue_c = v_t_hue_c
+    v_hue_amp = v_t_hue_amp
+    v_hue_hi = v_t_hue_hi
+    v_bri0 = v_t_bri0
+    v_bri_amp = v_t_bri_amp
+    v_bri_iter = v_t_bri_iter
+    v_ring = v_t_ring
+    v_freq = v_t_freq
+    v_edge = v_t_edge
+}
+
+def shuffle_order {
+    for v_i in (0, v_num_modes - 1, 1)
+        v_order[v_i] = v_i
+    endfor v_i
+    v_tries = 0
+    v_again = 1
+    while v_again == 1 then
+        for v_i in (v_num_modes - 1, 1, -1)
+            v_j = random(0, v_i, 0)
+            v_tmp = v_order[v_i]
+            v_order[v_i] = v_order[v_j]
+            v_order[v_j] = v_tmp
+        endfor v_i
+        v_tries = v_tries + 1
+        v_again = 0
+        if v_order[0] == v_last_mode and v_tries < 12 then
+            v_again = 1
+        endif
+    endwhile
+}
+
 def start_leg {
-    # Pick a different target than last time, mirrored at random
     v_prev = v_target
     v_target = random(0, v_num_targets - 1, 0)
     if v_target == v_prev then
@@ -200,21 +390,17 @@ def start_leg {
     v_alpha = v_t_alpha[v_target]
     v_beta = v_t_beta[v_target]
 
-    # lambda in polar form
     v_lmag_log = log(sqrt(v_lre * v_lre + v_lim * v_lim))
     v_larg = atan2(v_lim, v_lre)
 
-    # Spiral center P = c0 / (1 - lambda), and P - c0 (kept separately for precision)
     v_den_re = 1 - v_lre
     v_den_im = -v_lim
     v_den2 = v_den_re * v_den_re + v_den_im * v_den_im
     v_p_re = (v_cre * v_den_re + v_cim * v_den_im) / v_den2
     v_p_im = (v_cim * v_den_re - v_cre * v_den_im) / v_den2
-    # P - c0 = lambda * P
     v_pc_re = v_lre * v_p_re - v_lim * v_p_im
     v_pc_im = v_lre * v_p_im + v_lim * v_p_re
 
-    # Same zoom speed on every leg, whatever the mini-brot's size
     v_dt = log(v_zoom_in) / -v_lmag_log
     v_fade_t = v_fade_frames * v_dt
     v_t = 0
@@ -262,34 +448,42 @@ field_program odyssey {
     value {
         v_dx = grid_x - v_half
         v_dy = grid_y - v_half
-        # Deep view around the target mini-brot. These zooms (down to about
-        # 1e-8 per pixel) are well within double precision, so plain
-        # escape_iter is exact here.
         v_cr = v_cre + v_off_re + v_s_re * v_dx - v_s_im * v_dy
         v_ci = v_cim + v_off_im + v_s_im * v_dx + v_s_re * v_dy
         v_it1 = escape_iter(v_cr, v_ci, v_deep_iter)
         v_x1 = ((v_it1 - v_beta_t) / v_alpha_t) * (v_it1 < v_deep_iter - 1) - 1000 * (v_it1 >= v_deep_iter - 1)
-        # Same screen in full-set coordinates (used for the dissolve)
         v_mr = v_q_re + v_s2_re * v_dx - v_s2_im * v_dy
         v_mi = v_q_im + v_s2_im * v_dx + v_s2_re * v_dy
         v_it2 = escape_iter(v_mr, v_mi, v_main_iter)
         v_x2 = v_it2 * (v_it2 < v_main_iter - 1) - 1000 * (v_it2 >= v_main_iter - 1)
-        # Per-pixel dither threshold for the dissolve
         v_h = sin(grid_x * 12.9898 + grid_y * 78.233) * 43758.5453
         v_pick = (v_h - floor(v_h)) < v_fade
-        # Result: normalized escape count (can dip below 0), or -1000 for the black interior
         v_iter = v_x2 * v_pick + v_x1 * (1 - v_pick)
+
+        v_wave = sin(v_iter * v_freq + v_hue_phase)
+        v_ring_abs = abs(v_wave)
+        v_peak = v_ring_abs * v_ring_abs * v_ring_abs
+        v_hue_s = v_hue_c + v_wave * v_hue_amp
+        v_hue = v_hue_s + (v_hue_hi - v_hue_s) * v_peak * v_ring
+
+        v_bri_soft = v_bri0 + v_wave * v_bri_amp + max(v_iter, 0) * v_bri_iter
+        v_bri_ridge = 10 + v_peak * 88 + (1 - v_ring_abs) * v_bri_amp
+        v_bri = v_bri_soft * (1 - v_ring) + v_bri_ridge * v_ring
+
+        # Edge: bright near the set boundary (small |iter|), dim far away
+        v_e = clamp(1 - abs(v_iter) * 0.085, 0, 1)
+        v_e = v_e * v_e
+        v_bri = v_bri * (1 - v_edge) + (8 + 90 * v_e) * v_edge
+
+        v_out = where(v_iter > -500, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 8, 99), -1)
     }
 
-    plot_if v_iter > -500
-    color clamp(sin(v_iter * 0.55 + v_hue_phase) * 47 + 52, 1, 99)
-    opacity clamp(sin(v_iter * 0.23 + v_hue_phase * 0.5) * 22 + 76, 45, 99)
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
 }
 
-# ---------------- Main loop ----------------
-call start_leg
-
-while true then
+def render_frame {
     call update_camera
     begin_frame
         field_render(odyssey)
@@ -297,6 +491,34 @@ while true then
     v_hue_phase = v_hue_phase + v_hue_drift
     v_t = v_t + v_dt
     if v_t >= 1 then
+        v_legs_done = v_legs_done + 1
         call start_leg
     endif
+}
+
+# ---------------- Main loop ----------------
+call start_leg
+
+while true then
+    call shuffle_order
+    for v_slot in (0, v_num_modes - 1, 1)
+        v_mode = v_order[v_slot]
+        call capture_from
+        call load_mode_to
+
+        for v_xf in (1, v_xfade_frames, 1)
+            v_u = v_xf / v_xfade_frames
+            v_u = v_u * v_u * (3 - 2 * v_u)
+            call apply_lerp
+            call render_frame
+        endfor v_xf
+        call snap_to_target
+
+        v_legs_done = 0
+        while v_legs_done < v_hold_legs then
+            call render_frame
+        endwhile
+
+        v_last_mode = v_mode
+    endfor v_slot
 endwhile

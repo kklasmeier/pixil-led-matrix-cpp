@@ -1,0 +1,190 @@
+# Newton Basins — roots of z^3 - 1
+#
+# Each pixel runs Newton iteration z <- (2z^3 + 1) / (3z^2) and is coloured
+# by which of the three cube roots of unity it converges to. Three fixed
+# hues only (stained glass / mosaic) — no rainbow. The view slowly rotates
+# and breathes so the basin boundaries keep drifting.
+
+fps(30)
+throttle(0)
+
+v_field_size = 64
+v_half = 32
+v_scale = 28.0
+v_ang = 0
+v_ang_speed = 0.008
+v_breath_t = 0
+
+# Three basin hues (warm / mint / violet) — fixed, not a spectrum sweep
+v_h0 = 8
+v_h1 = 40
+v_h2 = 78
+
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = v_half
+v_dummy_y[0] = v_half
+
+field_program newton {
+    size v_field_size
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_dx = grid_x - v_half
+        v_dy = grid_y - v_half
+        v_ca = cos(v_ang)
+        v_sa = sin(v_ang)
+        v_sc = v_scale * (1 + 0.08 * sin(v_breath_t))
+        v_zr = (v_dx * v_ca - v_dy * v_sa) / v_sc
+        v_zi = (v_dx * v_sa + v_dy * v_ca) / v_sc
+
+        # --- Newton steps for z^3 - 1 (unrolled; no loops in value { }) ---
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_den2 = (3 * v_z2r) * (3 * v_z2r) + (3 * v_z2i) * (3 * v_z2i) + 0.000000000001
+        v_nr = 2 * v_z3r + 1
+        v_ni = 2 * v_z3i
+        v_zr = (v_nr * (3 * v_z2r) + v_ni * (3 * v_z2i)) / v_den2
+        v_zi = (v_ni * (3 * v_z2r) - v_nr * (3 * v_z2i)) / v_den2
+
+        # Nearest cube root of unity: 1, -1/2±i√3/2
+        v_d0 = (v_zr - 1) * (v_zr - 1) + v_zi * v_zi
+        v_d1 = (v_zr + 0.5) * (v_zr + 0.5) + (v_zi - 0.8660254) * (v_zi - 0.8660254)
+        v_d2 = (v_zr + 0.5) * (v_zr + 0.5) + (v_zi + 0.8660254) * (v_zi + 0.8660254)
+        v_best = min(v_d0, min(v_d1, v_d2))
+        v_hue = where(v_best == v_d0, v_h0, where(v_best == v_d1, v_h1, v_h2))
+        # Soft edge shading from residual distance + slow pulse
+        v_edge = clamp(1 - v_best * 40, 0.35, 1)
+        v_bri = clamp((55 + 35 * v_edge) * (0.85 + 0.15 * sin(v_breath_t + grid_x * 0.05)), 25, 95)
+        v_out = floor(clamp(v_hue, 0, 99)) * 1000 + v_bri
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+while true then
+    v_ang = v_ang + v_ang_speed
+    if v_ang > 6.2831853 then
+        v_ang = v_ang - 6.2831853
+    endif
+    v_breath_t = v_breath_t + 0.035
+
+    begin_frame
+        field_render(newton)
+    end_frame
+endwhile

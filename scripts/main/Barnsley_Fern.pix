@@ -1,0 +1,327 @@
+# Barnsley Fern — IFS (Iterated Function System) attractor
+#
+# Four affine maps, chosen at random with fixed probabilities, send a point
+# bouncing around until it settles on the famous fern shape. No escape-time
+# math, no rainbow: each cycle picks a fern variant and a narrow botanical
+# palette (forest, spring, mint, autumn, frost), then "grows" the plant by
+# plotting a stream of points with fading trails.
+#
+# Colour is tied to the plant, not the spectrum:
+#   - stem transform → darker / browner
+#   - leaflets → base hue, brighter toward the tip
+#
+# Variants cycle in random order (never the same back-to-back). Between
+# ferns the trails fade and a short title card appears.
+
+fps(20)
+throttle(0)
+
+# ---------------- Settings ----------------
+v_walkers = 4            # independent IFS points
+v_steps = 48             # IFS steps per walker per frame
+v_trail_ms = 2800        # how long each point lingers
+v_grow_frames = 720      # densify (~12 s)
+v_hold_frames = 360      # admire (~6 s)
+v_title_secs = 1.4
+
+# ---------------- Fern table ----------------
+# Each fern: 4 transforms (a,b,c,d,e,f) + cumulative probability thresholds
+# (0..999). Index layout for fern k, transform t: base = k*4 + t
+v_kinds = 3
+create_array(v_names, v_kinds, string)
+create_array(v_title_col, v_kinds, string)
+create_array(v_sx, v_kinds, numeric)       # world→pixel scale for x
+create_array(v_sy, v_kinds, numeric)       # world→pixel scale for y
+create_array(v_ox, v_kinds, numeric)       # screen x of world origin
+create_array(v_oy, v_kinds, numeric)       # screen y of world y=0 (bottom)
+create_array(v_a, 12, numeric)
+create_array(v_b, 12, numeric)
+create_array(v_c, 12, numeric)
+create_array(v_d, 12, numeric)
+create_array(v_e, 12, numeric)
+create_array(v_f, 12, numeric)
+create_array(v_cum, 12, numeric)           # cumulative p * 1000
+
+# 0 — classic Barnsley
+v_names[0] = "BARNSLEY"
+v_title_col[0] = "forest_green"
+v_sx[0] = 11.2
+v_sy[0] = 5.9
+v_ox[0] = 32
+v_oy[0] = 62
+v_a[0] = 0
+v_b[0] = 0
+v_c[0] = 0
+v_d[0] = 0.16
+v_e[0] = 0
+v_f[0] = 0
+v_cum[0] = 10
+v_a[1] = 0.85
+v_b[1] = 0.04
+v_c[1] = -0.04
+v_d[1] = 0.85
+v_e[1] = 0
+v_f[1] = 1.6
+v_cum[1] = 860
+v_a[2] = 0.2
+v_b[2] = -0.26
+v_c[2] = 0.23
+v_d[2] = 0.22
+v_e[2] = 0
+v_f[2] = 1.6
+v_cum[2] = 930
+v_a[3] = -0.15
+v_b[3] = 0.28
+v_c[3] = 0.26
+v_d[3] = 0.24
+v_e[3] = 0
+v_f[3] = 0.44
+v_cum[3] = 1000
+
+# 1 — Cyclosorus (broader, more triangular frond)
+v_names[1] = "CYCLOSORUS"
+v_title_col[1] = "lime"
+v_sx[1] = 14.5
+v_sy[1] = 8.8
+v_ox[1] = 32
+v_oy[1] = 61
+v_a[4] = 0
+v_b[4] = 0
+v_c[4] = 0
+v_d[4] = 0.25
+v_e[4] = 0
+v_f[4] = -0.14
+v_cum[4] = 20
+v_a[5] = 0.95
+v_b[5] = 0.005
+v_c[5] = -0.005
+v_d[5] = 0.93
+v_e[5] = -0.002
+v_f[5] = 0.5
+v_cum[5] = 860
+v_a[6] = 0.035
+v_b[6] = -0.2
+v_c[6] = 0.16
+v_d[6] = 0.04
+v_e[6] = -0.09
+v_f[6] = 0.02
+v_cum[6] = 930
+v_a[7] = -0.04
+v_b[7] = 0.2
+v_c[7] = 0.16
+v_d[7] = 0.04
+v_e[7] = 0.083
+v_f[7] = 0.12
+v_cum[7] = 1000
+
+# 2 — Fishbone (narrower, more upright leaflets)
+v_names[2] = "FISHBONE"
+v_title_col[2] = "mint"
+v_sx[2] = 13.0
+v_sy[2] = 6.4
+v_ox[2] = 32
+v_oy[2] = 62
+v_a[8] = 0
+v_b[8] = 0
+v_c[8] = 0
+v_d[8] = 0.16
+v_e[8] = 0
+v_f[8] = 0
+v_cum[8] = 10
+v_a[9] = 0.87
+v_b[9] = 0.01
+v_c[9] = -0.01
+v_d[9] = 0.87
+v_e[9] = 0
+v_f[9] = 1.55
+v_cum[9] = 880
+v_a[10] = 0.18
+v_b[10] = -0.28
+v_c[10] = 0.26
+v_d[10] = 0.20
+v_e[10] = 0
+v_f[10] = 1.4
+v_cum[10] = 940
+v_a[11] = -0.16
+v_b[11] = 0.28
+v_c[11] = 0.27
+v_d[11] = 0.21
+v_e[11] = 0
+v_f[11] = 0.5
+v_cum[11] = 1000
+
+# ---------------- Palettes (narrow bands — not rainbow) ----------------
+v_palettes = 5
+create_array(v_phue, v_palettes, numeric)      # leaflet hue
+create_array(v_phspan, v_palettes, numeric)    # tip vs base hue shift
+create_array(v_pstem, v_palettes, numeric)     # stem hue
+create_array(v_pbri0, v_palettes, numeric)     # base brightness
+create_array(v_pbrin, v_palettes, numeric)     # tip brightness boost
+create_array(v_pname, v_palettes, string)
+
+v_pname[0] = "FOREST"
+v_phue[0] = 34
+v_phspan[0] = -6
+v_pstem[0] = 18
+v_pbri0[0] = 38
+v_pbrin[0] = 48
+
+v_pname[1] = "SPRING"
+v_phue[1] = 28
+v_phspan[1] = 4
+v_pstem[1] = 20
+v_pbri0[1] = 45
+v_pbrin[1] = 50
+
+v_pname[2] = "MINT"
+v_phue[2] = 42
+v_phspan[2] = 5
+v_pstem[2] = 36
+v_pbri0[2] = 40
+v_pbrin[2] = 52
+
+v_pname[3] = "AUTUMN"
+v_phue[3] = 12
+v_phspan[3] = -8
+v_pstem[3] = 8
+v_pbri0[3] = 42
+v_pbrin[3] = 46
+
+v_pname[4] = "FROST"
+v_phue[4] = 50
+v_phspan[4] = 6
+v_pstem[4] = 46
+v_pbri0[4] = 36
+v_pbrin[4] = 55
+
+# ---------------- Walkers ----------------
+create_array(v_wx, v_walkers, numeric)
+create_array(v_wy, v_walkers, numeric)
+
+v_kind = 0
+v_pal = 0
+v_flip = 1
+v_t = 0
+v_sway = 0
+
+def reset_walkers {
+    for v_i in (0, v_walkers - 1, 1)
+        v_wx[v_i] = 0
+        v_wy[v_i] = 0
+    endfor v_i
+}
+
+def pick_show {
+    v_kind = random(0, v_kinds - 1, 0)
+    if v_kind == v_last_kind then
+        v_kind = (v_kind + 1) % v_kinds
+    endif
+    v_last_kind = v_kind
+
+    v_pal = random(0, v_palettes - 1, 0)
+    if v_pal == v_last_pal then
+        v_pal = (v_pal + 1) % v_palettes
+    endif
+    v_last_pal = v_pal
+
+    v_flip = 1
+    if random(0, 1, 0) == 1 then
+        v_flip = -1
+    endif
+    call reset_walkers
+}
+
+# One frame of growth / hold: advance walkers and plot with fade trails
+def step_and_draw {
+    v_base = v_kind * 4
+    v_hue = v_phue[v_pal]
+    v_hspan = v_phspan[v_pal]
+    v_stem = v_pstem[v_pal]
+    v_bri0 = v_pbri0[v_pal]
+    v_brin = v_pbrin[v_pal]
+    v_scx = v_sx[v_kind]
+    v_scy = v_sy[v_kind]
+    v_cx = v_ox[v_kind]
+    v_cy = v_oy[v_kind]
+    # soft sway + gentle breath so a finished fern still moves
+    v_sway = sin(v_t * 0.018) * 1.4
+    v_breath = 1 + sin(v_t * 0.011) * 0.03
+
+    for v_w in (0, v_walkers - 1, 1)
+        v_x = v_wx[v_w]
+        v_y = v_wy[v_w]
+        for v_s in (0, v_steps - 1, 1)
+            v_r = random(0, 999, 0)
+            v_tf = 0
+            if v_r >= v_cum[v_base] then
+                v_tf = 1
+            endif
+            if v_r >= v_cum[v_base + 1] then
+                v_tf = 2
+            endif
+            if v_r >= v_cum[v_base + 2] then
+                v_tf = 3
+            endif
+            v_i = v_base + v_tf
+            v_nx = v_a[v_i] * v_x + v_b[v_i] * v_y + v_e[v_i]
+            v_ny = v_c[v_i] * v_x + v_d[v_i] * v_y + v_f[v_i]
+            v_x = v_nx
+            v_y = v_ny
+
+            # height factor 0..1 along a typical fern (y ~ 0..10)
+            v_h = min(max(v_y / 10, 0), 1)
+            if v_tf == 0 then
+                v_col = v_stem
+                v_bri = v_bri0 * 0.7
+            else
+                v_col = int(v_hue + v_h * v_hspan + 200) % 100
+                v_bri = v_bri0 + v_h * v_brin
+            endif
+            # left/right leaflet: slight brightness tick so leaflets read apart
+            if v_tf == 2 then
+                v_bri = v_bri * 0.92
+            endif
+            if v_tf == 3 then
+                v_bri = min(v_bri * 1.05, 100)
+            endif
+            if v_bri < 10 then
+                v_bri = 10
+            endif
+            if v_bri > 100 then
+                v_bri = 100
+            endif
+
+            v_px = v_cx + (v_x * v_flip * v_breath) * v_scx + v_sway * (0.3 + v_h)
+            v_py = v_cy - v_y * v_scy * v_breath
+            mplot(v_px, v_py, v_col, v_bri, v_trail_ms, fade)
+        endfor v_s
+        v_wx[v_w] = v_x
+        v_wy[v_w] = v_y
+    endfor v_w
+}
+
+# ---------------- Main loop ----------------
+v_last_kind = -1
+v_last_pal = -1
+
+while true then
+    call pick_show
+
+    begin_frame
+        draw_text(32, 26, v_names[v_kind], tiny64_font, 8, v_title_col[v_kind], 85, NORMAL, CENTER)
+        draw_text(32, 36, v_pname[v_pal], tiny64_font, 5, v_title_col[v_kind], 55, NORMAL, CENTER)
+    end_frame
+    rest(v_title_secs)
+    begin_frame
+    end_frame
+
+    for v_frame in (1, v_grow_frames + v_hold_frames, 1)
+        v_t = v_t + 1
+        begin_frame(true)
+            call step_and_draw
+        end_frame
+    endfor v_frame
+
+    # let trails clear before the next fern
+    rest(v_trail_ms / 1000 + 0.35)
+endwhile

@@ -1,0 +1,266 @@
+# Newton Morph — basins of z^n − 1 as n climbs 3 → 4 → 5 → 6
+#
+# Same Newton-basin idea as Newton_Basins, but the polynomial order changes.
+# Each new root splits the stained-glass panes. Fixed hue set (not rainbow);
+# the view rotates slowly within each order, then dissolves to the next.
+
+fps(30)
+throttle(0)
+
+v_field_size = 64
+v_half = 32
+v_scale = 26.0
+v_ang = 0
+v_ang_speed = 0.01
+v_breath_t = 0
+v_deg = 3
+v_fade = 0
+v_hold_frames = 220
+v_fade_frames = 40
+
+# Up to 6 basin hues — stained glass, reused as degree rises
+v_h0 = 8
+v_h1 = 40
+v_h2 = 78
+v_h3 = 22
+v_h4 = 55
+v_h5 = 68
+
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = v_half
+v_dummy_y[0] = v_half
+
+field_program newton_n {
+    size v_field_size
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_dx = grid_x - v_half
+        v_dy = grid_y - v_half
+        v_ca = cos(v_ang)
+        v_sa = sin(v_ang)
+        v_sc = v_scale * (1 + 0.06 * sin(v_breath_t))
+        v_zr = (v_dx * v_ca - v_dy * v_sa) / v_sc
+        v_zi = (v_dx * v_sa + v_dy * v_ca) / v_sc
+
+        # One Newton step macro, repeated (z <- z - (z^n-1)/(n z^{n-1}))
+        # Powers via repeated multiply; select by v_deg
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_z4r = v_z3r * v_zr - v_z3i * v_zi
+        v_z4i = v_z3r * v_zi + v_z3i * v_zr
+        v_z5r = v_z4r * v_zr - v_z4i * v_zi
+        v_z5i = v_z4r * v_zi + v_z4i * v_zr
+        v_z6r = v_z5r * v_zr - v_z5i * v_zi
+        v_z6i = v_z5r * v_zi + v_z5i * v_zr
+        v_znr = where(v_deg < 3.5, v_z3r, where(v_deg < 4.5, v_z4r, where(v_deg < 5.5, v_z5r, v_z6r)))
+        v_zni = where(v_deg < 3.5, v_z3i, where(v_deg < 4.5, v_z4i, where(v_deg < 5.5, v_z5i, v_z6i)))
+        v_zm1r = where(v_deg < 3.5, v_z2r, where(v_deg < 4.5, v_z3r, where(v_deg < 5.5, v_z4r, v_z5r)))
+        v_zm1i = where(v_deg < 3.5, v_z2i, where(v_deg < 4.5, v_z3i, where(v_deg < 5.5, v_z4i, v_z5i)))
+        v_pr = v_znr - 1
+        v_pi = v_zni
+        v_ppr = v_deg * v_zm1r
+        v_ppi = v_deg * v_zm1i
+        v_den2 = v_ppr * v_ppr + v_ppi * v_ppi + 0.000000000001
+        v_zr = v_zr - (v_pr * v_ppr + v_pi * v_ppi) / v_den2
+        v_zi = v_zi - (v_pi * v_ppr - v_pr * v_ppi) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_z4r = v_z3r * v_zr - v_z3i * v_zi
+        v_z4i = v_z3r * v_zi + v_z3i * v_zr
+        v_z5r = v_z4r * v_zr - v_z4i * v_zi
+        v_z5i = v_z4r * v_zi + v_z4i * v_zr
+        v_z6r = v_z5r * v_zr - v_z5i * v_zi
+        v_z6i = v_z5r * v_zi + v_z5i * v_zr
+        v_znr = where(v_deg < 3.5, v_z3r, where(v_deg < 4.5, v_z4r, where(v_deg < 5.5, v_z5r, v_z6r)))
+        v_zni = where(v_deg < 3.5, v_z3i, where(v_deg < 4.5, v_z4i, where(v_deg < 5.5, v_z5i, v_z6i)))
+        v_zm1r = where(v_deg < 3.5, v_z2r, where(v_deg < 4.5, v_z3r, where(v_deg < 5.5, v_z4r, v_z5r)))
+        v_zm1i = where(v_deg < 3.5, v_z2i, where(v_deg < 4.5, v_z3i, where(v_deg < 5.5, v_z4i, v_z5i)))
+        v_pr = v_znr - 1
+        v_pi = v_zni
+        v_ppr = v_deg * v_zm1r
+        v_ppi = v_deg * v_zm1i
+        v_den2 = v_ppr * v_ppr + v_ppi * v_ppi + 0.000000000001
+        v_zr = v_zr - (v_pr * v_ppr + v_pi * v_ppi) / v_den2
+        v_zi = v_zi - (v_pi * v_ppr - v_pr * v_ppi) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_z4r = v_z3r * v_zr - v_z3i * v_zi
+        v_z4i = v_z3r * v_zi + v_z3i * v_zr
+        v_z5r = v_z4r * v_zr - v_z4i * v_zi
+        v_z5i = v_z4r * v_zi + v_z4i * v_zr
+        v_z6r = v_z5r * v_zr - v_z5i * v_zi
+        v_z6i = v_z5r * v_zi + v_z5i * v_zr
+        v_znr = where(v_deg < 3.5, v_z3r, where(v_deg < 4.5, v_z4r, where(v_deg < 5.5, v_z5r, v_z6r)))
+        v_zni = where(v_deg < 3.5, v_z3i, where(v_deg < 4.5, v_z4i, where(v_deg < 5.5, v_z5i, v_z6i)))
+        v_zm1r = where(v_deg < 3.5, v_z2r, where(v_deg < 4.5, v_z3r, where(v_deg < 5.5, v_z4r, v_z5r)))
+        v_zm1i = where(v_deg < 3.5, v_z2i, where(v_deg < 4.5, v_z3i, where(v_deg < 5.5, v_z4i, v_z5i)))
+        v_pr = v_znr - 1
+        v_pi = v_zni
+        v_ppr = v_deg * v_zm1r
+        v_ppi = v_deg * v_zm1i
+        v_den2 = v_ppr * v_ppr + v_ppi * v_ppi + 0.000000000001
+        v_zr = v_zr - (v_pr * v_ppr + v_pi * v_ppi) / v_den2
+        v_zi = v_zi - (v_pi * v_ppr - v_pr * v_ppi) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_z4r = v_z3r * v_zr - v_z3i * v_zi
+        v_z4i = v_z3r * v_zi + v_z3i * v_zr
+        v_z5r = v_z4r * v_zr - v_z4i * v_zi
+        v_z5i = v_z4r * v_zi + v_z4i * v_zr
+        v_z6r = v_z5r * v_zr - v_z5i * v_zi
+        v_z6i = v_z5r * v_zi + v_z5i * v_zr
+        v_znr = where(v_deg < 3.5, v_z3r, where(v_deg < 4.5, v_z4r, where(v_deg < 5.5, v_z5r, v_z6r)))
+        v_zni = where(v_deg < 3.5, v_z3i, where(v_deg < 4.5, v_z4i, where(v_deg < 5.5, v_z5i, v_z6i)))
+        v_zm1r = where(v_deg < 3.5, v_z2r, where(v_deg < 4.5, v_z3r, where(v_deg < 5.5, v_z4r, v_z5r)))
+        v_zm1i = where(v_deg < 3.5, v_z2i, where(v_deg < 4.5, v_z3i, where(v_deg < 5.5, v_z4i, v_z5i)))
+        v_pr = v_znr - 1
+        v_pi = v_zni
+        v_ppr = v_deg * v_zm1r
+        v_ppi = v_deg * v_zm1i
+        v_den2 = v_ppr * v_ppr + v_ppi * v_ppi + 0.000000000001
+        v_zr = v_zr - (v_pr * v_ppr + v_pi * v_ppi) / v_den2
+        v_zi = v_zi - (v_pi * v_ppr - v_pr * v_ppi) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_z4r = v_z3r * v_zr - v_z3i * v_zi
+        v_z4i = v_z3r * v_zi + v_z3i * v_zr
+        v_z5r = v_z4r * v_zr - v_z4i * v_zi
+        v_z5i = v_z4r * v_zi + v_z4i * v_zr
+        v_z6r = v_z5r * v_zr - v_z5i * v_zi
+        v_z6i = v_z5r * v_zi + v_z5i * v_zr
+        v_znr = where(v_deg < 3.5, v_z3r, where(v_deg < 4.5, v_z4r, where(v_deg < 5.5, v_z5r, v_z6r)))
+        v_zni = where(v_deg < 3.5, v_z3i, where(v_deg < 4.5, v_z4i, where(v_deg < 5.5, v_z5i, v_z6i)))
+        v_zm1r = where(v_deg < 3.5, v_z2r, where(v_deg < 4.5, v_z3r, where(v_deg < 5.5, v_z4r, v_z5r)))
+        v_zm1i = where(v_deg < 3.5, v_z2i, where(v_deg < 4.5, v_z3i, where(v_deg < 5.5, v_z4i, v_z5i)))
+        v_pr = v_znr - 1
+        v_pi = v_zni
+        v_ppr = v_deg * v_zm1r
+        v_ppi = v_deg * v_zm1i
+        v_den2 = v_ppr * v_ppr + v_ppi * v_ppi + 0.000000000001
+        v_zr = v_zr - (v_pr * v_ppr + v_pi * v_ppi) / v_den2
+        v_zi = v_zi - (v_pi * v_ppr - v_pr * v_ppi) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_z4r = v_z3r * v_zr - v_z3i * v_zi
+        v_z4i = v_z3r * v_zi + v_z3i * v_zr
+        v_z5r = v_z4r * v_zr - v_z4i * v_zi
+        v_z5i = v_z4r * v_zi + v_z4i * v_zr
+        v_z6r = v_z5r * v_zr - v_z5i * v_zi
+        v_z6i = v_z5r * v_zi + v_z5i * v_zr
+        v_znr = where(v_deg < 3.5, v_z3r, where(v_deg < 4.5, v_z4r, where(v_deg < 5.5, v_z5r, v_z6r)))
+        v_zni = where(v_deg < 3.5, v_z3i, where(v_deg < 4.5, v_z4i, where(v_deg < 5.5, v_z5i, v_z6i)))
+        v_zm1r = where(v_deg < 3.5, v_z2r, where(v_deg < 4.5, v_z3r, where(v_deg < 5.5, v_z4r, v_z5r)))
+        v_zm1i = where(v_deg < 3.5, v_z2i, where(v_deg < 4.5, v_z3i, where(v_deg < 5.5, v_z4i, v_z5i)))
+        v_pr = v_znr - 1
+        v_pi = v_zni
+        v_ppr = v_deg * v_zm1r
+        v_ppi = v_deg * v_zm1i
+        v_den2 = v_ppr * v_ppr + v_ppi * v_ppi + 0.000000000001
+        v_zr = v_zr - (v_pr * v_ppr + v_pi * v_ppi) / v_den2
+        v_zi = v_zi - (v_pi * v_ppr - v_pr * v_ppi) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_z4r = v_z3r * v_zr - v_z3i * v_zi
+        v_z4i = v_z3r * v_zi + v_z3i * v_zr
+        v_z5r = v_z4r * v_zr - v_z4i * v_zi
+        v_z5i = v_z4r * v_zi + v_z4i * v_zr
+        v_z6r = v_z5r * v_zr - v_z5i * v_zi
+        v_z6i = v_z5r * v_zi + v_z5i * v_zr
+        v_znr = where(v_deg < 3.5, v_z3r, where(v_deg < 4.5, v_z4r, where(v_deg < 5.5, v_z5r, v_z6r)))
+        v_zni = where(v_deg < 3.5, v_z3i, where(v_deg < 4.5, v_z4i, where(v_deg < 5.5, v_z5i, v_z6i)))
+        v_zm1r = where(v_deg < 3.5, v_z2r, where(v_deg < 4.5, v_z3r, where(v_deg < 5.5, v_z4r, v_z5r)))
+        v_zm1i = where(v_deg < 3.5, v_z2i, where(v_deg < 4.5, v_z3i, where(v_deg < 5.5, v_z4i, v_z5i)))
+        v_pr = v_znr - 1
+        v_pi = v_zni
+        v_ppr = v_deg * v_zm1r
+        v_ppi = v_deg * v_zm1i
+        v_den2 = v_ppr * v_ppr + v_ppi * v_ppi + 0.000000000001
+        v_zr = v_zr - (v_pr * v_ppr + v_pi * v_ppi) / v_den2
+        v_zi = v_zi - (v_pi * v_ppr - v_pr * v_ppi) / v_den2
+
+        v_z2r = v_zr * v_zr - v_zi * v_zi
+        v_z2i = 2 * v_zr * v_zi
+        v_z3r = v_z2r * v_zr - v_z2i * v_zi
+        v_z3i = v_z2r * v_zi + v_z2i * v_zr
+        v_z4r = v_z3r * v_zr - v_z3i * v_zi
+        v_z4i = v_z3r * v_zi + v_z3i * v_zr
+        v_z5r = v_z4r * v_zr - v_z4i * v_zi
+        v_z5i = v_z4r * v_zi + v_z4i * v_zr
+        v_z6r = v_z5r * v_zr - v_z5i * v_zi
+        v_z6i = v_z5r * v_zi + v_z5i * v_zr
+        v_znr = where(v_deg < 3.5, v_z3r, where(v_deg < 4.5, v_z4r, where(v_deg < 5.5, v_z5r, v_z6r)))
+        v_zni = where(v_deg < 3.5, v_z3i, where(v_deg < 4.5, v_z4i, where(v_deg < 5.5, v_z5i, v_z6i)))
+        v_zm1r = where(v_deg < 3.5, v_z2r, where(v_deg < 4.5, v_z3r, where(v_deg < 5.5, v_z4r, v_z5r)))
+        v_zm1i = where(v_deg < 3.5, v_z2i, where(v_deg < 4.5, v_z3i, where(v_deg < 5.5, v_z4i, v_z5i)))
+        v_pr = v_znr - 1
+        v_pi = v_zni
+        v_ppr = v_deg * v_zm1r
+        v_ppi = v_deg * v_zm1i
+        v_den2 = v_ppr * v_ppr + v_ppi * v_ppi + 0.000000000001
+        v_zr = v_zr - (v_pr * v_ppr + v_pi * v_ppi) / v_den2
+        v_zi = v_zi - (v_pi * v_ppr - v_pr * v_ppi) / v_den2
+
+        # Colour by argument → basin index for current degree
+        v_arg = atan2(v_zi, v_zr)
+        v_u = (v_arg + 3.14159265) / 6.2831853
+        v_u = v_u - floor(v_u)
+        v_bucket = floor(v_u * v_deg)
+        v_hue = where(v_bucket < 1, v_h0, where(v_bucket < 2, v_h1, where(v_bucket < 3, v_h2, where(v_bucket < 4, v_h3, where(v_bucket < 5, v_h4, v_h5)))))
+        v_bri = clamp(58 + 28 * sin(v_breath_t + grid_x * 0.04) + 10 * sin(v_arg * 3), 30, 95)
+        v_bri = v_bri * (1 - 0.85 * v_fade)
+        v_out = floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 0, 99)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+while true then
+    for v_deg in (3, 6, 1)
+        v_fade = 0
+        for v_f in (1, v_hold_frames, 1)
+            v_ang = v_ang + v_ang_speed
+            if v_ang > 6.2831853 then
+                v_ang = v_ang - 6.2831853
+            endif
+            v_breath_t = v_breath_t + 0.04
+            begin_frame
+                field_render(newton_n)
+            end_frame
+        endfor v_f
+        # dissolve out before the next degree
+        for v_f in (1, v_fade_frames, 1)
+            v_fade = v_f / v_fade_frames
+            v_ang = v_ang + v_ang_speed
+            v_breath_t = v_breath_t + 0.04
+            begin_frame
+                field_render(newton_n)
+            end_frame
+        endfor v_f
+    endfor v_deg
+endwhile

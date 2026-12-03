@@ -1,0 +1,451 @@
+# Hilbert Curve — space-filling path as a living circuit
+#
+# The curve is a racetrack, not a slideshow. Modes cycle at random:
+#   SNAKES   — several bright heads race the path with fading trails
+#   PULSE    — the whole curve as a traveling brightness wave
+#   REWIND   — grow forward, then erase backward (and flip)
+#   ORBIT    — 2–4 rotated copies, camera angle drifts
+#   SPARK    — dense order-6 crawl with short hot sparks
+#
+# Narrow palettes only. Order jumps around; no slow 1→2→3→4→5→6 march.
+
+fps(60)
+throttle(0)
+
+v_max = 4096
+create_array(v_px, v_max, numeric)
+create_array(v_py, v_max, numeric)
+
+# Up to 4 crawler heads
+create_array(v_head, 4, numeric)
+create_array(v_hdir, 4, numeric)
+create_array(v_hhue, 4, numeric)
+
+v_n = 0
+v_order = 5
+v_side = 32
+v_cell = 2
+v_t = 0
+v_h0 = 42
+v_span = 14
+v_copies = 1
+v_rot = 0
+v_rot_speed = 0
+v_flip = 0
+v_mode = 0
+v_prev_mode = -1
+v_trail_ms = 500
+
+# ---- Hilbert d2xy ----
+def hilbert_d2xy {
+    v_x = 0
+    v_y = 0
+    v_td = v_d
+    v_s = 1
+    while v_s < v_side then
+        v_rx = int(v_td / 2) - int(v_td / 2 / 2) * 2
+        v_ry = int(v_td) - int(v_td / 2) * 2
+        if v_rx == 1 then
+            if v_ry == 1 then
+                v_ry = 0
+            else
+                v_ry = 1
+            endif
+        endif
+        if v_ry == 0 then
+            if v_rx == 1 then
+                v_x = v_s - 1 - v_x
+                v_y = v_s - 1 - v_y
+            endif
+            v_tmp = v_x
+            v_x = v_y
+            v_y = v_tmp
+        endif
+        v_x = v_x + v_s * v_rx
+        v_y = v_y + v_s * v_ry
+        v_td = int(v_td / 4)
+        v_s = v_s * 2
+    endwhile
+}
+
+def hilbert_build {
+    v_side = 1
+    for v_s in (1, v_order, 1)
+        v_side = v_side * 2
+    endfor v_s
+    v_n = v_side * v_side
+    v_cell = 64 / v_side
+    for v_d in (0, v_n - 1, 1)
+        call hilbert_d2xy
+        v_px[v_d] = v_x
+        v_py[v_d] = v_y
+    endfor v_d
+}
+
+def pick_palette {
+    v_p = random(0, 4, 0)
+    if v_p == 0 then
+        v_h0 = 42
+        v_span = 16
+    elseif v_p == 1 then
+        v_h0 = 8
+        v_span = 14
+    elseif v_p == 2 then
+        v_h0 = 70
+        v_span = 12
+    elseif v_p == 3 then
+        v_h0 = 28
+        v_span = 18
+    else
+        v_h0 = 52
+        v_span = 10
+    endif
+}
+
+# Map path index → screen, with optional rotate / flip about panel centre
+def map_point {
+    v_sx = v_px[v_i] * v_cell + v_cell * 0.5 - 32
+    v_sy = v_py[v_i] * v_cell + v_cell * 0.5 - 32
+    if v_flip == 1 then
+        v_sx = 0 - v_sx
+    endif
+    if v_flip == 2 then
+        v_sy = 0 - v_sy
+    endif
+    if v_flip == 3 then
+        v_sx = 0 - v_sx
+        v_sy = 0 - v_sy
+    endif
+    v_ca = cos(v_rot)
+    v_sa = sin(v_rot)
+    v_rx = v_sx * v_ca - v_sy * v_sa
+    v_ry = v_sx * v_sa + v_sy * v_ca
+    v_sx = 32 + v_rx
+    v_sy = 32 + v_ry
+}
+
+def map_copy {
+    # extra 90° * v_copy on top of v_rot
+    v_sx = v_px[v_i] * v_cell + v_cell * 0.5 - 32
+    v_sy = v_py[v_i] * v_cell + v_cell * 0.5 - 32
+    if v_flip == 1 or v_flip == 3 then
+        v_sx = 0 - v_sx
+    endif
+    if v_flip == 2 or v_flip == 3 then
+        v_sy = 0 - v_sy
+    endif
+    v_a = v_rot + v_copy * 1.5707963
+    v_ca = cos(v_a)
+    v_sa = sin(v_a)
+    v_rx = v_sx * v_ca - v_sy * v_sa
+    v_ry = v_sx * v_sa + v_sy * v_ca
+    v_sx = 32 + v_rx * v_zoom
+    v_sy = 32 + v_ry * v_zoom
+}
+
+# ---- Mode setup ----
+def pick_mode {
+    v_mode = random(0, 4, 0)
+    if v_mode == v_prev_mode then
+        v_mode = (v_mode + 1 + random(0, 3, 0)) % 5
+    endif
+    v_prev_mode = v_mode
+    call pick_palette
+    v_flip = random(0, 3, 0)
+    v_rot = random(0, 628, 0) / 100
+    v_rot_speed = (random(-12, 12, 0)) / 1000
+    if abs(v_rot_speed) < 0.004 then
+        v_rot_speed = 0.008
+    endif
+    v_zoom = 1
+
+    if v_mode == 0 then
+        # SNAKES — order 5 or 6
+        v_order = 5
+        if random(0, 1, 0) == 1 then
+            v_order = 6
+        endif
+        call hilbert_build
+        v_snakes = random(2, 4, 0)
+        v_trail_ms = 420 + random(0, 280, 0)
+        v_win = 14 + random(0, 18, 0)
+        for v_k in (0, v_snakes - 1, 1)
+            v_head[v_k] = int(v_k * v_n / v_snakes) + random(0, 20, 0)
+            v_hdir[v_k] = 1
+            if random(0, 1, 0) == 1 then
+                v_hdir[v_k] = -1
+            endif
+            v_hhue[v_k] = (v_h0 + v_k * (v_span / max(v_snakes - 1, 1))) % 100
+        endfor v_k
+        v_frames = 360 + random(0, 180, 0)
+
+    elseif v_mode == 1 then
+        # PULSE — full path wave
+        v_order = 4 + random(0, 1, 0)
+        call hilbert_build
+        v_wave_len = 0.35 + random(0, 40, 0) / 100
+        v_wave_speed = 0.08 + random(0, 8, 0) / 100
+        v_copies = 1
+        if random(0, 2, 0) == 0 then
+            v_copies = 2
+            v_zoom = 0.72
+        endif
+        v_frames = 280 + random(0, 120, 0)
+
+    elseif v_mode == 2 then
+        # REWIND — grow then erase (two passes)
+        v_order = 4 + random(0, 1, 0)
+        call hilbert_build
+        v_draw_upto = 1
+        v_phase = 0
+        v_step = max(2, int(v_n / 60))
+        v_frames = int(4 * (v_n / v_step) + 50)
+
+    elseif v_mode == 3 then
+        # ORBIT — multi-copy rotating
+        v_order = 4
+        call hilbert_build
+        v_copies = 2 + random(0, 2, 0)
+        v_zoom = 0.55 + (4 - v_copies) * 0.08
+        v_wave_speed = 0.07
+        v_frames = 320 + random(0, 100, 0)
+
+    else
+        # SPARK — fast order-6 crawlers, short trails
+        v_order = 6
+        call hilbert_build
+        v_snakes = 3 + random(0, 1, 0)
+        v_trail_ms = 220 + random(0, 120, 0)
+        v_win = 6 + random(0, 6, 0)
+        for v_k in (0, v_snakes - 1, 1)
+            v_head[v_k] = random(0, v_n - 1, 0)
+            v_hdir[v_k] = 1
+            if random(0, 1, 0) == 1 then
+                v_hdir[v_k] = -1
+            endif
+            v_hhue[v_k] = (v_h0 + v_k * 5) % 100
+        endfor v_k
+        v_step_n = 9 + random(0, 8, 0)
+        v_frames = 400 + random(0, 150, 0)
+    endif
+}
+
+# ---- Draw helpers ----
+def draw_snakes {
+    begin_frame(true)
+        for v_k in (0, v_snakes - 1, 1)
+            v_head[v_k] = v_head[v_k] + v_hdir[v_k] * v_stride
+            if v_head[v_k] >= v_n then
+                if random(0, 3, 0) == 0 then
+                    v_hdir[v_k] = 0 - v_hdir[v_k]
+                    v_head[v_k] = v_n - 1
+                else
+                    v_head[v_k] = v_head[v_k] - v_n
+                endif
+            endif
+            if v_head[v_k] < 0 then
+                if random(0, 3, 0) == 0 then
+                    v_hdir[v_k] = 0 - v_hdir[v_k]
+                    v_head[v_k] = 0
+                else
+                    v_head[v_k] = v_head[v_k] + v_n
+                endif
+            endif
+            for v_j in (0, v_win - 1, 1)
+                v_i = v_head[v_k] - v_j * v_hdir[v_k]
+                while v_i < 0 then
+                    v_i = v_i + v_n
+                endwhile
+                while v_i >= v_n then
+                    v_i = v_i - v_n
+                endwhile
+                call map_point
+                v_bri = 100 - v_j * (70 / max(v_win - 1, 1))
+                if v_j == 0 then
+                    mplot(v_sx, v_sy, white, 100, v_trail_ms, fade)
+                    mplot(v_sx, v_sy, v_hhue[v_k], 90, v_trail_ms, fade)
+                else
+                    mplot(v_sx, v_sy, v_hhue[v_k], v_bri, v_trail_ms, fade)
+                endif
+            endfor v_j
+        endfor v_k
+    end_frame
+}
+
+def draw_pulse {
+    begin_frame
+        v_skip = 1
+        if v_n > 1200 then
+            v_skip = 2
+        endif
+        for v_copy in (0, v_copies - 1, 1)
+            v_lx = -1
+            for v_i in (0, v_n - 1, v_skip)
+                call map_copy
+                v_u = v_i / max(v_n - 1, 1)
+                v_wave = sin((v_u - v_t * v_wave_speed) / v_wave_len * 6.28318)
+                v_peak = v_wave * v_wave
+                if v_peak > 0.05 then
+                    v_hue = floor(v_h0 + v_span * v_u + v_copy * 8) % 100
+                    v_bri = 18 + v_peak * 80
+                    if v_lx >= 0 and v_cell >= 1.5 then
+                        draw_line(v_lx, v_ly, v_sx, v_sy, v_hue, v_bri)
+                    else
+                        mplot(v_sx, v_sy, v_hue, v_bri)
+                    endif
+                    v_lx = v_sx
+                    v_ly = v_sy
+                else
+                    v_lx = -1
+                endif
+            endfor v_i
+        endfor v_copy
+    end_frame
+}
+
+def draw_rewind {
+    begin_frame
+        v_lx = -1
+        v_skip = 1
+        if v_draw_upto > 800 then
+            v_skip = 2
+        endif
+        for v_i in (0, v_draw_upto - 1, v_skip)
+            call map_point
+            v_u = v_i / max(v_n - 1, 1)
+            v_hue = floor(v_h0 + v_span * v_u) % 100
+            v_bri = 55 + 35 * sin(v_t * 0.15 + v_u * 12)
+            if v_i >= v_draw_upto - v_skip then
+                v_bri = 100
+            endif
+            if v_lx >= 0 then
+                if v_cell >= 2 then
+                    draw_line(v_lx, v_ly, v_sx, v_sy, v_hue, v_bri)
+                else
+                    mplot(v_sx, v_sy, v_hue, v_bri)
+                endif
+            else
+                mplot(v_sx, v_sy, v_hue, v_bri)
+            endif
+            v_lx = v_sx
+            v_ly = v_sy
+        endfor v_i
+        # bright tip
+        if v_draw_upto > 0 then
+            v_i = v_draw_upto - 1
+            call map_point
+            mplot(v_sx, v_sy, white, 100)
+        endif
+    end_frame
+}
+
+def draw_orbit {
+    begin_frame
+        for v_copy in (0, v_copies - 1, 1)
+            v_lx = -1
+            for v_i in (0, v_n - 1, 2)
+                call map_copy
+                v_u = v_i / max(v_n - 1, 1)
+                v_wave = 0.55 + 0.45 * sin(v_u * 18 - v_t * 0.2 + v_copy)
+                v_hue = floor(v_h0 + v_span * v_u + v_copy * (v_span / v_copies)) % 100
+                v_bri = 30 + v_wave * 65
+                if v_lx >= 0 then
+                    draw_line(v_lx, v_ly, v_sx, v_sy, v_hue, v_bri)
+                else
+                    mplot(v_sx, v_sy, v_hue, v_bri)
+                endif
+                v_lx = v_sx
+                v_ly = v_sy
+            endfor v_i
+        endfor v_copy
+    end_frame
+}
+
+# ---- Main ----
+v_stride = 3
+v_wave_len = 0.4
+v_wave_speed = 0.1
+v_snakes = 3
+v_win = 16
+v_step = 8
+v_step_n = 10
+v_phase = 0
+v_draw_upto = 1
+v_frames = 100
+v_zoom = 1
+
+while true then
+    call pick_mode
+    begin_frame
+    end_frame
+
+    for v_f in (1, v_frames, 1)
+        v_t = v_t + 1
+        v_rot = v_rot + v_rot_speed
+
+        if v_mode == 0 then
+            # occasional burst speed / direction flip
+            v_stride = 2 + random(0, 2, 0)
+            if v_t % 90 == 0 then
+                v_k = random(0, v_snakes - 1, 0)
+                v_hdir[v_k] = 0 - v_hdir[v_k]
+            endif
+            if v_t % 140 == 0 then
+                v_flip = (v_flip + 1) % 4
+            endif
+            call draw_snakes
+
+        elseif v_mode == 1 then
+            if v_t % 100 == 0 then
+                v_rot_speed = 0 - v_rot_speed
+            endif
+            call draw_pulse
+
+        elseif v_mode == 2 then
+            if v_phase == 0 then
+                v_draw_upto = min(v_n, v_draw_upto + v_step)
+                if v_draw_upto >= v_n then
+                    v_phase = 1
+                endif
+            elseif v_phase == 1 then
+                v_draw_upto = max(1, v_draw_upto - v_step)
+                if v_draw_upto <= 1 then
+                    v_phase = 2
+                    v_flip = (v_flip + 1) % 4
+                    v_h0 = (v_h0 + 8) % 100
+                endif
+            elseif v_phase == 2 then
+                v_draw_upto = min(v_n, v_draw_upto + v_step)
+                if v_draw_upto >= v_n then
+                    v_phase = 3
+                endif
+            elseif v_phase == 3 then
+                v_draw_upto = max(1, v_draw_upto - v_step)
+                if v_draw_upto <= 1 then
+                    v_phase = 4
+                endif
+            endif
+            call draw_rewind
+
+        elseif v_mode == 3 then
+            v_zoom = 0.5 + 0.22 * (0.5 + 0.5 * sin(v_t * 0.03))
+            call draw_orbit
+
+        else
+            v_stride = v_step_n
+            if v_t % 70 == 0 then
+                v_rot = v_rot + 1.5708
+            endif
+            if v_t % 110 == 0 then
+                v_k = random(0, v_snakes - 1, 0)
+                v_head[v_k] = random(0, v_n - 1, 0)
+            endif
+            call draw_snakes
+        endif
+    endfor v_f
+
+    # brief clear between modes so trails don't bleed
+    begin_frame
+    end_frame
+    rest(0.15)
+endwhile

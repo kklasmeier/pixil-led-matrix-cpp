@@ -1,0 +1,349 @@
+# Julia Gallery — one morphing Julia, four looks
+#
+# Same escape-time Julia tour as Julia_Morph / Ice / Ghost / Orbit_Trap, but
+# the paint style is a shuffled playlist. Each pass plays all four modes
+# once (random order, never the same back-to-back across a reshuffle), then
+# reshuffles.
+#
+# Modes (crossfaded via lerped paint parameters — fractal keeps moving):
+#   0 SPECTRAL — full-spectrum hue sweep (classic Julia_Morph)
+#   1 ICE      — cyan → steel → pale, low opacity
+#   2 GHOST    — fixed hue; brightness from escape count
+#   3 ORBIT    — accent + bright ring ridges / dark valleys
+
+fps(30)
+throttle(0)
+
+v_field_size = 64
+v_half = 32
+v_max_iter = 96
+v_scale = 40.0
+
+v_phase = 0
+v_phase_drift = 0.08
+v_morph_t = 0
+v_morph_speed = 0.0042
+
+v_num_stops = 8
+v_stop_idx = 0
+
+# Hold each look for this many c-stop advances, then crossfade
+v_hold_stops = 3
+v_stops_done = 0
+v_xfade_frames = 70
+
+v_num_modes = 4
+create_array(v_order, v_num_modes)
+
+# Per-mode paint presets: hue_c, hue_amp, hue_hi, bri0, bri_amp, bri_iter, ring, freq, spat
+create_array(v_mhue_c, v_num_modes)
+create_array(v_mhue_amp, v_num_modes)
+create_array(v_mhue_hi, v_num_modes)
+create_array(v_mbri0, v_num_modes)
+create_array(v_mbri_amp, v_num_modes)
+create_array(v_mbri_iter, v_num_modes)
+create_array(v_mring, v_num_modes)
+create_array(v_mfreq, v_num_modes)
+create_array(v_mspat, v_num_modes)
+
+# 0 SPECTRAL
+v_mhue_c[0] = 51
+v_mhue_amp[0] = 47
+v_mhue_hi[0] = 51
+v_mbri0[0] = 62
+v_mbri_amp[0] = 22
+v_mbri_iter[0] = 0
+v_mring[0] = 0
+v_mfreq[0] = 0.78
+v_mspat[0] = 0.08
+
+# 1 ICE
+v_mhue_c[1] = 55
+v_mhue_amp[1] = 7
+v_mhue_hi[1] = 62
+v_mbri0[1] = 34
+v_mbri_amp[1] = 18
+v_mbri_iter[1] = 0
+v_mring[1] = 0
+v_mfreq[1] = 0.62
+v_mspat[1] = 0
+
+# 2 GHOST
+v_mhue_c[2] = 64
+v_mhue_amp[2] = 0
+v_mhue_hi[2] = 64
+v_mbri0[2] = 18
+v_mbri_amp[2] = 22
+v_mbri_iter[2] = 0.35
+v_mring[2] = 0
+v_mfreq[2] = 0.7
+v_mspat[2] = 0
+
+# 3 ORBIT (hue_c / hue_hi refreshed when entering)
+v_mhue_c[3] = 52
+v_mhue_amp[3] = 0
+v_mhue_hi[3] = 70
+v_mbri0[3] = 18
+v_mbri_amp[3] = 8
+v_mbri_iter[3] = 0
+v_mring[3] = 1
+v_mfreq[3] = 0.95
+v_mspat[3] = 0
+
+create_array(v_accent, 5)
+v_accent[0] = 52
+v_accent[1] = 78
+v_accent[2] = 18
+v_accent[3] = 36
+v_accent[4] = 8
+
+create_array(v_stop_re, v_num_stops)
+create_array(v_stop_im, v_num_stops)
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+
+v_stop_re[0] = -0.8
+v_stop_im[0] = 0.156
+v_stop_re[1] = -0.7269
+v_stop_im[1] = 0.1889
+v_stop_re[2] = -0.4
+v_stop_im[2] = 0.6
+v_stop_re[3] = -0.123
+v_stop_im[3] = 0.745
+v_stop_re[4] = 0.285
+v_stop_im[4] = 0.01
+v_stop_re[5] = -0.70176
+v_stop_im[5] = -0.3842
+v_stop_re[6] = 0.355
+v_stop_im[6] = 0.355
+v_stop_re[7] = -0.62772
+v_stop_im[7] = 0.42193
+
+v_from_re = v_stop_re[0]
+v_from_im = v_stop_im[0]
+v_to_re = v_stop_re[1]
+v_to_im = v_stop_im[1]
+v_c_re = v_from_re
+v_c_im = v_from_im
+v_dummy_x[0] = v_half
+v_dummy_y[0] = v_half
+
+# Live paint params (field reads these)
+v_hue_c = v_mhue_c[0]
+v_hue_amp = v_mhue_amp[0]
+v_hue_hi = v_mhue_hi[0]
+v_bri0 = v_mbri0[0]
+v_bri_amp = v_mbri_amp[0]
+v_bri_iter = v_mbri_iter[0]
+v_ring = v_mring[0]
+v_freq = v_mfreq[0]
+v_spat = v_mspat[0]
+
+# Crossfade endpoints
+v_f_hue_c = v_hue_c
+v_f_hue_amp = v_hue_amp
+v_f_hue_hi = v_hue_hi
+v_f_bri0 = v_bri0
+v_f_bri_amp = v_bri_amp
+v_f_bri_iter = v_bri_iter
+v_f_ring = v_ring
+v_f_freq = v_freq
+v_f_spat = v_spat
+
+v_t_hue_c = v_hue_c
+v_t_hue_amp = v_hue_amp
+v_t_hue_hi = v_hue_hi
+v_t_bri0 = v_bri0
+v_t_bri_amp = v_bri_amp
+v_t_bri_iter = v_bri_iter
+v_t_ring = v_ring
+v_t_freq = v_freq
+v_t_spat = v_spat
+
+v_last_mode = -1
+
+def advance_stop {
+    v_stop_idx = v_stop_idx + 1
+    if v_stop_idx >= v_num_stops then
+        v_stop_idx = 0
+    endif
+    v_from_re = v_stop_re[v_stop_idx]
+    v_from_im = v_stop_im[v_stop_idx]
+    v_next = v_stop_idx + 1
+    if v_next >= v_num_stops then
+        v_next = 0
+    endif
+    v_to_re = v_stop_re[v_next]
+    v_to_im = v_stop_im[v_next]
+    v_morph_t = 0
+    v_stops_done = v_stops_done + 1
+}
+
+def capture_from {
+    v_f_hue_c = v_hue_c
+    v_f_hue_amp = v_hue_amp
+    v_f_hue_hi = v_hue_hi
+    v_f_bri0 = v_bri0
+    v_f_bri_amp = v_bri_amp
+    v_f_bri_iter = v_bri_iter
+    v_f_ring = v_ring
+    v_f_freq = v_freq
+    v_f_spat = v_spat
+}
+
+def load_mode_to {
+    v_t_hue_c = v_mhue_c[v_mode]
+    v_t_hue_amp = v_mhue_amp[v_mode]
+    v_t_hue_hi = v_mhue_hi[v_mode]
+    v_t_bri0 = v_mbri0[v_mode]
+    v_t_bri_amp = v_mbri_amp[v_mode]
+    v_t_bri_iter = v_mbri_iter[v_mode]
+    v_t_ring = v_mring[v_mode]
+    v_t_freq = v_mfreq[v_mode]
+    v_t_spat = v_mspat[v_mode]
+    if v_mode == 2 then
+        # ghost tone pick
+        if random(0, 1, 0) == 0 then
+            v_t_hue_c = 64
+        else
+            v_t_hue_c = 58
+        endif
+        v_t_hue_hi = v_t_hue_c
+    endif
+    if v_mode == 3 then
+        v_t_hue_c = v_accent[random(0, 4, 0)]
+        v_t_hue_hi = 70
+    endif
+}
+
+def apply_lerp {
+    # v_u in 0..1
+    v_hue_c = v_f_hue_c + (v_t_hue_c - v_f_hue_c) * v_u
+    v_hue_amp = v_f_hue_amp + (v_t_hue_amp - v_f_hue_amp) * v_u
+    v_hue_hi = v_f_hue_hi + (v_t_hue_hi - v_f_hue_hi) * v_u
+    v_bri0 = v_f_bri0 + (v_t_bri0 - v_f_bri0) * v_u
+    v_bri_amp = v_f_bri_amp + (v_t_bri_amp - v_f_bri_amp) * v_u
+    v_bri_iter = v_f_bri_iter + (v_t_bri_iter - v_f_bri_iter) * v_u
+    v_ring = v_f_ring + (v_t_ring - v_f_ring) * v_u
+    v_freq = v_f_freq + (v_t_freq - v_f_freq) * v_u
+    v_spat = v_f_spat + (v_t_spat - v_f_spat) * v_u
+}
+
+def snap_to_target {
+    v_hue_c = v_t_hue_c
+    v_hue_amp = v_t_hue_amp
+    v_hue_hi = v_t_hue_hi
+    v_bri0 = v_t_bri0
+    v_bri_amp = v_t_bri_amp
+    v_bri_iter = v_t_bri_iter
+    v_ring = v_t_ring
+    v_freq = v_t_freq
+    v_spat = v_t_spat
+}
+
+def shuffle_order {
+    for v_i in (0, v_num_modes - 1, 1)
+        v_order[v_i] = v_i
+    endfor v_i
+    v_tries = 0
+    v_again = 1
+    while v_again == 1 then
+        for v_i in (v_num_modes - 1, 1, -1)
+            v_j = random(0, v_i, 0)
+            v_tmp = v_order[v_i]
+            v_order[v_i] = v_order[v_j]
+            v_order[v_j] = v_tmp
+        endfor v_i
+        v_tries = v_tries + 1
+        v_again = 0
+        if v_order[0] == v_last_mode and v_tries < 10 then
+            v_again = 1
+        endif
+    endwhile
+}
+
+def step_julia {
+    v_morph_t = v_morph_t + v_morph_speed
+    if v_morph_t >= 1 then
+        call advance_stop
+    endif
+    v_ease = sin(v_morph_t * 1.57)
+    v_c_re = v_from_re + (v_to_re - v_from_re) * v_ease
+    v_c_im = v_from_im + (v_to_im - v_from_im) * v_ease
+    v_scale = 38 + sin(v_morph_t * 6.28 + v_stop_idx) * 4
+    v_phase = v_phase + v_phase_drift
+    if v_phase > 6.28 then
+        v_phase = v_phase - 6.28
+    endif
+}
+
+field_program julia_gallery {
+    size v_field_size
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_dx = grid_x - v_half
+        v_dy = grid_y - v_half
+        v_z0_re = v_dx / v_scale
+        v_z0_im = v_dy / v_scale
+        v_iter = escape_iter(v_c_re, v_c_im, v_max_iter, v_z0_re, v_z0_im)
+
+        v_wave = sin(v_iter * v_freq + v_phase + v_morph_t * 2.0 + grid_x * v_spat + grid_y * v_spat * 0.85)
+        v_ring_abs = abs(v_wave)
+        v_peak = v_ring_abs * v_ring_abs * v_ring_abs
+
+        # Spectral / ice / ghost hue
+        v_hue_s = v_hue_c + v_wave * v_hue_amp
+        # Orbit pulls toward highlight on ridges
+        v_hue = v_hue_s + (v_hue_hi - v_hue_s) * v_peak * v_ring
+
+        # Soft brightness vs ridge brightness, blended by ring amount
+        v_bri_soft = v_bri0 + v_wave * v_bri_amp + v_iter * v_bri_iter
+        v_bri_ridge = 10 + v_peak * 88 + (1 - v_ring_abs) * v_bri_amp
+        v_bri = v_bri_soft * (1 - v_ring) + v_bri_ridge * v_ring
+
+        v_out = where(v_iter < v_max_iter, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 8, 99), -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+def render_frame {
+    call step_julia
+    begin_frame
+        field_render(julia_gallery)
+    end_frame
+}
+
+# ---------------- Main ----------------
+while true then
+    call shuffle_order
+
+    for v_slot in (0, v_num_modes - 1, 1)
+        v_mode = v_order[v_slot]
+
+        call capture_from
+        call load_mode_to
+
+        # Smooth crossfade into this look
+        for v_xf in (1, v_xfade_frames, 1)
+            v_u = v_xf / v_xfade_frames
+            # smoothstep
+            v_u = v_u * v_u * (3 - 2 * v_u)
+            call apply_lerp
+            call render_frame
+        endfor v_xf
+        call snap_to_target
+
+        # Hold while Julia keeps morphing through several c stops
+        v_stops_done = 0
+        while v_stops_done < v_hold_stops then
+            call render_frame
+        endwhile
+
+        v_last_mode = v_mode
+    endfor v_slot
+endwhile
