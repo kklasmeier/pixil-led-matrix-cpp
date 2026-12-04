@@ -1,0 +1,1335 @@
+# Lemmings — an AI plays endless procedurally generated Lemmings levels
+#
+# Every round is a new level: one to three floors, a hatch at the top, an
+# exit door at the bottom, and obstacles in between that each need a skill:
+#   WALL    — too high to climb: a BASHER tunnels through it
+#   TROUGH  — lava or water across the path: a BUILDER lays a bridge
+#   FLOOR   — the way down is through the floor: a DIGGER digs a shaft
+#   DROP    — a fall too high to survive: the AI pops a FLOATER umbrella
+#             open mid-air (now and then it misses one: splat)
+# Builders and diggers are slow, so the crowd catches up: while a bridge is
+# going up, the AI turns a lemming behind it into a BLOCKER to hold the rest
+# back. When the bridge is done the blocker is either released or blown up
+# (3-2-1, pop), as in the original game.
+# The AI watches the crowd and assigns skills (a white box flashes on the
+# chosen lemming). Its reaction time changes every round, so some rounds are
+# flawless and some lose a few lemmings to the lava, a long fall, or a late
+# blocker.
+# Lemmings walk, climb small steps, turn at walls, fall, splat, drown and,
+# hopefully, reach the exit. If a round ever stalls, the AI hits NUKE.
+#
+# Rounds never end: a new level, theme (EARTH, ICE, CRYSTAL, VOLCANO, JUNGLE,
+# DESERT) and crowd every time. Seeded from the clock.
+
+fps(30)
+throttle(0)
+
+# ================= SETTINGS =================
+v_walk_every = 3       # frames per step while walking (higher = slower lemmings)
+v_min_lems = 10        # lemmings per round: between these two
+v_max_lems = 20
+v_spawn_every = 26     # frames between lemmings leaving the hatch
+v_react_min = 0        # AI reaction delay in frames (picked per round)
+v_react_max = 14
+v_splat = 22           # a fall longer than this many pixels is fatal
+v_bricks = 10          # steps in a builder's bridge
+v_build_every = 14     # frames per brick (slow enough that the crowd catches up)
+v_dig_every = 12       # frames per row dug
+v_miss = 0.08          # chance the AI fails to notice a lemming falling to its death
+v_bomb_chance = 0.5    # chance a blocker is blown up (not released) once the bridge is done
+v_round_limit = 3600   # frames before the AI gives up and nukes the round
+# =============================================
+
+v_M = 1048576
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+# ---------------- World ----------------
+create_array(v_ter, 4096)       # 0 air, 1 terrain, 2 hazard liquid, 3 boundary
+create_array(v_tcol, 4096)      # per-pixel brightness texture
+
+# digits
+create_array(v_glyph, 150)
+v_glyph[1] = 1
+v_glyph[3] = 1
+v_glyph[5] = 1
+v_glyph[6] = 1
+v_glyph[8] = 1
+v_glyph[9] = 1
+v_glyph[11] = 1
+v_glyph[13] = 1
+v_glyph[17] = 1
+v_glyph[19] = 1
+v_glyph[20] = 1
+v_glyph[23] = 1
+v_glyph[26] = 1
+v_glyph[29] = 1
+v_glyph[30] = 1
+v_glyph[31] = 1
+v_glyph[35] = 1
+v_glyph[37] = 1
+v_glyph[39] = 1
+v_glyph[42] = 1
+v_glyph[43] = 1
+v_glyph[44] = 1
+v_glyph[45] = 1
+v_glyph[46] = 1
+v_glyph[50] = 1
+v_glyph[51] = 1
+v_glyph[52] = 1
+v_glyph[56] = 1
+v_glyph[57] = 1
+v_glyph[58] = 1
+v_glyph[60] = 1
+v_glyph[62] = 1
+v_glyph[63] = 1
+v_glyph[65] = 1
+v_glyph[66] = 1
+v_glyph[67] = 1
+v_glyph[68] = 1
+v_glyph[71] = 1
+v_glyph[74] = 1
+v_glyph[75] = 1
+v_glyph[76] = 1
+v_glyph[77] = 1
+v_glyph[78] = 1
+v_glyph[81] = 1
+v_glyph[82] = 1
+v_glyph[86] = 1
+v_glyph[87] = 1
+v_glyph[88] = 1
+v_glyph[91] = 1
+v_glyph[92] = 1
+v_glyph[93] = 1
+v_glyph[96] = 1
+v_glyph[97] = 1
+v_glyph[99] = 1
+v_glyph[101] = 1
+v_glyph[103] = 1
+v_glyph[104] = 1
+v_glyph[105] = 1
+v_glyph[106] = 1
+v_glyph[107] = 1
+v_glyph[110] = 1
+v_glyph[112] = 1
+v_glyph[115] = 1
+v_glyph[118] = 1
+v_glyph[121] = 1
+v_glyph[122] = 1
+v_glyph[123] = 1
+v_glyph[125] = 1
+v_glyph[127] = 1
+v_glyph[129] = 1
+v_glyph[131] = 1
+v_glyph[133] = 1
+v_glyph[134] = 1
+v_glyph[136] = 1
+v_glyph[137] = 1
+v_glyph[138] = 1
+v_glyph[140] = 1
+v_glyph[142] = 1
+v_glyph[143] = 1
+v_glyph[146] = 1
+v_glyph[148] = 1
+
+# themes: rock hue, top hue, brick hue, liquid (0 = lava, 1 = water), sky hue
+v_num_theme = 6
+create_array(v_th_rock, 6)
+create_array(v_th_top, 6)
+create_array(v_th_brick, 6)
+create_array(v_th_liq, 6)
+create_array(v_th_sky, 6)
+# EARTH
+v_th_rock[0] = 7
+v_th_top[0] = 28
+v_th_brick[0] = 12
+v_th_liq[0] = 1
+v_th_sky[0] = 64
+# ICE
+v_th_rock[1] = 58
+v_th_top[1] = 50
+v_th_brick[1] = 66
+v_th_liq[1] = 1
+v_th_sky[1] = 70
+# CRYSTAL
+v_th_rock[2] = 76
+v_th_top[2] = 86
+v_th_brick[2] = 52
+v_th_liq[2] = 0
+v_th_sky[2] = 72
+# VOLCANO
+v_th_rock[3] = 2
+v_th_top[3] = 9
+v_th_brick[3] = 14
+v_th_liq[3] = 0
+v_th_sky[3] = 80
+# JUNGLE
+v_th_rock[4] = 32
+v_th_top[4] = 24
+v_th_brick[4] = 10
+v_th_liq[4] = 1
+v_th_sky[4] = 60
+# DESERT
+v_th_rock[5] = 11
+v_th_top[5] = 14
+v_th_brick[5] = 6
+v_th_liq[5] = 0
+v_th_sky[5] = 66
+v_theme = -1
+
+def set_px {
+    # terrain value v_sv at (v_sx, v_sy)
+    if v_sx >= 0 and v_sx <= 63 and v_sy >= 0 and v_sy <= 63 then
+        v_ter[v_sy * 64 + v_sx] = v_sv
+    endif
+}
+
+def get_px {
+    # -> v_gv at (v_gx, v_gy); outside the board counts as solid
+    v_gv = 3
+    if v_gx >= 0 and v_gx <= 63 and v_gy >= 0 and v_gy <= 63 then
+        v_gv = v_ter[v_gy * 64 + v_gx]
+    endif
+}
+
+def fill_rect {
+    # v_fx, v_fy, v_fw, v_fh with v_sv
+    for v_yy in (v_fy, v_fy + v_fh - 1, 1)
+        for v_xx in (v_fx, v_fx + v_fw - 1, 1)
+            v_sx = v_xx
+            v_sy = v_yy
+            call set_px
+        endfor v_xx
+    endfor v_yy
+}
+
+# ---------------- Obstacles the AI must handle ----------------
+# type: 1 wall (bash), 2 trough (build), 3 floor (dig), 4 drop (float)
+v_nob = 0
+create_array(v_ob_type, 12)
+create_array(v_ob_x1, 12)
+create_array(v_ob_x2, 12)
+create_array(v_ob_y, 12)       # feet row of lemmings on that floor
+create_array(v_ob_dir, 12)
+create_array(v_ob_state, 12)   # 0 open, 1 assigned, 2 solved
+create_array(v_ob_lem, 12)
+create_array(v_ob_tmr, 12)
+create_array(v_ob_far, 12)    # trough: where a bridge has cleared it
+create_array(v_ob_bx, 12)     # trough: where the builder started
+create_array(v_ob_blk, 12)    # trough: blocker lemming (-1 none yet, -2 done with)
+create_array(v_ob_bl, 12)     # trough: candidate blocker
+create_array(v_ob_btm, 12)    # trough: blocker reaction timer
+
+def add_ob {
+    v_ob_type[v_nob] = v_ot
+    v_ob_x1[v_nob] = min(v_oa, v_ob)
+    v_ob_x2[v_nob] = max(v_oa, v_ob)
+    v_ob_y[v_nob] = v_oy
+    v_ob_dir[v_nob] = v_od
+    v_ob_state[v_nob] = 0
+    v_ob_lem[v_nob] = -1
+    v_ob_tmr[v_nob] = -1
+    v_ob_far[v_nob] = v_ofar
+    v_ob_blk[v_nob] = -1
+    v_ob_bl[v_nob] = -1
+    v_ob_btm[v_nob] = -1
+    v_nob = v_nob + 1
+}
+
+# ---------------- Level generation ----------------
+create_array(v_tier_y, 3)
+create_array(v_tier_th, 3)
+v_hatch_x = 6
+v_hatch_y = 0
+v_exit_x = 0
+v_exit_y = 0
+
+# place up to 2 walls / troughs on floor v_k between x v_lo and v_hi, one
+# after another along the walking direction, with solid floor between them
+def place_obstacles {
+    v_ty = v_tier_y[v_k]
+    v_d = 1 - 2 * (v_k % 2)
+    call rand
+    v_count = floor(v_rnd * 3)
+    if v_tiers == 1 then
+        v_count = 1 + floor(v_rnd * 2)
+    endif
+    v_cur = 0
+    v_span = v_hi - v_lo
+    for v_q in (1, v_count, 1)
+        call rand
+        v_isw = v_rnd < 0.5
+        call rand
+        v_pstart = v_cur + 2 + floor(v_rnd * 6)
+        if v_isw == 1 then
+            call rand
+            v_ow = 3 + floor(v_rnd * 4)
+        else
+            call rand
+            v_ow = 7 + floor(v_rnd * 7)
+        endif
+        if v_pstart + v_ow <= v_span then
+            # progress coordinate -> x (the floor is walked right or left)
+            if v_d == 1 then
+                v_fx = v_lo + v_pstart
+            else
+                v_fx = v_hi - v_pstart - v_ow + 1
+            endif
+            if v_isw == 1 then
+                # WALL: too tall to step over
+                v_room = v_ty - 4
+                if v_k > 0 then
+                    v_room = v_ty - (v_tier_y[v_k - 1] + v_tier_th[v_k - 1]) - 5
+                endif
+                call rand
+                v_wh = min(6 + floor(v_rnd * 6), v_room)
+                if v_wh >= 5 then
+                    v_fy = v_ty - v_wh
+                    v_fw = v_ow
+                    v_fh = v_wh
+                    v_sv = 1
+                    call fill_rect
+                    v_ot = 1
+                    if v_d == 1 then
+                        v_oa = v_fx - 10
+                        v_ob = v_fx - 1
+                    else
+                        v_oa = v_fx + v_ow
+                        v_ob = v_fx + v_ow + 9
+                    endif
+                    v_oy = v_ty - 1
+                    v_od = v_d
+                    v_ofar = 0
+                    call add_ob
+                endif
+            else
+                # TROUGH of lava / water
+                v_fy = v_ty
+                v_fw = v_ow
+                v_fh = 4
+                v_sv = 0
+                call fill_rect
+                v_fy = v_ty + 2
+                v_fh = 2
+                v_sv = 2
+                call fill_rect
+                v_ot = 2
+                if v_d == 1 then
+                    v_oa = v_fx - 6
+                    v_ob = v_fx - 1
+                    v_ofar = v_fx + v_ow + 1
+                else
+                    v_oa = v_fx + v_ow
+                    v_ob = v_fx + v_ow + 5
+                    v_ofar = v_fx - 2
+                endif
+                v_oy = v_ty - 1
+                v_od = v_d
+                call add_ob
+            endif
+            v_cur = v_pstart + v_ow + 10
+        endif
+    endfor v_q
+}
+
+def make_level {
+    for v_i in (0, 4095, 1)
+        v_ter[v_i] = 0
+        call rand
+        v_tcol[v_i] = v_rnd
+    endfor v_i
+    v_nob = 0
+    call rand
+    v_tiers = 2 + floor(v_rnd * 2)
+    call rand
+    if v_rnd < 0.15 then
+        v_tiers = 1
+    endif
+    if v_tiers == 1 then
+        v_tier_y[0] = 50
+        v_tier_th[0] = 14
+    endif
+    v_deep = 0
+    if v_tiers == 2 then
+        call rand
+        if v_rnd < 0.4 then
+            # DEEP: a long drop that needs umbrellas
+            v_deep = 1
+            call rand
+            v_tier_y[0] = 22 + floor(v_rnd * 6)
+        else
+            call rand
+            v_tier_y[0] = 39 + floor(v_rnd * 3)
+        endif
+        v_tier_th[0] = 5
+        v_tier_y[1] = 57
+        v_tier_th[1] = 7
+    endif
+    if v_tiers == 3 then
+        v_tier_y[0] = 20
+        v_tier_th[0] = 5
+        v_tier_y[1] = 39
+        v_tier_th[1] = 5
+        v_tier_y[2] = 58
+        v_tier_th[2] = 6
+    endif
+    # boundary walls
+    v_fx = 0
+    v_fy = 0
+    v_fw = 2
+    v_fh = 64
+    v_sv = 3
+    call fill_rect
+    v_fx = 62
+    call fill_rect
+    # floors
+    for v_k in (0, v_tiers - 1, 1)
+        v_fx = 2
+        v_fy = v_tier_y[v_k]
+        v_fw = 60
+        v_fh = v_tier_th[v_k]
+        v_sv = 1
+        call fill_rect
+        # a few gentle bumps for texture
+        for v_b in (1, 3, 1)
+            call rand
+            v_bx = 10 + floor(v_rnd * 44)
+            call rand
+            v_fx = v_bx
+            v_fy = v_tier_y[v_k] - 1
+            v_fw = 2 + floor(v_rnd * 4)
+            v_fh = 1
+            call fill_rect
+        endfor v_b
+    endfor v_k
+    # hatch on the first floor (lemmings walk right first)
+    v_hatch_x = 6
+    v_hatch_y = v_tier_y[0] - 9
+    # transitions between floors
+    for v_k in (0, v_tiers - 2, 1)
+        v_d = 1 - 2 * (v_k % 2)
+        v_ty = v_tier_y[v_k]
+        v_drop = v_tier_y[v_k + 1] - v_tier_y[v_k]
+        call rand
+        v_kind = 0
+        if v_drop <= v_splat and v_rnd < 0.5 then
+            v_kind = 1
+        endif
+        if v_deep == 1 then
+            v_kind = 1
+        endif
+        if v_kind == 0 then
+            # the floor runs to the wall; the way on is down: DIG
+            call rand
+            v_dx = 61 - 6 - floor(v_rnd * 8)
+            if v_d == -1 then
+                v_dx = 63 - v_dx
+            endif
+            v_ofar = 0
+            v_ot = 3
+            v_oa = v_dx - 4
+            v_ob = v_dx + 4
+            v_oy = v_ty - 1
+            v_od = 0
+            call add_ob
+            v_end_lo = v_dx
+        else
+            # the floor stops short: an open edge
+            call rand
+            v_gw = 5 + floor(v_rnd * 5)
+            if v_d == 1 then
+                v_fx = 62 - v_gw
+            else
+                v_fx = 2
+            endif
+            v_fy = v_ty - 1
+            v_fw = v_gw
+            v_fh = v_tier_th[v_k] + 1
+            v_sv = 0
+            call fill_rect
+            v_end_lo = v_fx
+            if v_d == -1 then
+                v_end_lo = v_fx + v_gw
+            endif
+            # too high to survive? the AI opens umbrellas mid-air
+        endif
+        v_tier_end[v_k] = v_end_lo
+    endfor v_k
+    # 2-floor layouts always drop too far for an open edge: make those umbrellas
+    # (handled above by v_drop > v_splat whenever the edge was chosen)
+    # obstacles along each floor, clear of the hatch, the turn-around and the exit
+    for v_k in (0, v_tiers - 1, 1)
+        v_d = 1 - 2 * (v_k % 2)
+        v_lo = 16
+        v_hi = 47
+        if v_k == 0 then
+            v_lo = 18
+        endif
+        call place_obstacles
+    endfor v_k
+    # exit at the far end of the last floor
+    v_kl = v_tiers - 1
+    v_dl = 1 - 2 * (v_kl % 2)
+    v_exit_y = v_tier_y[v_kl] - 1
+    v_exit_x = 55
+    if v_dl == -1 then
+        v_exit_x = 8
+    endif
+    # clear any bump under the exit and in front of it
+    v_fx = v_exit_x - 3
+    v_fy = v_tier_y[v_kl] - 8
+    v_fw = 7
+    v_fh = 8
+    v_sv = 0
+    call fill_rect
+}
+create_array(v_tier_end, 3)
+
+# ---------------- Drawing the level ----------------
+def draw_level {
+    set_layer(0)
+    # sky gradient
+    for v_yy in (0, 63, 4)
+        draw_rectangle(0, v_yy, 64, 4, v_th_sky[v_theme], 3 + v_yy / 12, true)
+    endfor v_yy
+    set_layer(1)
+    for v_yy in (0, 63, 1)
+        for v_xx in (0, 63, 1)
+            v_i = v_yy * 64 + v_xx
+            v_tv = v_ter[v_i]
+            if v_tv == 1 or v_tv == 3 then
+                call terrain_px
+            endif
+        endfor v_xx
+    endfor v_yy
+    # hatch
+    set_layer(2)
+    draw_rectangle(v_hatch_x - 3, v_hatch_y - 2, 7, 2, v_th_brick[v_theme], 70, true)
+    # exit door posts
+    draw_rectangle(v_exit_x - 3, v_exit_y - 7, 1, 8, v_th_brick[v_theme], 80, true)
+    draw_rectangle(v_exit_x + 3, v_exit_y - 7, 1, 8, v_th_brick[v_theme], 80, true)
+    draw_rectangle(v_exit_x - 3, v_exit_y - 8, 7, 1, v_th_brick[v_theme], 80, true)
+}
+
+def terrain_px {
+    # pixel v_xx, v_yy (index v_i) on the current layer
+    v_tv = v_ter[v_i]
+    v_tb = 18 + 22 * v_tcol[v_i]
+    v_th2 = v_th_rock[v_theme]
+    if v_tv == 3 then
+        v_tb = 8 + 8 * v_tcol[v_i]
+    else
+        if v_yy > 0 then
+            if v_ter[v_i - 64] == 0 then
+                v_th2 = v_th_top[v_theme]
+                v_tb = 55 + 20 * v_tcol[v_i]
+            endif
+        endif
+    endif
+    mplot(v_xx, v_yy, v_th2, v_tb)
+}
+
+def erase_px {
+    # remove terrain at (v_sx, v_sy) and update the picture around it
+    if v_sx >= 2 and v_sx <= 61 and v_sy >= 0 and v_sy <= 63 then
+        if v_ter[v_sy * 64 + v_sx] == 1 then
+            v_ter[v_sy * 64 + v_sx] = 0
+            set_layer(1)
+            mplot(v_sx, v_sy, transparent, 100)
+            # the pixel below may now be a top surface
+            if v_sy < 63 then
+                v_i = (v_sy + 1) * 64 + v_sx
+                if v_ter[v_i] == 1 then
+                    v_xx = v_sx
+                    v_yy = v_sy + 1
+                    call terrain_px
+                endif
+            endif
+        endif
+    endif
+}
+
+def add_brick {
+    if v_sx >= 2 and v_sx <= 61 and v_sy >= 0 and v_sy <= 63 then
+        if v_ter[v_sy * 64 + v_sx] == 0 then
+            v_ter[v_sy * 64 + v_sx] = 1
+            set_layer(1)
+            mplot(v_sx, v_sy, v_th_brick[v_theme], 70)
+        endif
+    endif
+}
+
+# ---------------- Lemmings ----------------
+v_nl = 20
+create_array(v_lx, 20)
+create_array(v_ly, 20)
+create_array(v_ld, 20)
+create_array(v_ls, 20)    # 0 waiting, 1 walk, 2 fall, 3 dig, 4 bash, 5 build, 7 dying, 8 exiting, 9 gone
+create_array(v_lf, 20)    # fall distance
+create_array(v_lt, 20)    # timer
+create_array(v_lb, 20)    # bricks left
+create_array(v_lu, 20)    # has umbrella
+create_array(v_lk, 20)    # death kind: 0 splat, 1 drown, 2 nuke
+create_array(v_lsel, 20)  # skill cursor timer
+create_array(v_ltgt, 20)  # builder: stop once past this x
+create_array(v_lpend, 20) # mid-air umbrella: frames until the AI reacts (-1 = missed)
+create_array(v_lua, 20)   # umbrella opening animation
+create_array(v_lbomb, 20) # bomber countdown (frames)
+
+def lem_reset {
+    for v_i in (0, 19, 1)
+        v_ls[v_i] = 0
+        v_lf[v_i] = 0
+        v_lt[v_i] = 0
+        v_lu[v_i] = 0
+        v_lsel[v_i] = 0
+        v_lpend[v_i] = 0
+        v_lua[v_i] = 0
+        v_lbomb[v_i] = 0
+    endfor v_i
+}
+
+# is (v_gx, v_gy) solid for walking? -> v_sol
+def solid {
+    call get_px
+    v_sol = 0
+    if v_gv == 1 or v_gv == 3 then
+        v_sol = 1
+    endif
+}
+
+def kill {
+    v_ls[v_li] = 7
+    v_lt[v_li] = 18
+    v_dead = v_dead + 1
+    # an obstacle this lemming was handling is open again
+    for v_q in (0, v_nob - 1, 1)
+        if v_ob_lem[v_q] == v_li and v_ob_state[v_q] == 1 then
+            v_ob_state[v_q] = 0
+            v_ob_lem[v_q] = -1
+        endif
+    endfor v_q
+}
+
+def finish_skill {
+    # the lemming that was handling an obstacle has done it
+    for v_q in (0, v_nob - 1, 1)
+        if v_ob_lem[v_q] == v_li and v_ob_state[v_q] == 1 then
+            v_ob_state[v_q] = 2
+            if v_ob_type[v_q] == 1 then
+                # check the wall really is open at head height
+                v_wx0 = v_ob_x2[v_q] + 1
+                if v_ob_dir[v_q] == -1 then
+                    v_wx0 = v_ob_x1[v_q] - 1
+                endif
+                for v_wq in (0, 3, 1)
+                    for v_wr in (1, 2, 1)
+                        v_gx = v_wx0 + v_ob_dir[v_q] * v_wq
+                        v_gy = v_ob_y[v_q] - v_wr
+                        call get_px
+                        if v_gv == 1 then
+                            v_ob_state[v_q] = 0
+                        endif
+                    endfor v_wr
+                endfor v_wq
+                v_ob_lem[v_q] = -1
+                v_ob_tmr[v_q] = -1
+            endif
+        endif
+    endfor v_q
+}
+
+def lem_step {
+    v_x = v_lx[v_li]
+    v_y = v_ly[v_li]
+    v_d = v_ld[v_li]
+    v_st = v_ls[v_li]
+    v_lt[v_li] = v_lt[v_li] + 1
+    v_t = v_lt[v_li]
+    if v_lsel[v_li] > 0 then
+        v_lsel[v_li] = v_lsel[v_li] - 1
+    endif
+    # hazard / bottom check
+    v_gx = v_x
+    v_gy = v_y
+    call get_px
+    if v_gv == 2 and v_st <= 5 then
+        v_lk[v_li] = 1
+        call kill
+        v_st = 7
+    endif
+    if v_st == 1 then
+        v_gx = v_x
+        v_gy = v_y + 1
+        call solid
+        if v_sol == 0 then
+            v_ls[v_li] = 2
+            v_lf[v_li] = 0
+        else
+            if v_t % v_walk_every == 0 then
+                v_nx = v_x + v_d
+                v_moved = 0
+                for v_bq in (0, v_nl - 1, 1)
+                    if v_ls[v_bq] == 6 and v_bq != v_li then
+                        if abs(v_lx[v_bq] - v_nx) <= 1 and abs(v_ly[v_bq] - v_y) <= 3 then
+                            v_moved = 2
+                        endif
+                    endif
+                endfor v_bq
+                if v_moved == 2 then
+                    v_ld[v_li] = -v_d
+                endif
+                for v_h in (0, 3, 1)
+                    if v_moved == 0 then
+                        v_gx = v_nx
+                        v_gy = v_y - v_h
+                        call solid
+                        v_a = v_sol
+                        v_gy = v_y - v_h - 1
+                        call solid
+                        v_bq = v_sol
+                        v_gy = v_y - v_h - 2
+                        call solid
+                        if v_a == 0 and v_bq == 0 and v_sol == 0 then
+                            v_lx[v_li] = v_nx
+                            v_ly[v_li] = v_y - v_h
+                            v_moved = 1
+                        endif
+                    endif
+                endfor v_h
+                if v_moved == 0 then
+                    v_ld[v_li] = -v_d
+                endif
+                if v_moved == 2 then
+                    v_moved = 0
+                endif
+                # exit?
+                if abs(v_lx[v_li] - v_exit_x) <= 1 and abs(v_ly[v_li] - v_exit_y) <= 1 then
+                    v_ls[v_li] = 8
+                    v_lt[v_li] = 0
+                    v_saved = v_saved + 1
+                endif
+            endif
+        endif
+    endif
+    if v_st == 2 then
+        v_gx = v_x
+        v_gy = v_y + 1
+        call solid
+        if v_sol == 0 then
+            v_go = 1
+            if v_lu[v_li] == 1 then
+                v_lua[v_li] = v_lua[v_li] + 1
+                if v_lua[v_li] > 4 and v_t % 3 != 0 then
+                    v_go = 0
+                endif
+            endif
+            if v_go == 1 then
+                v_ly[v_li] = v_y + 1
+                v_lf[v_li] = v_lf[v_li] + 1
+                if v_y + 1 >= 63 then
+                    v_lk[v_li] = 1
+                    call kill
+                endif
+            endif
+        else
+            if v_lf[v_li] > v_splat and v_lu[v_li] == 0 then
+                v_lk[v_li] = 0
+                call kill
+            else
+                v_ls[v_li] = 1
+                v_lt[v_li] = 0
+                v_lpend[v_li] = 0
+                v_lu[v_li] = 0
+                v_lua[v_li] = 0
+            endif
+        endif
+    endif
+    if v_st == 3 then
+        # digger: a 3-wide shaft, one row at a time
+        if v_t % v_dig_every == 0 then
+            v_any = 0
+            for v_q in (-1, 1, 1)
+                v_gx = v_x + v_q
+                v_gy = v_y + 1
+                call get_px
+                if v_gv == 1 then
+                    v_any = 1
+                    v_sx = v_x + v_q
+                    v_sy = v_y + 1
+                    call erase_px
+                endif
+            endfor v_q
+            if v_any == 1 then
+                v_ly[v_li] = v_y + 1
+            else
+                call finish_skill
+                v_ls[v_li] = 2
+                v_lf[v_li] = 0
+            endif
+        endif
+    endif
+    if v_st == 4 then
+        # basher: a 3-tall tunnel, one column every 4 frames
+        if v_t % 4 == 0 then
+            # only terrain at head height counts as wall (floor bumps are steps)
+            v_any = 0
+            for v_q in (1, 4, 1)
+                for v_r in (1, 2, 1)
+                    v_gx = v_x + v_d * v_q
+                    v_gy = v_y - v_r
+                    call get_px
+                    if v_gv == 1 then
+                        v_any = 1
+                    endif
+                endfor v_r
+            endfor v_q
+            if v_any == 0 and v_ltgt[v_li] == 0 and v_lb[v_li] > 0 then
+                # not at the wall yet: walk on toward it
+                v_lb[v_li] = v_lb[v_li] - 1
+                v_lx[v_li] = v_x + v_d
+                v_gx = v_x + v_d
+                v_gy = v_y + 1
+                call solid
+                if v_sol == 0 then
+                    v_ls[v_li] = 2
+                    v_lf[v_li] = 0
+                endif
+            endif
+            if v_any == 1 then
+                v_ltgt[v_li] = 1
+                for v_r in (0, 2, 1)
+                    v_sx = v_x + v_d
+                    v_sy = v_y - v_r
+                    call erase_px
+                endfor v_r
+                v_lx[v_li] = v_x + v_d
+                v_gx = v_x + v_d
+                v_gy = v_y + 1
+                call solid
+                if v_sol == 0 then
+                    v_ls[v_li] = 2
+                    v_lf[v_li] = 0
+                endif
+            else
+                if v_ltgt[v_li] == 1 or v_lb[v_li] <= 0 then
+                    call finish_skill
+                    v_ls[v_li] = 1
+                    v_lt[v_li] = 0
+                endif
+            endif
+        endif
+    endif
+    if v_st == 5 then
+        # builder: one brick at a time, climbing as it goes
+        if v_t % v_build_every == 0 then
+            v_ok = 1
+            for v_r in (1, 3, 1)
+                v_gx = v_x + v_d * 2
+                v_gy = v_y - v_r
+                call solid
+                if v_sol == 1 then
+                    v_ok = 0
+                endif
+            endfor v_r
+            # the AI stops the bridge once it has cleared the trough
+            if (v_x - v_ltgt[v_li]) * v_d >= 0 then
+                v_ok = 2
+            endif
+            if v_ok == 1 and v_lb[v_li] > 0 then
+                for v_q in (1, 3, 1)
+                    v_sx = v_x + v_d * v_q
+                    v_sy = v_y
+                    call add_brick
+                endfor v_q
+                v_lx[v_li] = v_x + v_d * 2
+                v_ly[v_li] = v_y - 1
+                v_lb[v_li] = v_lb[v_li] - 1
+            else
+                call finish_skill
+                if v_ok == 0 then
+                    v_ld[v_li] = -v_d
+                endif
+                v_ok = 1
+                v_ls[v_li] = 1
+                v_lt[v_li] = 0
+            endif
+        endif
+    endif
+    if v_st == 6 then
+        # blocker: stands with arms out; may be counting down to a bang
+        if v_lbomb[v_li] > 0 then
+            v_lbomb[v_li] = v_lbomb[v_li] - 1
+            if v_lbomb[v_li] == 0 then
+                v_lk[v_li] = 3
+                call kill
+            endif
+        endif
+    endif
+    if v_st == 7 or v_st == 8 then
+        v_lt[v_li] = v_lt[v_li] - 2
+        if v_st == 8 then
+            v_lt[v_li] = v_lt[v_li] + 3
+            if v_lt[v_li] > 12 then
+                v_ls[v_li] = 9
+            endif
+        else
+            if v_lt[v_li] <= 0 then
+                v_ls[v_li] = 9
+            endif
+        endif
+    endif
+}
+
+# ---------------- The AI ----------------
+def assign {
+    # give obstacle v_q's skill to lemming v_li
+    v_ty2 = v_ob_type[v_q]
+    if v_ty2 == 1 then
+        v_ls[v_li] = 4
+        v_lb[v_li] = 14
+        v_ltgt[v_li] = 0
+    endif
+    if v_ty2 == 2 then
+        v_ls[v_li] = 5
+        v_lb[v_li] = v_bricks
+        v_ltgt[v_li] = v_ob_far[v_q]
+        v_ob_bx[v_q] = v_lx[v_li]
+    endif
+    if v_ty2 == 3 then
+        v_ls[v_li] = 3
+    endif
+    if v_ty2 == 4 then
+        v_lu[v_li] = 1
+    endif
+    v_lt[v_li] = 0
+    v_lsel[v_li] = 12
+    if v_ty2 != 4 then
+        v_ob_state[v_q] = 1
+        v_ob_lem[v_q] = v_li
+    endif
+}
+
+def ai_step {
+    # ---- falling lemmings: open an umbrella before a deadly landing ----
+    for v_li in (0, v_nl - 1, 1)
+        if v_ls[v_li] == 2 and v_lu[v_li] == 0 then
+            if v_lpend[v_li] == 0 and v_lf[v_li] >= 3 then
+                # how far is the ground?
+                v_gx = v_lx[v_li]
+                v_dist = 0
+                v_hit = 0
+                for v_gy in (v_ly[v_li] + 1, 63, 1)
+                    if v_hit == 0 then
+                        call get_px
+                        if v_gv != 0 then
+                            v_hit = 1
+                        else
+                            v_dist = v_dist + 1
+                        endif
+                    endif
+                endfor v_gy
+                if v_lf[v_li] + v_dist > v_splat then
+                    call rand
+                    if v_rnd < v_miss then
+                        v_lpend[v_li] = -1
+                    else
+                        call rand
+                        v_lpend[v_li] = 1 + floor(v_react * (0.5 + v_rnd))
+                    endif
+                else
+                    v_lpend[v_li] = -1
+                endif
+            endif
+            if v_lpend[v_li] > 0 then
+                v_lpend[v_li] = v_lpend[v_li] - 1
+                if v_lpend[v_li] == 0 then
+                    v_lu[v_li] = 1
+                    v_lua[v_li] = 0
+                    v_lsel[v_li] = 12
+                    v_lpend[v_li] = -1
+                endif
+            endif
+        endif
+    endfor v_li
+    # ---- bridges going up: hold the crowd back with a blocker ----
+    for v_q in (0, v_nob - 1, 1)
+        if v_ob_type[v_q] == 2 then
+            v_d2 = v_ob_dir[v_q]
+            if v_ob_state[v_q] == 1 and v_ob_blk[v_q] == -1 then
+                if v_ob_btm[v_q] < 0 then
+                    for v_li in (0, v_nl - 1, 1)
+                        if v_ob_btm[v_q] < 0 and v_ls[v_li] == 1 and v_ld[v_li] == v_d2 and abs(v_ly[v_li] - v_ob_y[v_q]) <= 2 then
+                            v_gap = (v_ob_bx[v_q] - v_lx[v_li]) * v_d2
+                            if v_gap >= 3 and v_gap <= 24 then
+                                v_ob_bl[v_q] = v_li
+                                call rand
+                                v_ob_btm[v_q] = floor(v_react * (0.25 + 0.5 * v_rnd))
+                            endif
+                        endif
+                    endfor v_li
+                else
+                    v_ob_btm[v_q] = v_ob_btm[v_q] - 1
+                    if v_ob_btm[v_q] < 0 then
+                        v_li = v_ob_bl[v_q]
+                        v_gap = (v_ob_bx[v_q] - v_lx[v_li]) * v_d2
+                        if v_ls[v_li] == 1 and v_gap >= 1 and v_gap <= 22 then
+                            v_ls[v_li] = 6
+                            v_lt[v_li] = 0
+                            v_lsel[v_li] = 12
+                            v_ob_blk[v_q] = v_li
+                        endif
+                    endif
+                endif
+            endif
+            if v_ob_state[v_q] == 2 and v_ob_blk[v_q] >= 0 then
+                # the bridge is done: release the blocker, or blow it up
+                v_li = v_ob_blk[v_q]
+                if v_ls[v_li] == 6 then
+                    call rand
+                    if v_rnd < v_bomb_chance then
+                        v_lbomb[v_li] = 90
+                        v_lsel[v_li] = 12
+                    else
+                        v_ls[v_li] = 1
+                        v_lt[v_li] = 0
+                        v_lsel[v_li] = 12
+                    endif
+                endif
+                v_ob_blk[v_q] = -2
+            endif
+        endif
+    endfor v_q
+    for v_q in (0, v_nob - 1, 1)
+        if v_ob_state[v_q] == 1 then
+            v_li = v_ob_lem[v_q]
+            v_want = 4
+            if v_ob_type[v_q] == 2 then
+                v_want = 5
+            endif
+            if v_ob_type[v_q] == 3 then
+                v_want = 3
+            endif
+            if v_ls[v_li] != v_want then
+                v_ob_state[v_q] = 0
+                v_ob_lem[v_q] = -1
+                v_ob_tmr[v_q] = -1
+                # a blocker holding the crowd for this bridge must step aside,
+                # or nobody can reach the trough to take over
+                if v_ob_type[v_q] == 2 and v_ob_blk[v_q] >= 0 then
+                    if v_ls[v_ob_blk[v_q]] == 6 then
+                        v_ls[v_ob_blk[v_q]] = 1
+                        v_lt[v_ob_blk[v_q]] = 0
+                    endif
+                    v_ob_blk[v_q] = -1
+                    v_ob_btm[v_q] = -1
+                endif
+            endif
+        endif
+        if v_ob_state[v_q] == 0 then
+            if v_ob_tmr[v_q] >= 0 then
+                # reacting: is the chosen lemming still a fit?
+                v_ob_tmr[v_q] = v_ob_tmr[v_q] - 1
+                if v_ob_tmr[v_q] < 0 then
+                    v_li = v_ob_lem[v_q]
+                    v_fit = 0
+                    if v_ls[v_li] == 1 and (v_ob_dir[v_q] == 0 or v_ld[v_li] == v_ob_dir[v_q]) and abs(v_ly[v_li] - v_ob_y[v_q]) <= 2 then
+                        if v_lx[v_li] >= v_ob_x1[v_q] - 2 and v_lx[v_li] <= v_ob_x2[v_q] + 2 then
+                            v_fit = 1
+                        endif
+                    endif
+                    if v_ob_type[v_q] == 4 and v_ls[v_li] == 1 and v_lu[v_li] == 0 then
+                        v_fit = 1
+                    endif
+                    if v_fit == 1 then
+                        call assign
+                    else
+                        v_ob_lem[v_q] = -1
+                    endif
+                endif
+            else
+                # look for a walker in the trigger zone
+                for v_li in (0, v_nl - 1, 1)
+                    if v_ob_tmr[v_q] < 0 and v_ls[v_li] == 1 and (v_ob_dir[v_q] == 0 or v_ld[v_li] == v_ob_dir[v_q]) and abs(v_ly[v_li] - v_ob_y[v_q]) <= 2 then
+                        if v_lx[v_li] >= v_ob_x1[v_q] and v_lx[v_li] <= v_ob_x2[v_q] then
+                            if v_ob_type[v_q] != 4 or v_lu[v_li] == 0 then
+                                v_ob_lem[v_q] = v_li
+                                call rand
+                                v_ob_tmr[v_q] = floor(v_react * (0.5 + v_rnd))
+                            endif
+                        endif
+                    endif
+                endfor v_li
+            endif
+        endif
+    endfor v_q
+}
+
+# ---------------- Drawing lemmings and effects ----------------
+def draw_lems {
+    set_layer(5)
+    clear_layer(5)
+    # liquid shimmer
+    for v_q in (0, v_nhz - 1, 1)
+        v_hx = v_hzx[v_q]
+        v_hy = v_hzy[v_q]
+        v_hb = 45 + 30 * sin(v_hx * 0.9 + v_frame * 0.25 + v_hy)
+        if v_th_liq[v_theme] == 0 then
+            mplot(v_hx, v_hy, 3 + 5 * ((v_hx + floor(v_frame / 6)) % 2), v_hb)
+        else
+            mplot(v_hx, v_hy, 60 + 4 * ((v_hx + floor(v_frame / 6)) % 2), v_hb)
+        endif
+    endfor v_q
+    # exit flames
+    v_fb = 60 + 35 * sin(v_frame * 0.7)
+    mplot(v_exit_x - 3, v_exit_y - 9, 10, v_fb)
+    mplot(v_exit_x + 3, v_exit_y - 9, 10, 120 - v_fb)
+    draw_rectangle(v_exit_x - 2, v_exit_y - 7, 5, 8, 72, 18, true)
+    for v_li in (0, v_nl - 1, 1)
+        v_st = v_ls[v_li]
+        v_x = v_lx[v_li]
+        v_y = v_ly[v_li]
+        v_d = v_ld[v_li]
+        if v_st >= 1 and v_st <= 6 then
+            mplot(v_x, v_y - 2, 30, 90)
+            mplot(v_x, v_y - 1, 64, 90)
+            if v_st == 6 then
+                mplot(v_x - 1, v_y - 1, peach, 70)
+                mplot(v_x + 1, v_y - 1, peach, 70)
+                if v_lbomb[v_li] > 0 then
+                    v_num = floor((v_lbomb[v_li] - 1) / 30) + 1
+                    v_nx0 = v_x + 1
+                    v_ny0 = v_y - 9
+                    v_nh = 12
+                    call draw_number
+                endif
+            else
+                mplot(v_x + v_d, v_y - 1, peach, 70)
+            endif
+            v_leg = v_x
+            if v_st == 1 and (floor(v_frame / v_walk_every) % 2) == 0 then
+                v_leg = v_x - v_d
+            endif
+            mplot(v_leg, v_y, 64, 80)
+            if v_st == 2 and v_lu[v_li] == 1 then
+                # umbrella pops open: stick, then half, then a full dome
+                v_ua = v_lua[v_li]
+                mplot(v_x, v_y - 3, white, 60)
+                if v_ua < 3 then
+                    mplot(v_x, v_y - 4, 92, 90)
+                endif
+                if v_ua >= 3 and v_ua < 6 then
+                    draw_line(v_x - 1, v_y - 4, v_x + 1, v_y - 4, 92, 90)
+                endif
+                if v_ua >= 6 then
+                    draw_line(v_x - 1, v_y - 5, v_x + 1, v_y - 5, 92, 95)
+                    mplot(v_x - 2, v_y - 4, 92, 80)
+                    mplot(v_x + 2, v_y - 4, 92, 80)
+                    mplot(v_x, v_y - 5, white, 70)
+                endif
+            endif
+            if v_st == 3 then
+                mplot(v_x - 1 + (v_frame % 3), v_y + 1, 10, 80)
+            endif
+            if v_lsel[v_li] > 0 then
+                draw_rectangle(v_x - 2, v_y - 4, 5, 6, white, 40 + 5 * v_lsel[v_li], false)
+            endif
+        endif
+        if v_st == 7 then
+            v_r = floor((18 - v_lt[v_li]) / 4)
+            if v_lk[v_li] == 3 then
+                # bomber: a quick ring of fire
+                v_rr = 1 + floor((18 - v_lt[v_li]) / 3)
+                draw_circle(v_x, v_y - 1, v_rr, 12, max(95 - v_rr * 12, 10), false)
+                mplot(v_x, v_y - 1, white, 90)
+            endif
+            if v_lk[v_li] == 1 then
+                mplot(v_x, v_y - v_r - 1, 58, 80)
+                mplot(v_x + 1, v_y - v_r - 3, 58, 60)
+            endif
+            if v_lk[v_li] == 0 or v_lk[v_li] == 2 then
+                mplot(v_x - v_r, v_y, 0, 90)
+                mplot(v_x + v_r, v_y, 0, 90)
+                mplot(v_x, v_y - v_r, 8, 90)
+                mplot(v_x - v_r, v_y - v_r, 12, 70)
+                mplot(v_x + v_r, v_y - v_r, 12, 70)
+            endif
+        endif
+        if v_st == 8 then
+            mplot(v_x, v_y - 2 - floor(v_lt[v_li] / 3), 30, 95)
+            mplot(v_x, v_y - 1 - floor(v_lt[v_li] / 3), 64, 80)
+        endif
+    endfor v_li
+}
+
+# hazard pixel list (for the shimmer)
+v_nhz = 0
+create_array(v_hzx, 400)
+create_array(v_hzy, 400)
+def collect_hazards {
+    v_nhz = 0
+    for v_i in (0, 4095, 1)
+        if v_ter[v_i] == 2 and v_nhz < 400 then
+            v_hzx[v_nhz] = v_i % 64
+            v_hzy[v_nhz] = floor(v_i / 64)
+            v_nhz = v_nhz + 1
+        endif
+    endfor v_i
+}
+
+# number v_num drawn centred at (v_nx0, v_ny0) with hue v_nh
+def draw_number {
+    v_n1 = floor(v_num / 10)
+    v_n2 = v_num % 10
+    v_digs = 1
+    if v_n1 > 0 then
+        v_digs = 2
+    endif
+    v_px0 = v_nx0 - 2 * v_digs + 1
+    for v_dq in (1, v_digs, 1)
+        v_dv = v_n2
+        if v_digs == 2 and v_dq == 1 then
+            v_dv = v_n1
+        endif
+        for v_gk in (0, 14, 1)
+            if v_glyph[v_dv * 15 + v_gk] == 1 then
+                mplot(v_px0 + (v_gk % 3), v_ny0 + floor(v_gk / 3), v_nh, 95)
+            endif
+        endfor v_gk
+        v_px0 = v_px0 + 4
+    endfor v_dq
+}
+
+# ---------------- Main ----------------
+v_round = 0
+v_frame = 0
+v_state = 0
+
+while true then
+    if v_state == 0 then
+        # new round
+        v_round = v_round + 1
+        v_old = v_theme
+        call rand
+        v_theme = floor(v_rnd * v_num_theme)
+        if v_theme == v_old then
+            v_theme = (v_theme + 1) % v_num_theme
+        endif
+        call make_level
+        call collect_hazards
+        call lem_reset
+        call rand
+        v_nl = v_min_lems + floor(v_rnd * (v_max_lems - v_min_lems + 1))
+        call rand
+        v_react = v_react_min + floor(v_rnd * (v_react_max - v_react_min + 1))
+        v_spawned = 0
+        v_saved = 0
+        v_dead = 0
+        v_rt = 0
+        v_nuked = 0
+        begin_frame
+            call draw_level
+            set_layer(6)
+            draw_text(32, 22, "ROUND", tiny64_font, 12, white, 90, NORMAL, CENTER)
+            v_num = v_round % 100
+            v_nx0 = 32
+            v_ny0 = 30
+            v_nh = 14
+            call draw_number
+        end_frame
+        v_state = 1
+        v_timer = 0
+    endif
+
+    begin_frame(true)
+    v_frame = v_frame + 1
+    if v_state == 1 then
+        # title card, then the hatch opens
+        v_timer = v_timer + 1
+        if v_timer == 50 then
+            clear_layer(6)
+        endif
+        if v_timer > 60 then
+            v_state = 2
+        endif
+    endif
+    if v_state == 2 then
+        v_rt = v_rt + 1
+        if v_spawned < v_nl and v_rt % v_spawn_every == 0 then
+            v_li = v_spawned
+            v_lx[v_li] = v_hatch_x
+            v_ly[v_li] = v_hatch_y
+            v_ld[v_li] = 1
+            v_ls[v_li] = 2
+            v_lf[v_li] = 0
+            v_spawned = v_spawned + 1
+        endif
+        call ai_step
+        for v_li in (0, v_nl - 1, 1)
+            if v_ls[v_li] >= 1 and v_ls[v_li] <= 8 then
+                call lem_step
+            endif
+        endfor v_li
+        # stalled? nuke it
+        if v_rt > v_round_limit and v_nuked == 0 then
+            v_nuked = 1
+            for v_li in (0, v_nl - 1, 1)
+                if v_ls[v_li] >= 1 and v_ls[v_li] <= 6 then
+                    v_lk[v_li] = 3
+                    call kill
+                endif
+            endfor v_li
+            v_spawned = v_nl
+        endif
+        # round over when everyone is out or gone
+        v_active = 0
+        for v_li in (0, v_nl - 1, 1)
+            if v_ls[v_li] >= 1 and v_ls[v_li] <= 8 then
+                v_active = 1
+            endif
+        endfor v_li
+        if v_spawned >= v_nl and v_active == 0 then
+            v_state = 3
+            v_timer = 0
+        endif
+        call draw_lems
+    endif
+    if v_state == 3 then
+        # result card
+        v_timer = v_timer + 1
+        if v_timer == 1 then
+            set_layer(5)
+            clear_layer(5)
+            set_layer(6)
+            draw_rectangle(10, 16, 44, 26, black, 85, true)
+            draw_rectangle(10, 16, 44, 26, v_th_top[v_theme], 60, false)
+            draw_text(32, 19, "SAVED", tiny64_font, 12, white, 90, NORMAL, CENTER)
+            v_nh = 30
+            if v_saved * 2 < v_nl then
+                v_nh = 2
+            endif
+            v_num = v_saved
+            v_nx0 = 24
+            v_ny0 = 28
+            call draw_number
+            draw_line(31, 33, 33, 27, white, 70)
+            v_num = v_nl
+            v_nx0 = 40
+            v_nh = 60
+            call draw_number
+        endif
+        if v_timer > 110 then
+            v_state = 0
+        endif
+    endif
+    end_frame
+endwhile

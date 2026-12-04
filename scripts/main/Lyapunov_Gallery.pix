@@ -1,0 +1,670 @@
+# Lyapunov Gallery — Markus–Lyapunov fractals of the logistic map
+#
+# Each pixel is a pair of growth rates (a, b). The logistic map
+#     x <- r * x * (1 - x)
+# is run with r switching between a and b in a fixed pattern ("AB",
+# "BBBBBBAAAAAA", ...). The Lyapunov exponent says whether that forced
+# population settles (order, lambda < 0) or goes chaotic (lambda > 0).
+# Order paints as smooth glowing sheets with bright "superstable" seams;
+# chaos is the dark speckled sea between them.
+#
+# No escape-time math, no complex numbers: a different fractal family from
+# the Mandelbrot / Julia / Burning Ship galleries.
+#
+# The field path has no log(), so the exponent is carried as its
+# exponential: g = geometric mean of |r(1 - 2x)| = e^lambda, computed with
+# pow(product, 1/N). g < 1 is order, g > 1 is chaos, g ~ 1 is the border.
+#
+# Scenes (pattern + camera flight) play in a shuffled order. Each scene picks
+# the next look from a shuffled paint playlist:
+#   0 GOLD  1 EMBER  2 ICE  3 CONTOUR (flowing bands)  4 EDGE (only the border glows)
+# Half the flights zoom in, half pull back out; the view rotates gently.
+#
+# value { } cannot loop, so the 48 logistic steps are unrolled
+# (16 warm-up, 32 measured). The per-step A/B choice is a scalar
+# v_sK set from the scene's pattern before each flight.
+
+fps(30)
+throttle(0)
+
+v_half = 32
+v_scene_frames = 420
+v_fade_frames = 24
+v_inv_n = 0.03125
+v_phase = 0
+v_phase_drift = 0.06
+v_fade = 0
+
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = v_half
+v_dummy_y[0] = v_half
+
+# ---------------- Scenes ----------------
+v_num_scenes = 8
+v_max_len = 12
+create_array(v_len, v_num_scenes)
+create_array(v_sa0, v_num_scenes)
+create_array(v_sb0, v_num_scenes)
+create_array(v_sw0, v_num_scenes)
+create_array(v_sa1, v_num_scenes)
+create_array(v_sb1, v_num_scenes)
+create_array(v_sw1, v_num_scenes)
+create_array(v_rot0, v_num_scenes)
+create_array(v_rot1, v_num_scenes)
+create_array(v_bits, v_num_scenes * v_max_len)
+create_array(v_order, v_num_scenes)
+
+# 0 AB
+v_len[0] = 2
+v_bits[0] = 0
+v_bits[1] = 1
+v_sa0[0] = 3.0
+v_sb0[0] = 3.0
+v_sw0[0] = 2.0
+v_sa1[0] = 3.2617
+v_sb1[0] = 3.6133
+v_sw1[0] = 0.4
+v_rot0[0] = 0
+v_rot1[0] = 12
+
+# 1 AABAB
+v_len[1] = 5
+v_bits[12] = 0
+v_bits[13] = 0
+v_bits[14] = 1
+v_bits[15] = 0
+v_bits[16] = 1
+v_sa0[1] = 3.25
+v_sb0[1] = 3.25
+v_sw0[1] = 1.5
+v_sa1[1] = 3.165
+v_sb1[1] = 3.5225
+v_sw1[1] = 0.3
+v_rot0[1] = 0
+v_rot1[1] = -15
+
+# 2 BBBBBBAAAAAA
+v_len[2] = 12
+v_bits[24] = 1
+v_bits[25] = 1
+v_bits[26] = 1
+v_bits[27] = 1
+v_bits[28] = 1
+v_bits[29] = 1
+v_bits[30] = 0
+v_bits[31] = 0
+v_bits[32] = 0
+v_bits[33] = 0
+v_bits[34] = 0
+v_bits[35] = 0
+v_sa0[2] = 3.7
+v_sb0[2] = 2.95
+v_sw0[2] = 0.9
+v_sa1[2] = 3.816
+v_sb1[2] = 3.2541
+v_sw1[2] = 0.12
+v_rot0[2] = 0
+v_rot1[2] = 10
+
+# 3 ABBAB
+v_len[3] = 5
+v_bits[36] = 0
+v_bits[37] = 1
+v_bits[38] = 1
+v_bits[39] = 0
+v_bits[40] = 1
+v_sa0[3] = 3.3
+v_sb0[3] = 3.3
+v_sw0[3] = 1.4
+v_sa1[3] = 3.527
+v_sb1[3] = 3.248
+v_sw1[3] = 0.28
+v_rot0[3] = 0
+v_rot1[3] = -10
+
+# 4 AABB
+v_len[4] = 4
+v_bits[48] = 0
+v_bits[49] = 0
+v_bits[50] = 1
+v_bits[51] = 1
+v_sa0[4] = 3.0
+v_sb0[4] = 3.0
+v_sw0[4] = 2.0
+v_sa1[4] = 3.3867
+v_sb1[4] = 3.5508
+v_sw1[4] = 0.4
+v_rot0[4] = 0
+v_rot1[4] = 15
+
+# 5 BBBAAA
+v_len[5] = 6
+v_bits[60] = 1
+v_bits[61] = 1
+v_bits[62] = 1
+v_bits[63] = 0
+v_bits[64] = 0
+v_bits[65] = 0
+v_sa0[5] = 3.4
+v_sb0[5] = 3.4
+v_sw0[5] = 1.2
+v_sa1[5] = 3.182
+v_sb1[5] = 3.6555
+v_sw1[5] = 0.24
+v_rot0[5] = 0
+v_rot1[5] = -12
+
+# 6 ABAAB
+v_len[6] = 5
+v_bits[72] = 0
+v_bits[73] = 1
+v_bits[74] = 0
+v_bits[75] = 0
+v_bits[76] = 1
+v_sa0[6] = 3.5
+v_sb0[6] = 3.5
+v_sw0[6] = 1.0
+v_sa1[6] = 3.2246
+v_sb1[6] = 3.5254
+v_sw1[6] = 0.2
+v_rot0[6] = 0
+v_rot1[6] = 8
+
+# 7 AAB
+v_len[7] = 3
+v_bits[84] = 0
+v_bits[85] = 0
+v_bits[86] = 1
+v_sa0[7] = 3.2
+v_sb0[7] = 3.2
+v_sw0[7] = 1.6
+v_sa1[7] = 2.8094
+v_sb1[7] = 3.7406
+v_sw1[7] = 0.32
+v_rot0[7] = 0
+v_rot1[7] = -8
+
+# ---------------- Paint presets ----------------
+v_num_pal = 5
+create_array(v_pal_order, v_num_pal)
+create_array(v_mhs0, v_num_pal)
+create_array(v_mhs1, v_num_pal)
+create_array(v_mbs0, v_num_pal)
+create_array(v_mbs1, v_num_pal)
+create_array(v_mhdrift, v_num_pal)
+create_array(v_mbandf, v_num_pal)
+create_array(v_mbandw, v_num_pal)
+create_array(v_mhc, v_num_pal)
+create_array(v_mbc0, v_num_pal)
+create_array(v_mbc1, v_num_pal)
+create_array(v_medge, v_num_pal)
+
+# 0 GOLD
+v_mhs0[0] = 8
+v_mhs1[0] = 15
+v_mbs0[0] = 10
+v_mbs1[0] = 92
+v_mhdrift[0] = 0
+v_mbandf[0] = 9
+v_mbandw[0] = 0.0
+v_mhc[0] = 64
+v_mbc0[0] = 3
+v_mbc1[0] = 16
+v_medge[0] = 0
+
+# 1 EMBER
+v_mhs0[1] = 0
+v_mhs1[1] = 10
+v_mbs0[1] = 10
+v_mbs1[1] = 90
+v_mhdrift[1] = 0
+v_mbandf[1] = 9
+v_mbandw[1] = 0.0
+v_mhc[1] = 76
+v_mbc0[1] = 3
+v_mbc1[1] = 14
+v_medge[1] = 0
+
+# 2 ICE
+v_mhs0[2] = 48
+v_mhs1[2] = 58
+v_mbs0[2] = 8
+v_mbs1[2] = 85
+v_mhdrift[2] = 0
+v_mbandf[2] = 9
+v_mbandw[2] = 0.0
+v_mhc[2] = 84
+v_mbc0[2] = 3
+v_mbc1[2] = 14
+v_medge[2] = 0
+
+# 3 CONTOUR
+v_mhs0[3] = 20
+v_mhs1[3] = 60
+v_mbs0[3] = 14
+v_mbs1[3] = 80
+v_mhdrift[3] = 18
+v_mbandf[3] = 14
+v_mbandw[3] = 0.75
+v_mhc[3] = 70
+v_mbc0[3] = 2
+v_mbc1[3] = 10
+v_medge[3] = 0
+
+# 4 EDGE
+v_mhs0[4] = 30
+v_mhs1[4] = 40
+v_mbs0[4] = 3
+v_mbs1[4] = 8
+v_mhdrift[4] = 0
+v_mbandf[4] = 9
+v_mbandw[4] = 0.0
+v_mhc[4] = 83
+v_mbc0[4] = 1
+v_mbc1[4] = 3
+v_medge[4] = 1
+
+v_hs0 = v_mhs0[0]
+v_hs1 = v_mhs1[0]
+v_bs0 = v_mbs0[0]
+v_bs1 = v_mbs1[0]
+v_hdrift = v_mhdrift[0]
+v_bandf = v_mbandf[0]
+v_bandw = v_mbandw[0]
+v_hc = v_mhc[0]
+v_bc0 = v_mbc0[0]
+v_bc1 = v_mbc1[0]
+v_edge = v_medge[0]
+
+v_s0 = 0
+v_s1 = 0
+v_s2 = 0
+v_s3 = 0
+v_s4 = 0
+v_s5 = 0
+v_s6 = 0
+v_s7 = 0
+v_s8 = 0
+v_s9 = 0
+v_s10 = 0
+v_s11 = 0
+v_s12 = 0
+v_s13 = 0
+v_s14 = 0
+v_s15 = 0
+v_s16 = 0
+v_s17 = 0
+v_s18 = 0
+v_s19 = 0
+v_s20 = 0
+v_s21 = 0
+v_s22 = 0
+v_s23 = 0
+v_s24 = 0
+v_s25 = 0
+v_s26 = 0
+v_s27 = 0
+v_s28 = 0
+v_s29 = 0
+v_s30 = 0
+v_s31 = 0
+v_s32 = 0
+v_s33 = 0
+v_s34 = 0
+v_s35 = 0
+v_s36 = 0
+v_s37 = 0
+v_s38 = 0
+v_s39 = 0
+v_s40 = 0
+v_s41 = 0
+v_s42 = 0
+v_s43 = 0
+v_s44 = 0
+v_s45 = 0
+v_s46 = 0
+v_s47 = 0
+
+v_scene = -1
+v_last_scene = -1
+v_last_pal = -1
+v_pal_slot = 0
+v_dir = 1
+
+# camera (live)
+v_ca = 3
+v_cb = 3
+v_cw = 2
+v_cos = 1
+v_sin = 0
+
+def shuffle_scenes {
+    for v_i in (0, v_num_scenes - 1, 1)
+        v_order[v_i] = v_i
+    endfor v_i
+    v_tries = 0
+    v_again = 1
+    while v_again == 1 then
+        for v_i in (v_num_scenes - 1, 1, -1)
+            v_j = random(0, v_i, 0)
+            v_tmp = v_order[v_i]
+            v_order[v_i] = v_order[v_j]
+            v_order[v_j] = v_tmp
+        endfor v_i
+        v_tries = v_tries + 1
+        v_again = 0
+        if v_order[0] == v_last_scene and v_tries < 12 then
+            v_again = 1
+        endif
+    endwhile
+}
+
+def shuffle_palettes {
+    for v_i in (0, v_num_pal - 1, 1)
+        v_pal_order[v_i] = v_i
+    endfor v_i
+    v_tries = 0
+    v_again = 1
+    while v_again == 1 then
+        for v_i in (v_num_pal - 1, 1, -1)
+            v_j = random(0, v_i, 0)
+            v_tmp = v_pal_order[v_i]
+            v_pal_order[v_i] = v_pal_order[v_j]
+            v_pal_order[v_j] = v_tmp
+        endfor v_i
+        v_tries = v_tries + 1
+        v_again = 0
+        if v_pal_order[0] == v_last_pal and v_tries < 12 then
+            v_again = 1
+        endif
+    endwhile
+    v_pal_slot = 0
+}
+
+def next_palette {
+    if v_pal_slot >= v_num_pal then
+        call shuffle_palettes
+    endif
+    v_pal = v_pal_order[v_pal_slot]
+    v_pal_slot = v_pal_slot + 1
+    v_last_pal = v_pal
+    v_hs0 = v_mhs0[v_pal]
+    v_hs1 = v_mhs1[v_pal]
+    v_bs0 = v_mbs0[v_pal]
+    v_bs1 = v_mbs1[v_pal]
+    v_hdrift = v_mhdrift[v_pal]
+    v_bandf = v_mbandf[v_pal]
+    v_bandw = v_mbandw[v_pal]
+    v_hc = v_mhc[v_pal]
+    v_bc0 = v_mbc0[v_pal]
+    v_bc1 = v_mbc1[v_pal]
+    v_edge = v_medge[v_pal]
+    # small random hue twist so repeats don't look identical
+    v_twist = random(-4, 4, 0)
+    v_hs0 = v_hs0 + v_twist
+    v_hs1 = v_hs1 + v_twist
+}
+
+# Load the A/B pattern for v_scene into the unrolled step scalars
+def load_pattern {
+    v_base = v_scene * v_max_len
+    v_l = v_len[v_scene]
+    v_s0 = v_bits[v_base + 0 % v_l]
+    v_s1 = v_bits[v_base + 1 % v_l]
+    v_s2 = v_bits[v_base + 2 % v_l]
+    v_s3 = v_bits[v_base + 3 % v_l]
+    v_s4 = v_bits[v_base + 4 % v_l]
+    v_s5 = v_bits[v_base + 5 % v_l]
+    v_s6 = v_bits[v_base + 6 % v_l]
+    v_s7 = v_bits[v_base + 7 % v_l]
+    v_s8 = v_bits[v_base + 8 % v_l]
+    v_s9 = v_bits[v_base + 9 % v_l]
+    v_s10 = v_bits[v_base + 10 % v_l]
+    v_s11 = v_bits[v_base + 11 % v_l]
+    v_s12 = v_bits[v_base + 12 % v_l]
+    v_s13 = v_bits[v_base + 13 % v_l]
+    v_s14 = v_bits[v_base + 14 % v_l]
+    v_s15 = v_bits[v_base + 15 % v_l]
+    v_s16 = v_bits[v_base + 16 % v_l]
+    v_s17 = v_bits[v_base + 17 % v_l]
+    v_s18 = v_bits[v_base + 18 % v_l]
+    v_s19 = v_bits[v_base + 19 % v_l]
+    v_s20 = v_bits[v_base + 20 % v_l]
+    v_s21 = v_bits[v_base + 21 % v_l]
+    v_s22 = v_bits[v_base + 22 % v_l]
+    v_s23 = v_bits[v_base + 23 % v_l]
+    v_s24 = v_bits[v_base + 24 % v_l]
+    v_s25 = v_bits[v_base + 25 % v_l]
+    v_s26 = v_bits[v_base + 26 % v_l]
+    v_s27 = v_bits[v_base + 27 % v_l]
+    v_s28 = v_bits[v_base + 28 % v_l]
+    v_s29 = v_bits[v_base + 29 % v_l]
+    v_s30 = v_bits[v_base + 30 % v_l]
+    v_s31 = v_bits[v_base + 31 % v_l]
+    v_s32 = v_bits[v_base + 32 % v_l]
+    v_s33 = v_bits[v_base + 33 % v_l]
+    v_s34 = v_bits[v_base + 34 % v_l]
+    v_s35 = v_bits[v_base + 35 % v_l]
+    v_s36 = v_bits[v_base + 36 % v_l]
+    v_s37 = v_bits[v_base + 37 % v_l]
+    v_s38 = v_bits[v_base + 38 % v_l]
+    v_s39 = v_bits[v_base + 39 % v_l]
+    v_s40 = v_bits[v_base + 40 % v_l]
+    v_s41 = v_bits[v_base + 41 % v_l]
+    v_s42 = v_bits[v_base + 42 % v_l]
+    v_s43 = v_bits[v_base + 43 % v_l]
+    v_s44 = v_bits[v_base + 44 % v_l]
+    v_s45 = v_bits[v_base + 45 % v_l]
+    v_s46 = v_bits[v_base + 46 % v_l]
+    v_s47 = v_bits[v_base + 47 % v_l]
+}
+
+def start_scene {
+    call load_pattern
+    call next_palette
+    v_dir = 1
+    if random(0, 1, 0) == 1 then
+        v_dir = -1
+    endif
+    v_flip = random(0, 1, 0)
+}
+
+def update_camera {
+    v_u = v_f / v_scene_frames
+    v_u = v_u * v_u * (3 - 2 * v_u)
+    if v_dir == -1 then
+        v_u = 1 - v_u
+    endif
+    v_ca = v_sa0[v_scene] + (v_sa1[v_scene] - v_sa0[v_scene]) * v_u
+    v_cb = v_sb0[v_scene] + (v_sb1[v_scene] - v_sb0[v_scene]) * v_u
+    # zoom geometrically so the flight feels steady
+    v_cw = v_sw0[v_scene] * exp(log(v_sw1[v_scene] / v_sw0[v_scene]) * v_u)
+    v_ang = radians(v_rot0[v_scene] + (v_rot1[v_scene] - v_rot0[v_scene]) * v_u)
+    v_cos = cos(v_ang) * v_cw / 64
+    v_sin = sin(v_ang) * v_cw / 64
+    v_fade = min(min(v_f / v_fade_frames, (v_scene_frames - v_f) / v_fade_frames), 1)
+    v_phase = v_phase + v_phase_drift
+}
+
+field_program lyapunov {
+    size 64
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_px = grid_x - v_half
+        v_py = v_half - grid_y
+        v_a = v_ca + v_px * v_cos - v_py * v_sin
+        v_b = v_cb + v_px * v_sin + v_py * v_cos
+        v_d = v_b - v_a
+        v_x = 0.5
+        v_p = 1
+        v_r = v_a + v_d * v_s0
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s1
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s2
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s3
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s4
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s5
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s6
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s7
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s8
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s9
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s10
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s11
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s12
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s13
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s14
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s15
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s16
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s17
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s18
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s19
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s20
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s21
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s22
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s23
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s24
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s25
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s26
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s27
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s28
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s29
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s30
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s31
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s32
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s33
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s34
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s35
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s36
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s37
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s38
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s39
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s40
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s41
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s42
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s43
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s44
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s45
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s46
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_r = v_a + v_d * v_s47
+        v_p = v_p * abs(v_r * (1 - 2 * v_x))
+        v_x = v_r * v_x * (1 - v_x)
+        v_g = pow(v_p, v_inv_n)
+
+        v_stable = v_g < 1
+        v_t = clamp(1 - v_g, 0, 1)
+        v_c = clamp(v_g - 1, 0, 1)
+        v_band = abs(sin(v_g * v_bandf + v_phase))
+        v_hue_s = v_hs0 + (v_hs1 - v_hs0) * v_t + v_hdrift * v_band
+        v_bri_s = (v_bs0 + (v_bs1 - v_bs0) * pow(v_t, 0.6)) * (1 - v_bandw + v_bandw * v_band)
+        v_bri_c = v_bc0 + v_bc1 * v_c
+        v_e = clamp(1 - (1 - v_g) * 9, 0, 1) * v_stable
+        v_e = v_e * v_e
+        v_hue = where(v_stable, v_hue_s, v_hc)
+        v_hue = v_hue - floor(v_hue / 100) * 100
+        v_bri = where(v_stable, v_bri_s, v_bri_c)
+        v_bri = (v_bri + 90 * v_e * v_edge) * v_fade
+        v_out = where(v_bri >= 1, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 1, 99), -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+# ---------------- Main loop ----------------
+call shuffle_palettes
+
+while true then
+    call shuffle_scenes
+    for v_slot in (0, v_num_scenes - 1, 1)
+        v_scene = v_order[v_slot]
+        call start_scene
+        for v_f in (0, v_scene_frames, 1)
+            call update_camera
+            begin_frame
+                field_render(lyapunov)
+            end_frame
+        endfor v_f
+        v_last_scene = v_scene
+    endfor v_slot
+endwhile

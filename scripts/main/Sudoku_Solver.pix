@@ -1,0 +1,777 @@
+# Sudoku Solver — watch a computer solve sudoku, one deduction at a time
+#
+# A fresh puzzle every round: a random valid grid (digits, rows, columns,
+# bands and stacks shuffled), then 24–34 clues kept at random. Fewer clues
+# means more guessing, so some rounds are quick and some are a fight.
+#
+# The 64 x 64 panel fits the board exactly: nine 6-pixel cells and ten
+# 1-pixel lines per side. Empty cells show their remaining candidates as
+# tiny pencil-mark dots (a 3 x 3 pattern, one dot per digit).
+#
+# How it solves, in order of preference:
+#   NAKED SINGLE   — a cell with only one candidate left          (flash)
+#   HIDDEN SINGLE  — a digit with only one place left in a row,
+#                    column or box: that unit lights up            (flash)
+#   GUESS          — stuck: pick the cell with fewest candidates
+#                    and try one (orange); later deductions are
+#                    tentative (dimmer) until the guess pans out
+#   CONTRADICTION  — a cell runs out of candidates (red): rewind
+#                    to the guess, rule that digit out, carry on
+# When the board is full, a rainbow wave rolls across it, the digits
+# dissolve, and the next puzzle pops in.
+#
+# Colours change every round; seeded from the clock, so every run is a new
+# set of puzzles.
+
+fps(30)
+throttle(0)
+
+# ================= SETTINGS =================
+# Thinking time between moves, in frames at 30 fps (30 = one second).
+# Each kind of move waits a different number of frames; v_think scales them
+# all: 1 = default pace, 2 = twice as slow, 0.5 = twice as fast.
+v_think = 3
+v_wait_naked = 5       # after a cell with one candidate left is filled
+v_wait_hidden = 8      # after a digit with one place left in a row/col/box
+v_wait_guess = 20      # after a guess (orange)
+v_wait_rewind = 16     # after rewinding to the last guess
+v_wait_contra = 20     # after a contradiction is spotted (red)
+# =============================================
+
+v_M = 1048576
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+# ---------------- Tables ----------------
+create_array(v_unit, 243)     # 27 units x 9 cells: rows 0-8, cols 9-17, boxes 18-26
+create_array(v_cu, 243)       # cell -> its 3 units
+for v_r in (0, 8, 1)
+    for v_c in (0, 8, 1)
+        v_i = v_r * 9 + v_c
+        v_b = floor(v_r / 3) * 3 + floor(v_c / 3)
+        v_bi = (v_r % 3) * 3 + (v_c % 3)
+        v_unit[v_r * 9 + v_c] = v_i
+        v_unit[(9 + v_c) * 9 + v_r] = v_i
+        v_unit[(18 + v_b) * 9 + v_bi] = v_i
+        v_cu[v_i * 3] = v_r
+        v_cu[v_i * 3 + 1] = 9 + v_c
+        v_cu[v_i * 3 + 2] = 18 + v_b
+    endfor v_c
+endfor v_r
+
+# 3 x 5 digit glyphs (from tiny64_font)
+create_array(v_glyph, 150)
+v_glyph[17] = 1
+v_glyph[19] = 1
+v_glyph[20] = 1
+v_glyph[23] = 1
+v_glyph[26] = 1
+v_glyph[29] = 1
+v_glyph[30] = 1
+v_glyph[31] = 1
+v_glyph[35] = 1
+v_glyph[37] = 1
+v_glyph[39] = 1
+v_glyph[42] = 1
+v_glyph[43] = 1
+v_glyph[44] = 1
+v_glyph[45] = 1
+v_glyph[46] = 1
+v_glyph[50] = 1
+v_glyph[51] = 1
+v_glyph[52] = 1
+v_glyph[56] = 1
+v_glyph[57] = 1
+v_glyph[58] = 1
+v_glyph[60] = 1
+v_glyph[62] = 1
+v_glyph[63] = 1
+v_glyph[65] = 1
+v_glyph[66] = 1
+v_glyph[67] = 1
+v_glyph[68] = 1
+v_glyph[71] = 1
+v_glyph[74] = 1
+v_glyph[75] = 1
+v_glyph[76] = 1
+v_glyph[77] = 1
+v_glyph[78] = 1
+v_glyph[81] = 1
+v_glyph[82] = 1
+v_glyph[86] = 1
+v_glyph[87] = 1
+v_glyph[88] = 1
+v_glyph[91] = 1
+v_glyph[92] = 1
+v_glyph[93] = 1
+v_glyph[96] = 1
+v_glyph[97] = 1
+v_glyph[99] = 1
+v_glyph[101] = 1
+v_glyph[103] = 1
+v_glyph[104] = 1
+v_glyph[105] = 1
+v_glyph[106] = 1
+v_glyph[107] = 1
+v_glyph[110] = 1
+v_glyph[112] = 1
+v_glyph[115] = 1
+v_glyph[118] = 1
+v_glyph[121] = 1
+v_glyph[122] = 1
+v_glyph[123] = 1
+v_glyph[125] = 1
+v_glyph[127] = 1
+v_glyph[129] = 1
+v_glyph[131] = 1
+v_glyph[133] = 1
+v_glyph[134] = 1
+v_glyph[136] = 1
+v_glyph[137] = 1
+v_glyph[138] = 1
+v_glyph[140] = 1
+v_glyph[142] = 1
+v_glyph[143] = 1
+v_glyph[146] = 1
+v_glyph[148] = 1
+
+# ---------------- Board state ----------------
+create_array(v_board, 81)
+create_array(v_kind, 81)      # 0 empty, 1 given, 2 naked single, 3 hidden single, 4 guess, 5 tentative
+create_array(v_cand, 729)
+create_array(v_cnt, 81)
+create_array(v_dirty, 81)
+create_array(v_sol, 81)
+create_array(v_order, 81)
+create_array(v_perm, 9)
+create_array(v_rmap, 9)
+create_array(v_cmap, 9)
+create_array(v_tmp9, 9)
+
+# guess stack (snapshots)
+v_maxd = 40
+create_array(v_sboard, 3240)
+create_array(v_skind, 3240)
+create_array(v_scand, 29160)
+create_array(v_scnt, 3240)
+create_array(v_sgc, 40)
+create_array(v_sgd, 40)
+create_array(v_splaced, 40)
+v_depth = 0
+v_placed = 0
+v_contra = 0
+v_contra_cell = -1
+
+# ---------------- Looks (new theme each round) ----------------
+v_num_theme = 6
+create_array(v_th_n, 6)
+create_array(v_th_h, 6)
+create_array(v_th_g, 6)
+create_array(v_th_p, 6)
+v_th_n[0] = 50
+v_th_h[0] = 30
+v_th_g[0] = 64
+v_th_p[0] = 60
+v_th_n[1] = 58
+v_th_h[1] = 84
+v_th_g[1] = 72
+v_th_p[1] = 66
+v_th_n[2] = 26
+v_th_h[2] = 50
+v_th_g[2] = 40
+v_th_p[2] = 34
+v_th_n[3] = 75
+v_th_h[3] = 92
+v_th_g[3] = 80
+v_th_p[3] = 72
+v_th_n[4] = 14
+v_th_h[4] = 40
+v_th_g[4] = 8
+v_th_p[4] = 4
+v_th_n[5] = 44
+v_th_h[5] = 66
+v_th_g[5] = 56
+v_th_p[5] = 52
+v_hn = 50
+v_hh = 30
+v_hg = 64
+v_hp = 60
+v_theme = -1
+
+def pick_theme {
+    v_old = v_theme
+    call rand
+    v_theme = floor(v_rnd * v_num_theme)
+    if v_theme == v_old then
+        v_theme = (v_theme + 1) % v_num_theme
+    endif
+    v_hn = v_th_n[v_theme]
+    v_hh = v_th_h[v_theme]
+    v_hg = v_th_g[v_theme]
+    v_hp = v_th_p[v_theme]
+}
+
+# ---------------- Puzzle generation ----------------
+def shuffle9 {
+    for v_i in (0, 8, 1)
+        v_tmp9[v_i] = v_i
+    endfor v_i
+    for v_i in (8, 1, -1)
+        call rand
+        v_j = floor(v_rnd * (v_i + 1))
+        v_t = v_tmp9[v_i]
+        v_tmp9[v_i] = v_tmp9[v_j]
+        v_tmp9[v_j] = v_t
+    endfor v_i
+}
+
+# a line map that keeps bands together: shuffle the 3 bands, and rows inside each
+def band_map {
+    call rand
+    v_b0 = floor(v_rnd * 3)
+    call rand
+    v_b1 = (v_b0 + 1 + floor(v_rnd * 2)) % 3
+    v_b2 = 3 - v_b0 - v_b1
+    for v_bb in (0, 2, 1)
+        v_band = v_b0
+        if v_bb == 1 then
+            v_band = v_b1
+        endif
+        if v_bb == 2 then
+            v_band = v_b2
+        endif
+        call rand
+        v_r0 = floor(v_rnd * 3)
+        call rand
+        v_r1 = (v_r0 + 1 + floor(v_rnd * 2)) % 3
+        v_r2 = 3 - v_r0 - v_r1
+        v_tmp9[v_bb * 3] = v_band * 3 + v_r0
+        v_tmp9[v_bb * 3 + 1] = v_band * 3 + v_r1
+        v_tmp9[v_bb * 3 + 2] = v_band * 3 + v_r2
+    endfor v_bb
+}
+
+def make_puzzle {
+    call shuffle9
+    for v_i in (0, 8, 1)
+        v_perm[v_i] = v_tmp9[v_i] + 1
+    endfor v_i
+    call band_map
+    for v_i in (0, 8, 1)
+        v_rmap[v_i] = v_tmp9[v_i]
+    endfor v_i
+    call band_map
+    for v_i in (0, 8, 1)
+        v_cmap[v_i] = v_tmp9[v_i]
+    endfor v_i
+    call rand
+    v_transpose = floor(v_rnd * 2)
+    for v_r in (0, 8, 1)
+        for v_c in (0, 8, 1)
+            v_rr = v_rmap[v_r]
+            v_cc = v_cmap[v_c]
+            if v_transpose == 1 then
+                v_t = v_rr
+                v_rr = v_cc
+                v_cc = v_t
+            endif
+            v_base = (v_rr * 3 + floor(v_rr / 3) + v_cc) % 9
+            v_sol[v_r * 9 + v_c] = v_perm[v_base]
+        endfor v_c
+    endfor v_r
+    # random order of cells; the first v_clues become givens
+    for v_i in (0, 80, 1)
+        v_order[v_i] = v_i
+    endfor v_i
+    for v_i in (80, 1, -1)
+        call rand
+        v_j = floor(v_rnd * (v_i + 1))
+        v_t = v_order[v_i]
+        v_order[v_i] = v_order[v_j]
+        v_order[v_j] = v_t
+    endfor v_i
+    call rand
+    v_clues = 24 + floor(11 * v_rnd)
+    for v_i in (0, 80, 1)
+        v_board[v_i] = 0
+        v_kind[v_i] = 0
+        v_cnt[v_i] = 9
+        v_dirty[v_i] = 1
+        for v_k in (0, 8, 1)
+            v_cand[v_i * 9 + v_k] = 1
+        endfor v_k
+    endfor v_i
+    v_depth = 0
+    v_placed = 0
+    v_contra = 0
+}
+
+# ---------------- Solver ----------------
+# place digit v_pd (1-9) in cell v_pc with kind v_pk; strike it from the peers
+def place {
+    v_board[v_pc] = v_pd
+    v_kind[v_pc] = v_pk
+    for v_k in (0, 8, 1)
+        v_cand[v_pc * 9 + v_k] = 0
+    endfor v_k
+    v_cnt[v_pc] = 0
+    v_dirty[v_pc] = 1
+    v_placed = v_placed + 1
+    for v_u in (0, 2, 1)
+        v_un = v_cu[v_pc * 3 + v_u]
+        for v_m in (0, 8, 1)
+            v_j = v_unit[v_un * 9 + v_m]
+            if v_board[v_j] == 0 and v_cand[v_j * 9 + v_pd - 1] == 1 then
+                v_cand[v_j * 9 + v_pd - 1] = 0
+                v_cnt[v_j] = v_cnt[v_j] - 1
+                v_dirty[v_j] = 1
+                if v_cnt[v_j] == 0 then
+                    v_contra = 1
+                    v_contra_cell = v_j
+                endif
+            endif
+        endfor v_m
+    endfor v_u
+}
+
+def push_state {
+    v_o81 = v_depth * 81
+    v_o729 = v_depth * 729
+    for v_i in (0, 80, 1)
+        v_sboard[v_o81 + v_i] = v_board[v_i]
+        v_skind[v_o81 + v_i] = v_kind[v_i]
+        v_scnt[v_o81 + v_i] = v_cnt[v_i]
+    endfor v_i
+    for v_i in (0, 728, 1)
+        v_scand[v_o729 + v_i] = v_cand[v_i]
+    endfor v_i
+    v_splaced[v_depth] = v_placed
+    v_depth = v_depth + 1
+}
+
+def pop_state {
+    v_depth = v_depth - 1
+    v_o81 = v_depth * 81
+    v_o729 = v_depth * 729
+    for v_i in (0, 80, 1)
+        v_board[v_i] = v_sboard[v_o81 + v_i]
+        v_kind[v_i] = v_skind[v_o81 + v_i]
+        v_cnt[v_i] = v_scnt[v_o81 + v_i]
+        v_dirty[v_i] = 1
+    endfor v_i
+    for v_i in (0, 728, 1)
+        v_cand[v_i] = v_scand[v_o729 + v_i]
+    endfor v_i
+    v_placed = v_splaced[v_depth]
+}
+
+# effects
+v_fl_cell = -1
+v_fl_t = 0
+v_fl_hue = 50
+v_hl_unit = -1
+v_hl_t = 0
+v_red_cell = -1
+v_red_t = 0
+v_wait = 0
+v_tent = 5
+
+# one solver step; sets v_wait (frames until the next)
+def solve_step {
+    v_wait = v_wait_naked * v_think
+    if v_contra == 1 then
+        # rewind to the last guess and rule that digit out
+        if v_depth > 0 then
+            v_gc = v_sgc[v_depth - 1]
+            v_gd = v_sgd[v_depth - 1]
+            call pop_state
+            v_contra = 0
+            if v_cand[v_gc * 9 + v_gd - 1] == 1 then
+                v_cand[v_gc * 9 + v_gd - 1] = 0
+                v_cnt[v_gc] = v_cnt[v_gc] - 1
+            endif
+            v_dirty[v_gc] = 1
+            if v_cnt[v_gc] == 0 then
+                v_contra = 1
+                v_contra_cell = v_gc
+            endif
+            v_red_cell = v_gc
+            v_red_t = 14
+            v_wait = v_wait_rewind * v_think
+        else
+            v_contra = 0
+        endif
+    else
+        v_kp = 2
+        v_kh = 3
+        if v_depth > 0 then
+            v_kp = v_tent
+            v_kh = v_tent
+        endif
+        v_done = 0
+        # 1) naked single (scan from a random start)
+        call rand
+        v_st = floor(v_rnd * 81)
+        for v_q in (0, 80, 1)
+            if v_done == 0 then
+                v_i = (v_st + v_q) % 81
+                if v_board[v_i] == 0 and v_cnt[v_i] == 1 then
+                    for v_k in (0, 8, 1)
+                        if v_cand[v_i * 9 + v_k] == 1 then
+                            v_pd = v_k + 1
+                        endif
+                    endfor v_k
+                    v_pc = v_i
+                    v_pk = v_kp
+                    call place
+                    v_fl_cell = v_pc
+                    v_fl_t = 10
+                    v_fl_hue = v_hn
+                    v_done = 1
+                endif
+            endif
+        endfor v_q
+        # 2) hidden single
+        if v_done == 0 then
+            call rand
+            v_st = floor(v_rnd * 27)
+            for v_q in (0, 26, 1)
+                if v_done == 0 then
+                    v_un = (v_st + v_q) % 27
+                    for v_k in (0, 8, 1)
+                        if v_done == 0 then
+                            v_hits = 0
+                            v_where = -1
+                            for v_m in (0, 8, 1)
+                                v_j = v_unit[v_un * 9 + v_m]
+                                if v_board[v_j] == 0 and v_cand[v_j * 9 + v_k] == 1 then
+                                    v_hits = v_hits + 1
+                                    v_where = v_j
+                                endif
+                            endfor v_m
+                            if v_hits == 1 then
+                                v_pc = v_where
+                                v_pd = v_k + 1
+                                v_pk = v_kh
+                                call place
+                                v_fl_cell = v_pc
+                                v_fl_t = 10
+                                v_fl_hue = v_hh
+                                v_hl_unit = v_un
+                                v_hl_t = 14
+                                v_done = 1
+                                v_wait = v_wait_hidden * v_think
+                            endif
+                        endif
+                    endfor v_k
+                endif
+            endfor v_q
+        endif
+        # 3) guess: the empty cell with the fewest candidates
+        if v_done == 0 then
+            v_best = 10
+            v_bc = -1
+            for v_i in (0, 80, 1)
+                if v_board[v_i] == 0 and v_cnt[v_i] < v_best then
+                    v_best = v_cnt[v_i]
+                    v_bc = v_i
+                endif
+            endfor v_i
+            if v_bc >= 0 and v_depth < v_maxd then
+                # pick one of its candidates at random; more often than not,
+                # one that differs from the grid the puzzle came from (still a
+                # fair guess, but likelier to hit a dead end worth watching)
+                call rand
+                v_pickn = floor(v_rnd * v_cnt[v_bc])
+                v_seen = 0
+                for v_k in (0, 8, 1)
+                    if v_cand[v_bc * 9 + v_k] == 1 then
+                        if v_seen == v_pickn then
+                            v_gd = v_k + 1
+                        endif
+                        v_seen = v_seen + 1
+                    endif
+                endfor v_k
+                call rand
+                if v_rnd < 0.65 and v_gd == v_sol[v_bc] then
+                    for v_k in (0, 8, 1)
+                        if v_cand[v_bc * 9 + v_k] == 1 and v_k + 1 != v_sol[v_bc] then
+                            v_gd = v_k + 1
+                        endif
+                    endfor v_k
+                endif
+                call push_state
+                v_sgc[v_depth - 1] = v_bc
+                v_sgd[v_depth - 1] = v_gd
+                v_pc = v_bc
+                v_pd = v_gd
+                v_pk = 4
+                call place
+                v_fl_cell = v_pc
+                v_fl_t = 16
+                v_fl_hue = 8
+                v_wait = v_wait_guess * v_think
+            endif
+        endif
+        if v_contra == 1 then
+            v_red_cell = v_contra_cell
+            v_red_t = 18
+            v_wait = v_wait_contra * v_think
+        endif
+    endif
+}
+
+# ---------------- Drawing ----------------
+def draw_grid {
+    set_layer(0)
+    for v_i in (0, 9, 1)
+        v_p = v_i * 7
+        if v_i % 3 == 0 then
+            draw_line(v_p, 0, v_p, 63, v_hg, 40)
+            draw_line(0, v_p, 63, v_p, v_hg, 40)
+        endif
+    endfor v_i
+    for v_i in (0, 9, 1)
+        v_p = v_i * 7
+        if v_i % 3 != 0 then
+            draw_line(v_p, 0, v_p, 63, v_hg, 12)
+            draw_line(0, v_p, 63, v_p, v_hg, 12)
+        endif
+    endfor v_i
+}
+
+# draw cell v_dc on the digit layer (layer 5 must be current)
+def draw_cell {
+    v_x0 = 1 + (v_dc % 9) * 7
+    v_y0 = 1 + floor(v_dc / 9) * 7
+    draw_rectangle(v_x0, v_y0, 6, 6, transparent, 100, true)
+    v_dd = v_board[v_dc]
+    if v_dd > 0 then
+        v_kk = v_kind[v_dc]
+        v_gb = v_dd * 15
+        for v_gk in (0, 14, 1)
+            if v_glyph[v_gb + v_gk] == 1 then
+                v_gx = v_x0 + 1 + (v_gk % 3)
+                v_gy = v_y0 + 1 + floor(v_gk / 3)
+                if v_kk == 1 then
+                    mplot(v_gx, v_gy, white, 55)
+                endif
+                if v_kk == 2 then
+                    mplot(v_gx, v_gy, v_hn, 95)
+                endif
+                if v_kk == 3 then
+                    mplot(v_gx, v_gy, v_hh, 95)
+                endif
+                if v_kk == 4 then
+                    mplot(v_gx, v_gy, 8, 100)
+                endif
+                if v_kk == 5 then
+                    mplot(v_gx, v_gy, 12, 45)
+                endif
+                if v_kk == 9 then
+                    mplot(v_gx, v_gy, v_wave_h, 95)
+                endif
+            endif
+        endfor v_gk
+    else
+        if v_show_pencil == 1 then
+            for v_k in (0, 8, 1)
+                if v_cand[v_dc * 9 + v_k] == 1 then
+                    mplot(v_x0 + 1 + 2 * (v_k % 3), v_y0 + 1 + 2 * floor(v_k / 3), v_hp, 38)
+                endif
+            endfor v_k
+        endif
+    endif
+}
+
+def draw_dirty {
+    set_layer(5)
+    for v_dc in (0, 80, 1)
+        if v_dirty[v_dc] == 1 then
+            call draw_cell
+            v_dirty[v_dc] = 0
+        endif
+    endfor v_dc
+}
+
+def unit_rect {
+    # bounding box (on the grid lines) of unit v_hl_unit -> v_ux, v_uy, v_uw, v_uh
+    if v_hl_unit < 9 then
+        v_ux = 0
+        v_uy = v_hl_unit * 7
+        v_uw = 64
+        v_uh = 8
+    endif
+    if v_hl_unit >= 9 and v_hl_unit < 18 then
+        v_ux = (v_hl_unit - 9) * 7
+        v_uy = 0
+        v_uw = 8
+        v_uh = 64
+    endif
+    if v_hl_unit >= 18 then
+        v_bx = (v_hl_unit - 18) % 3
+        v_by = floor((v_hl_unit - 18) / 3)
+        v_ux = v_bx * 21
+        v_uy = v_by * 21
+        v_uw = 22
+        v_uh = 22
+    endif
+}
+
+def draw_fx {
+    set_layer(10)
+    clear_layer(10)
+    if v_hl_t > 0 then
+        call unit_rect
+        draw_rectangle(v_ux, v_uy, v_uw, v_uh, v_hh, 10 + 5 * v_hl_t, false)
+        v_hl_t = v_hl_t - 1
+    endif
+    if v_fl_t > 0 then
+        v_x0 = (v_fl_cell % 9) * 7
+        v_y0 = floor(v_fl_cell / 9) * 7
+        draw_rectangle(v_x0, v_y0, 8, 8, v_fl_hue, 20 + 7 * v_fl_t, false)
+        v_fl_t = v_fl_t - 1
+    endif
+    if v_red_t > 0 then
+        v_x0 = (v_red_cell % 9) * 7
+        v_y0 = floor(v_red_cell / 9) * 7
+        v_rb = 30 + 70 * ((v_red_t % 4) < 2)
+        draw_rectangle(v_x0, v_y0, 8, 8, 0, v_rb, false)
+        draw_rectangle(0, 0, 64, 64, 0, v_red_t * 3, false)
+        v_red_t = v_red_t - 1
+    endif
+}
+
+# ---------------- Main ----------------
+v_state = 0
+v_show_pencil = 0
+v_timer = 0
+v_reveal = 0
+v_wave_h = 0
+v_wave_t = 0
+v_first = 1
+
+while true then
+    if v_state == 0 then
+        # new round
+        call pick_theme
+        call make_puzzle
+        v_show_pencil = 0
+        v_reveal = 0
+        v_timer = 0
+        begin_frame
+            call draw_grid
+        end_frame
+        v_state = 1
+    endif
+
+    begin_frame(true)
+    if v_state == 1 then
+        # givens pop in, two per frame
+        for v_q in (1, 2, 1)
+            if v_reveal < v_clues then
+                v_pc = v_order[v_reveal]
+                v_pd = v_sol[v_pc]
+                v_pk = 1
+                call place
+                v_fl_cell = v_pc
+                v_fl_t = 6
+                v_fl_hue = v_hg
+                v_reveal = v_reveal + 1
+            endif
+        endfor v_q
+        if v_reveal >= v_clues then
+            v_timer = v_timer + 1
+            if v_timer == 15 then
+                # pencil marks appear
+                v_show_pencil = 1
+                for v_i in (0, 80, 1)
+                    v_dirty[v_i] = 1
+                endfor v_i
+            endif
+            if v_timer >= 45 then
+                v_state = 2
+                v_wait = 10
+            endif
+        endif
+    endif
+    if v_state == 2 then
+        v_wait = v_wait - 1
+        if v_wait <= 0 then
+            call solve_step
+        endif
+        if v_placed >= 81 and v_contra == 0 then
+            v_state = 3
+            v_wave_t = 0
+            for v_i in (0, 80, 1)
+                if v_kind[v_i] == 5 then
+                    v_kind[v_i] = 2
+                    v_dirty[v_i] = 1
+                endif
+            endfor v_i
+        endif
+    endif
+    if v_state == 3 then
+        # celebration: a rainbow wave rolls across the board
+        v_wave_t = v_wave_t + 1
+        set_layer(5)
+        v_front = v_wave_t * 0.5
+        for v_dc in (0, 80, 1)
+            v_dg = (v_dc % 9) + floor(v_dc / 9)
+            if abs(v_dg - v_front) < 1.5 or abs(v_dg - (v_front - 12)) < 1.5 then
+                v_kind[v_dc] = 9
+                v_wave_h = (v_dg * 8 + v_wave_t * 2) % 100
+                call draw_cell
+            else
+                if v_kind[v_dc] == 9 then
+                    v_kind[v_dc] = 2
+                    call draw_cell
+                endif
+            endif
+        endfor v_dc
+        if v_wave_t > 80 then
+            v_state = 4
+            v_timer = 0
+        endif
+    endif
+    if v_state == 4 then
+        # hold, then dissolve cell by cell
+        v_timer = v_timer + 1
+        if v_timer > 45 then
+            set_layer(5)
+            for v_q in (1, 3, 1)
+                v_di = v_timer * 3 + v_q - 136
+                if v_di >= 0 and v_di < 81 then
+                    v_dc = v_order[80 - v_di]
+                    v_board[v_dc] = 0
+                    v_show_pencil = 0
+                    call draw_cell
+                endif
+            endfor v_q
+            if v_timer * 3 - 136 > 84 then
+                v_state = 5
+                v_timer = 0
+            endif
+        endif
+    endif
+    if v_state == 5 then
+        v_timer = v_timer + 1
+        if v_timer > 20 then
+            v_state = 0
+        endif
+    endif
+    if v_state == 1 or v_state == 2 then
+        call draw_dirty
+    endif
+    call draw_fx
+    end_frame
+endwhile

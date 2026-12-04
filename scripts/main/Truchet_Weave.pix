@@ -1,0 +1,388 @@
+# Truchet Weave — an endless board of flipping tiles that never settles
+#
+# A Truchet tiling is a grid of one tile design, each tile turned at random,
+# whose lines join into long paths, mazes and blobs. Here every tile keeps
+# flipping over like a card, so the paths keep rewiring themselves, and the
+# whole board changes pattern every half minute or so:
+#   ARCS      two quarter-circles per tile: endless winding paths
+#   BLOBS     the same arcs, regions filled in two tones
+#   MAZE      one diagonal per tile ("10 PRINT"): a labyrinth
+#   WEAVE     over-under bands, like woven cloth
+#   TRIANGLES half-tile fills: a mosaic
+# A pattern change rolls across the board as a wave: tile after tile flips
+# over and comes up in the new pattern.
+#
+#   FLOW     — pulses of light run along the paths
+#   CAMERA   — the board pans forever and slowly zooms between big and
+#              small tiles (the tiling is endless: every tile's turn and
+#              timing come from a hash of its position, nothing is stored)
+#   LOOKS    — EMBER, LAGOON, NEON, CANDY, GOLD crossfade every ~45 s
+#   SEED     — seeded from the clock: every run is a different board
+
+fps(30)
+throttle(0)
+
+# ================= SETTINGS =================
+v_flip_rate = 0.05     # flips per tile per second (0.05 = each tile every ~20 s)
+v_flip_len = 0.025     # share of a flip cycle spent turning over (0.025 x 20 s = half a second)
+v_pattern_secs = 30    # roughly how long each pattern stays
+v_pan_speed = 0.35     # tiles per second
+# =============================================
+
+v_half = 32
+v_M = 1048576
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+
+# ---------------- Pattern schedule ----------------
+v_num_modes = 5
+call rand
+v_mold = floor(v_rnd * v_num_modes)
+v_mnew = v_mold
+v_tm = 0
+v_tsw = 100000        # when the current wave started (far future = none)
+v_wox = 0
+v_woy = 0
+v_wspeed = 0.35       # seconds per tile of distance from the wave origin
+v_next_sw = 8
+
+# random offsets so each run is a different board
+call rand
+v_sx0 = v_rnd * 1000
+call rand
+v_sy0 = v_rnd * 1000
+
+# ---------------- Camera ----------------
+v_ts = 9              # tile size in pixels (zooms)
+v_ts_t = 9
+v_ox = 0
+v_oy = 0
+v_pang = 0
+v_pang_t = 0
+v_cam_timer = 0
+
+def camera_step {
+    v_cam_timer = v_cam_timer - 1
+    if v_cam_timer <= 0 then
+        call rand
+        v_ts_t = 5 + 11 * v_rnd * v_rnd
+        call rand
+        v_pang_t = v_pang + (v_rnd - 0.5) * 2.5
+        call rand
+        v_cam_timer = 400 + floor(500 * v_rnd)
+    endif
+    v_ts = v_ts + (v_ts_t - v_ts) * 0.004
+    v_pang = v_pang + (v_pang_t - v_pang) * 0.004
+    v_ox = v_ox + cos(v_pang) * v_pan_speed / 30
+    v_oy = v_oy + sin(v_pang) * v_pan_speed / 30
+    v_inv = 1 / v_ts
+}
+
+def pattern_step {
+    v_tm = v_tm + 1 / 30
+    if v_tm >= v_next_sw and v_tsw > 99999 then
+        # start a wave from somewhere on screen into a new pattern
+        call rand
+        v_mnew = v_mold + 1 + floor(v_rnd * (v_num_modes - 1))
+        v_mnew = v_mnew - floor(v_mnew / v_num_modes) * v_num_modes
+        call rand
+        v_wox = v_ox + (v_rnd - 0.5) * 64 / v_ts
+        call rand
+        v_woy = v_oy + (v_rnd - 0.5) * 64 / v_ts
+        v_tsw = v_tm
+        call rand
+        v_wspeed = 0.15 + 0.3 * v_rnd
+    endif
+    if v_tsw < 99999 then
+        # wave finished once it has crossed the whole view
+        if v_tm > v_tsw + (64 / v_ts + 4) * v_wspeed * 1.5 + 2 then
+            v_mold = v_mnew
+            v_tsw = 100000
+            call rand
+            v_next_sw = v_tm + v_pattern_secs * (0.7 + 0.6 * v_rnd)
+        endif
+    endif
+}
+
+# ---------------- Looks ----------------
+# h0 path hue, hs hue drift across the board, hb second tone hue, bl line brightness, bf fill brightness
+
+v_num_pal = 5
+create_array(v_pal_order, v_num_pal)
+create_array(v_mh0, v_num_pal)
+create_array(v_mhs, v_num_pal)
+create_array(v_mhb, v_num_pal)
+create_array(v_mbl, v_num_pal)
+create_array(v_mbf, v_num_pal)
+
+# 0 EMBER
+v_mh0[0] = 4
+v_mhs[0] = 10
+v_mhb[0] = 12
+v_mbl[0] = 90
+v_mbf[0] = 30
+
+# 1 LAGOON
+v_mh0[1] = 50
+v_mhs[1] = 14
+v_mhb[1] = 64
+v_mbl[1] = 85
+v_mbf[1] = 26
+
+# 2 NEON
+v_mh0[2] = 80
+v_mhs[2] = 24
+v_mhb[2] = 52
+v_mbl[2] = 92
+v_mbf[2] = 24
+
+# 3 CANDY
+v_mh0[3] = 90
+v_mhs[3] = 18
+v_mhb[3] = 58
+v_mbl[3] = 88
+v_mbf[3] = 30
+
+# 4 GOLD
+v_mh0[4] = 12
+v_mhs[4] = 8
+v_mhb[4] = 30
+v_mbl[4] = 90
+v_mbf[4] = 28
+
+v_h0 = v_mh0[0]
+v_fh0 = v_h0
+v_th0 = v_h0
+v_hs = v_mhs[0]
+v_fhs = v_hs
+v_ths = v_hs
+v_hb = v_mhb[0]
+v_fhb = v_hb
+v_thb = v_hb
+v_bl = v_mbl[0]
+v_fbl = v_bl
+v_tbl = v_bl
+v_bf = v_mbf[0]
+v_fbf = v_bf
+v_tbf = v_bf
+v_pal_slot = 99
+v_last_pal = -1
+v_pal_timer = 0
+v_xf = 0
+v_xf_len = 120
+
+def shuffle_palettes {
+    for v_i in (0, v_num_pal - 1, 1)
+        v_pal_order[v_i] = v_i
+    endfor v_i
+    for v_i in (v_num_pal - 1, 1, -1)
+        call rand
+        v_j = floor(v_rnd * (v_i + 1))
+        v_tmp = v_pal_order[v_i]
+        v_pal_order[v_i] = v_pal_order[v_j]
+        v_pal_order[v_j] = v_tmp
+    endfor v_i
+    if v_pal_order[0] == v_last_pal then
+        v_tmp = v_pal_order[0]
+        v_pal_order[0] = v_pal_order[v_num_pal - 1]
+        v_pal_order[v_num_pal - 1] = v_tmp
+    endif
+    v_pal_slot = 0
+}
+
+def next_palette {
+    if v_pal_slot >= v_num_pal then
+        call shuffle_palettes
+    endif
+    v_pal = v_pal_order[v_pal_slot]
+    v_pal_slot = v_pal_slot + 1
+    v_last_pal = v_pal
+    v_fh0 = v_h0
+    v_th0 = v_mh0[v_pal]
+    v_fhs = v_hs
+    v_ths = v_mhs[v_pal]
+    v_fhb = v_hb
+    v_thb = v_mhb[v_pal]
+    v_fbl = v_bl
+    v_tbl = v_mbl[v_pal]
+    v_fbf = v_bf
+    v_tbf = v_mbf[v_pal]
+    v_xf = 1
+    call rand
+    v_pal_timer = 1200 + floor(600 * v_rnd)
+}
+
+def paint_step {
+    if v_xf > 0 then
+        v_u = v_xf / v_xf_len
+        v_u = v_u * v_u * (3 - 2 * v_u)
+        v_h0 = v_fh0 + (v_th0 - v_fh0) * v_u
+        v_hs = v_fhs + (v_ths - v_fhs) * v_u
+        v_hb = v_fhb + (v_thb - v_fhb) * v_u
+        v_bl = v_fbl + (v_tbl - v_fbl) * v_u
+        v_bf = v_fbf + (v_tbf - v_fbf) * v_u
+        v_xf = v_xf + 1
+        if v_xf > v_xf_len then
+            v_xf = 0
+        endif
+    endif
+    v_pal_timer = v_pal_timer - 1
+    if v_pal_timer <= 0 then
+        call next_palette
+    endif
+}
+
+v_phase = 0
+
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = v_half
+v_dummy_y[0] = v_half
+
+field_program truchet {
+    size 64
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        # ---- tile and position inside it ----
+        v_wx = (grid_x - v_half + 0.5) * v_inv + v_ox
+        v_wy = (grid_y - v_half + 0.5) * v_inv + v_oy
+        v_ti = floor(v_wx)
+        v_tj = floor(v_wy)
+        v_u = v_wx - v_ti
+        v_v = v_wy - v_tj
+        v_h1 = sin((v_ti + v_sx0) * 127.1 + (v_tj + v_sy0) * 311.7) * 43758.5453
+        v_h1 = v_h1 - floor(v_h1)
+        v_h2 = sin((v_ti + v_sx0) * 269.5 + (v_tj + v_sy0) * 183.3) * 43758.5453
+        v_h2 = v_h2 - floor(v_h2)
+        v_par = v_ti + v_tj - 2 * floor((v_ti + v_tj) / 2)
+
+        # ---- this tile's own flips (card turns over every so often) ----
+        v_fp = v_tm * v_flip_rate + v_h1 * 9
+        v_fc = floor(v_fp)
+        v_fr = v_fp - v_fc
+        v_fw = clamp((v_fr - (1 - v_flip_len)) / v_flip_len, 0, 1)
+        v_ob = v_fc + floor(v_h2 * 2) + (v_fw > 0.5)
+        v_ob = v_ob - 2 * floor(v_ob / 2)
+
+        # ---- pattern wave: tiles flip over into the new pattern ----
+        v_dw = sqrt((v_ti + 0.5 - v_wox) * (v_ti + 0.5 - v_wox) + (v_tj + 0.5 - v_woy) * (v_tj + 0.5 - v_woy))
+        v_tt = v_tsw + v_dw * v_wspeed + v_h1 * 0.6
+        v_pw = clamp((v_tm - v_tt) / 0.45 + 0.5, 0, 1)
+        v_md = where(v_pw > 0.5, v_mnew, v_mold)
+
+        # ---- card flip: squeeze the tile sideways and back ----
+        v_sq = min(abs(cos(v_fw * 3.14159)), abs(cos(v_pw * 3.14159)))
+        v_sq = max(v_sq, 0.02)
+        v_u = 0.5 + (v_u - 0.5) / v_sq
+        v_vis = abs(v_u - 0.5) <= 0.5
+        v_u = clamp(v_u, 0, 1)
+        v_u = where(v_ob > 0.5, 1 - v_u, v_u)
+
+        # ---- ARCS / BLOBS ----
+        v_r1 = sqrt(v_u * v_u + v_v * v_v)
+        v_r2 = sqrt((1 - v_u) * (1 - v_u) + (1 - v_v) * (1 - v_v))
+        v_d1 = abs(v_r1 - 0.5)
+        v_d2 = abs(v_r2 - 0.5)
+        v_da = min(v_d1, v_d2)
+        v_sa = where(v_d1 < v_d2, atan2(v_v, v_u), atan2(1 - v_v, 1 - v_u)) * 0.6366
+        v_blob = ((v_r1 < 0.5) + (v_r2 < 0.5) + v_par + v_ob) - 2 * floor(((v_r1 < 0.5) + (v_r2 < 0.5) + v_par + v_ob) / 2)
+        # ---- MAZE ----
+        v_dm = abs(v_u - v_v) * 0.7071
+        v_sm = (v_u + v_v) * 0.5
+        # ---- WEAVE ----
+        v_bw = 0.3
+        v_inh = abs(v_v - 0.5) < v_bw
+        v_inv2 = abs(v_u - 0.5) < v_bw
+        v_over = v_par
+        v_gaph = abs(v_u - 0.5) < v_bw + 0.09
+        v_gapv = abs(v_v - 0.5) < v_bw + 0.09
+        v_shh = 1 - (abs(v_v - 0.5) / v_bw) * (abs(v_v - 0.5) / v_bw)
+        v_shv = 1 - (abs(v_u - 0.5) / v_bw) * (abs(v_u - 0.5) / v_bw)
+        # ---- TRIANGLES ----
+        v_tri = v_u > v_v
+
+        # ---- pick this tile's pattern ----
+        v_m0 = v_md == 0
+        v_m1 = v_md == 1
+        v_m2 = v_md == 2
+        v_m3 = v_md == 3
+        v_m4 = v_md == 4
+        v_dl = (v_da * (v_m0 + v_m1) + v_dm * v_m2 + abs(v_u - v_v) * 0.7071 * v_m4) * v_ts
+        v_s = v_sa * (v_m0 + v_m1) + v_sm * (v_m2 + v_m4)
+        v_dir = 2 * v_par - 1
+        v_line = 1 / (1 + 0.9 * v_dl * v_dl)
+        v_flow = 0.5 + 0.5 * sin((v_s * v_dir) * 6.283 * 1 - v_phase * 3 + v_h1 * 0.0)
+        v_flow = v_flow * v_flow * v_flow
+
+        # base hue drifts across the board
+        v_hue = v_h0 + v_hs * sin(v_ti * 0.31 + v_tj * 0.23 + v_phase * 0.2)
+        v_hue2 = v_hb + v_hs * 0.5 * sin(v_ti * 0.27 - v_tj * 0.19 + v_phase * 0.15)
+
+        # lines (arcs, maze, triangle edges) with flowing light
+        v_bri_l = v_bl * v_line * (0.45 + 0.55 * v_flow)
+        # fills
+        v_fedge = clamp(1 - v_dl / (v_ts * 0.35), 0, 1)
+        v_fill = v_bf * (v_m1 * v_blob + v_m4 * v_tri) * (0.55 + 0.45 * v_fedge) + 4
+        v_fhue = where(v_m1 * v_blob + v_m4 * v_tri > 0.5, v_hue2, v_hue)
+        # weave
+        v_wh = v_inh * (v_over + (1 - v_over) * (1 - v_gaph * v_inv2))
+        v_wv = v_inv2 * ((1 - v_over) + v_over * (1 - v_gapv * v_inh))
+        v_wtop = where(v_over > 0.5, v_wh * v_shh, v_wv * v_shv)
+        v_wbot = where(v_over > 0.5, v_wv * v_shv * (1 - v_inh), v_wh * v_shh * (1 - v_inv2))
+        v_wtop = where(v_over > 0.5, v_inh * v_shh, v_inv2 * v_shv)
+        v_wsh = 0.6 + 0.4 * sin(where(v_over > 0.5, v_u, v_v) * 6.283 - v_phase * 2)
+        v_wbri = (v_wtop * 85 * v_wsh + v_wbot * 45) * v_m3
+        v_whue = where(v_wtop > 0, v_hue, v_hue2)
+
+        v_bri = max(max(v_bri_l * (1 - v_m3), v_fill * (v_m1 + v_m4)), v_wbri) + 3 * (1 - v_m3)
+        v_hue = where(v_m3 > 0, v_whue, where(v_bri_l > v_fill, v_hue, v_fhue))
+        # the squeezed-out part of a flipping tile shows a dim card back
+        v_bri = where(v_vis > 0, v_bri, 7)
+        v_hue = where(v_vis > 0, v_hue, v_hue2)
+        v_hue = v_hue - floor(v_hue / 100) * 100
+        v_out = where(v_bri >= 1, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 1, 99), -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+# ---------------- Main ----------------
+call shuffle_palettes
+call next_palette
+v_xf = 0
+v_h0 = v_th0
+v_hs = v_ths
+v_hb = v_thb
+v_bl = v_tbl
+v_bf = v_tbf
+call rand
+v_pang = v_rnd * 6.283
+v_pang_t = v_pang
+v_fade = 0
+v_frame = 0
+
+while true then
+    call camera_step
+    call pattern_step
+    call paint_step
+    v_phase = v_phase + 0.035
+    v_frame = v_frame + 1
+
+    begin_frame
+        field_render(truchet)
+    end_frame
+endwhile

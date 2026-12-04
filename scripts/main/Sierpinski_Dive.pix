@@ -1,0 +1,784 @@
+# Sierpinski Dive — an endless dive into a living Sierpinski triangle
+#
+# The triangle is built from three half-size copies of itself, each built
+# the same way, forever. Here every copy rolls its own dice for its size:
+# at exactly one half it touches its neighbours (the classic gasket); a bit
+# smaller and gaps open between branches, thinning some parts toward dust
+# while others stay dense. The size range drifts, so the whole structure
+# slowly breathes between lace and dust. Copy sizes never exceed one half,
+# which keeps every copy inside its own third of the plane: the renderer
+# gives each pixel to exactly one copy, so overlapping copies would tear.
+#
+# The camera dives forever toward a randomly chosen point on the fractal.
+# Each time it is one level deeper, the world is re-expressed in that
+# copy's own coordinates (a pure zoom about the copy's corner), so the
+# numbers never shrink. The hand-over is pixel-exact.
+#
+#   BUILD    — opens with the chaos game: dots land one at a time on the
+#              fractal and reveal it, then the full picture fades in
+#   LINEAGE  — each copy's colour comes from its path through the tree
+#              (top / left / right branch), weighted by its size on screen,
+#              so colours stay put through zooms and hand-overs; a slow
+#              wave of light washes through the branches
+#   SPARKLE  — dots keep landing on the fractal as you dive
+#   HOVER    — now and then the dive pauses, the view turns, and a burst of
+#              dots sprays across the structure
+#   LOOKS    — AURORA, EMBER, ICE, PRISM, ORCHID crossfade every ~45 s
+#   SEED     — seeded from the clock: every run is a different triangle
+#
+# value { } cannot loop: the 7 fold levels are unrolled.
+
+fps(30)
+throttle(0)
+
+v_half = 32
+v_M = 1048576
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+call rand
+v_H = floor(v_rnd * v_M)
+
+# triangle corners: 0 top, 1 bottom-left, 2 bottom-right
+create_array(v_vx, 3)
+create_array(v_vy, 3)
+v_vx[0] = 0
+v_vy[0] = 1
+v_vx[1] = -0.8660254037844386
+v_vy[1] = -0.5
+v_vx[2] = 0.8660254037844386
+v_vy[2] = -0.5
+
+# ---------------- Copy-size range (drifts; never above one half) ----------------
+v_slo = 0.5
+v_shi = 0.5
+v_slo_t = 0.5
+v_shi_t = 0.5
+v_morph_timer = 0
+
+def pick_morph {
+    call rand
+    v_slo_t = 0.30 + 0.20 * v_rnd
+    call rand
+    v_shi_t = max(v_slo_t, 0.42) + (0.5 - max(v_slo_t, 0.42)) * v_rnd
+    call rand
+    if v_rnd < 0.25 then
+        # sometimes return to the classic gasket
+        v_slo_t = 0.5
+        v_shi_t = 0.5
+    endif
+    call rand
+    v_morph_timer = 500 + floor(500 * v_rnd)
+}
+
+def morph_step {
+    v_slo = v_slo + (v_slo_t - v_slo) * 0.004
+    v_shi = v_shi + (v_shi_t - v_shi) * 0.004
+    v_shi = min(max(v_shi, v_slo), 0.5)
+    v_morph_timer = v_morph_timer - 1
+    if v_morph_timer <= 0 then
+        call pick_morph
+    endif
+}
+
+# ---------------- Scalar copies of the field maths ----------------
+# hn: (v_lh, v_lc) -> v_hout
+def hn {
+    v_hq = v_lh * 1103515 + v_lc * 389117 + 7
+    v_hout = v_hq - floor(v_hq / v_M) * v_M
+}
+
+# scale_of: v_lh -> v_ls   (size of the copy whose hash is v_lh)
+def scale_of {
+    v_su = v_lh * 0.00003528594970703125
+    v_su = v_su - floor(v_su)
+    v_ls = v_slo + (v_shi - v_slo) * v_su * v_su * (3 - 2 * v_su)
+}
+
+# nearest corner of (v_qx, v_qy) -> v_child
+def nearest {
+    # nearest corner = largest dot product with the corner direction
+    v_n0 = v_qy
+    v_n1 = -0.8660254037844386 * v_qx - 0.5 * v_qy
+    v_n2 = 0.8660254037844386 * v_qx - 0.5 * v_qy
+    v_child = 0
+    if v_n1 > v_n0 and v_n1 >= v_n2 then
+        v_child = 1
+    endif
+    if v_n2 > v_n0 and v_n2 > v_n1 then
+        v_child = 2
+    endif
+}
+
+# ---------------- Camera ----------------
+v_cx = 0
+v_cy = -0.05
+v_cw = 2.3
+v_th = 0
+v_spin = 0.002
+v_m11 = 0
+v_m12 = 0
+v_m21 = 0
+v_m22 = 0
+v_invk = 1
+v_cosv = 1
+v_sinv = 0
+v_mode = 0            # 0 intro, 1 dive, 2 hover
+v_mode_left = 0
+v_zrate = 0.993
+v_levels_since_hover = 0
+
+# dive target: stored as a path through the tree (corner index + copy hash per
+# level), so it stays on the fractal while copy sizes drift
+v_tx = 0
+v_ty = 0
+v_tdepth = 0
+create_array(v_adr, 12)
+create_array(v_adh, 12)
+create_array(v_tadr, 12)
+create_array(v_tadh, 12)
+
+create_array(v_cox, 4)
+create_array(v_coy, 4)
+v_cox[0] = -32
+v_coy[0] = -32
+v_cox[1] = 32
+v_coy[1] = -32
+v_cox[2] = -32
+v_coy[2] = 32
+v_cox[3] = 32
+v_coy[3] = 32
+
+def set_basis {
+    v_k = v_cw / 64
+    v_cosv = cos(v_th)
+    v_sinv = sin(v_th)
+    v_m11 = v_cosv * v_k
+    v_m21 = v_sinv * v_k
+    v_m12 = -v_sinv * v_k
+    v_m22 = v_cosv * v_k
+    v_invk = 1 / v_k
+    v_sz0 = v_invk * 1.73
+}
+
+# Random point on the fractal: random address of v_adepth levels below the
+# root, optionally following the camera centre for the first v_follow levels.
+# -> (v_px, v_py)
+def leaf {
+    v_lh = v_H
+    v_qx = v_cx
+    v_qy = v_cy
+    for v_lv in (0, v_adepth - 1, 1)
+        call rand
+        if v_lv < v_follow and v_rnd < v_fprob then
+            call nearest
+            v_lc = v_child
+        else
+            call rand
+            v_lc = floor(v_rnd * 3)
+        endif
+        call hn
+        v_adr[v_lv] = v_lc
+        v_adh[v_lv] = v_hout
+        v_lh = v_hout
+        call scale_of
+        v_qx = (v_qx - v_vx[v_lc]) / v_ls + v_vx[v_lc]
+        v_qy = (v_qy - v_vy[v_lc]) / v_ls + v_vy[v_lc]
+    endfor v_lv
+    # centre of the deepest copy, mapped back up to the root
+    v_px = 0
+    v_py = 0
+    for v_lv in (v_adepth - 1, 0, -1)
+        v_lh = v_adh[v_lv]
+        call scale_of
+        v_lc = v_adr[v_lv]
+        v_px = v_px * v_ls + v_vx[v_lc] * (1 - v_ls)
+        v_py = v_py * v_ls + v_vy[v_lc] * (1 - v_ls)
+    endfor v_lv
+}
+
+def new_target {
+    call rand
+    v_adepth = 9 + floor(4 * v_rnd)
+    if v_adepth > 12 then
+        v_adepth = 12
+    endif
+    # stay in the copy under the camera for the first two steps (no long
+    # glides across empty holes)
+    v_follow = 2
+    v_fprob = 1
+    call leaf
+    for v_lv in (0, v_adepth - 1, 1)
+        v_tadr[v_lv] = v_adr[v_lv]
+        v_tadh[v_lv] = v_adh[v_lv]
+    endfor v_lv
+    v_tdepth = v_adepth
+}
+
+# current position of the target (centre of its deepest copy)
+def target_pos {
+    v_tx = 0
+    v_ty = 0
+    for v_lv in (v_tdepth - 1, 0, -1)
+        v_lh = v_tadh[v_lv]
+        call scale_of
+        v_lc = v_tadr[v_lv]
+        v_tx = v_tx * v_ls + v_vx[v_lc] * (1 - v_ls)
+        v_ty = v_ty * v_ls + v_vy[v_lc] * (1 - v_ls)
+    endfor v_lv
+}
+
+# Re-express camera, target and sparkles inside corner copy v_rc
+def renorm {
+    v_lh = v_H
+    v_lc = v_rc
+    call hn
+    v_hc = v_hout
+    v_lh = v_hc
+    call scale_of
+    v_rvx = v_vx[v_rc]
+    v_rvy = v_vy[v_rc]
+    v_cx = (v_cx - v_rvx) / v_ls + v_rvx
+    v_cy = (v_cy - v_rvy) / v_ls + v_rvy
+    v_cw = v_cw / v_ls
+    # the target path loses its first step
+    for v_lv in (0, v_tdepth - 2, 1)
+        v_tadr[v_lv] = v_tadr[v_lv + 1]
+        v_tadh[v_lv] = v_tadh[v_lv + 1]
+    endfor v_lv
+    v_tdepth = v_tdepth - 1
+    for v_i in (0, v_nsp - 1, 1)
+        if v_spl[v_i] > 0 then
+            v_spx[v_i] = (v_spx[v_i] - v_rvx) / v_ls + v_rvx
+            v_spy[v_i] = (v_spy[v_i] - v_rvy) / v_ls + v_rvy
+        endif
+    endfor v_i
+    v_H = v_hc
+    v_levels_since_hover = v_levels_since_hover + 1
+}
+
+def dive_step {
+    call target_pos
+    # glide toward the target, never faster than ~1% of the view per frame
+    v_mx = (v_tx - v_cx) * 0.04
+    v_my = (v_ty - v_cy) * 0.04
+    v_ml = sqrt(v_mx * v_mx + v_my * v_my)
+    v_mlim = 0.009 * v_cw
+    if v_ml > v_mlim then
+        v_mx = v_mx * v_mlim / v_ml
+        v_my = v_my * v_mlim / v_ml
+    endif
+    v_cx = v_cx + v_mx
+    v_cy = v_cy + v_my
+    # zoom only while the target is near the middle of the view
+    v_tdist = sqrt((v_tx - v_cx) * (v_tx - v_cx) + (v_ty - v_cy) * (v_ty - v_cy))
+    v_zf = min(max(1 - v_tdist / (0.3 * v_cw), 0), 1)
+    v_cw = v_cw * (1 - (1 - v_zrate) * v_zf)
+
+    # one level deeper once the whole view sits in one corner copy's third
+    v_rc = v_tadr[0]
+    v_lh = v_H
+    v_lc = v_rc
+    call hn
+    v_lh = v_hout
+    call scale_of
+    if v_cw < 0.8 * v_ls then
+        call set_basis
+        v_ok = 1
+        for v_i in (0, 3, 1)
+            v_qx = v_cx + v_cox[v_i] * v_m11 + v_coy[v_i] * v_m12
+            v_qy = v_cy + v_cox[v_i] * v_m21 + v_coy[v_i] * v_m22
+            call nearest
+            if v_child != v_rc then
+                v_ok = 0
+            endif
+        endfor v_i
+        if v_ok == 1 then
+            call renorm
+            if v_tdepth < 4 then
+                call new_target
+            endif
+            call target_pos
+            call rand
+            if v_levels_since_hover >= 3 and v_rnd < 0.3 then
+                call start_hover
+            endif
+        endif
+    endif
+}
+
+def start_hover {
+    v_mode = 2
+    call rand
+    v_mode_left = 150 + floor(120 * v_rnd)
+    v_levels_since_hover = 0
+    call rand
+    if v_rnd < 0.5 then
+        v_spin = -v_spin
+    endif
+    v_burst = 1
+}
+
+def start_dive {
+    v_mode = 1
+    call rand
+    v_zrate = 0.992 + 0.003 * v_rnd
+    v_burst = 0
+}
+
+# ---------------- Sparkles (chaos-game dots) ----------------
+v_nsp = 360
+create_array(v_spx, v_nsp)
+create_array(v_spy, v_nsp)
+create_array(v_spl, v_nsp)
+create_array(v_spm, v_nsp)
+for v_i in (0, v_nsp - 1, 1)
+    v_spl[v_i] = 0
+endfor v_i
+v_spawn = 0
+v_splife = 40
+v_spslot = 0
+v_burst = 0
+
+def spawn_one {
+    # find a free slot (round robin)
+    v_tries = 0
+    while v_spl[v_spslot] > 0 and v_tries < v_nsp then
+        v_spslot = v_spslot + 1
+        if v_spslot >= v_nsp then
+            v_spslot = 0
+        endif
+        v_tries = v_tries + 1
+    endwhile
+    if v_spl[v_spslot] <= 0 then
+        v_adepth = 10
+        v_follow = 3
+        v_fprob = 0.85
+        if v_mode == 0 then
+            v_follow = 0
+        endif
+        call leaf
+        v_spx[v_spslot] = v_px
+        v_spy[v_spslot] = v_py
+        call rand
+        v_spm[v_spslot] = v_splife * (0.6 + 0.8 * v_rnd)
+        v_spl[v_spslot] = v_spm[v_spslot]
+    endif
+}
+
+def sparkles {
+    for v_i in (1, v_spawn, 1)
+        call spawn_one
+    endfor v_i
+    set_layer(1)
+    for v_i in (0, v_nsp - 1, 1)
+        if v_spl[v_i] > 0 then
+            v_dx = v_spx[v_i] - v_cx
+            v_dy = v_spy[v_i] - v_cy
+            v_sx = (v_dx * v_cosv + v_dy * v_sinv) * v_invk + 31.5
+            v_sy = 31.5 - (v_dy * v_cosv - v_dx * v_sinv) * v_invk
+            v_lf = v_spl[v_i] / v_spm[v_i]
+            v_sb = sin(v_lf * 3.14159) * 95 * v_fade_sp
+            if v_sb >= 1 then
+                mplot(floor(v_sx + 0.5), floor(v_sy + 0.5), floor(v_hp), v_sb)
+            endif
+            v_spl[v_i] = v_spl[v_i] - 1
+        endif
+    endfor v_i
+}
+
+# ---------------- Looks ----------------
+# hb base hue, spread (branch colour), bf fill, hbg/bbg background, hp sparkle hue
+v_num_pal = 5
+create_array(v_pal_order, v_num_pal)
+create_array(v_mhb, v_num_pal)
+create_array(v_mspread, v_num_pal)
+create_array(v_mbf, v_num_pal)
+create_array(v_mhbg, v_num_pal)
+create_array(v_mbbg, v_num_pal)
+create_array(v_mhp, v_num_pal)
+
+# 0 AURORA
+v_mhb[0] = 40
+v_mspread[0] = 9
+v_mbf[0] = 30
+v_mhbg[0] = 66
+v_mbbg[0] = 4
+v_mhp[0] = 14
+
+# 1 EMBER
+v_mhb[1] = 6
+v_mspread[1] = 4
+v_mbf[1] = 32
+v_mhbg[1] = 76
+v_mbbg[1] = 3
+v_mhp[1] = 16
+
+# 2 ICE
+v_mhb[2] = 56
+v_mspread[2] = 6
+v_mbf[2] = 28
+v_mhbg[2] = 70
+v_mbbg[2] = 4
+v_mhp[2] = 84
+
+# 3 PRISM
+v_mhb[3] = 50
+v_mspread[3] = 20
+v_mbf[3] = 32
+v_mhbg[3] = 66
+v_mbbg[3] = 3
+v_mhp[3] = 0
+
+# 4 ORCHID
+v_mhb[4] = 80
+v_mspread[4] = 7
+v_mbf[4] = 26
+v_mhbg[4] = 60
+v_mbbg[4] = 3
+v_mhp[4] = 50
+
+v_hb = v_mhb[0]
+v_fhb = v_hb
+v_thb = v_hb
+v_spread = v_mspread[0]
+v_fspread = v_spread
+v_tspread = v_spread
+v_bf = v_mbf[0]
+v_fbf = v_bf
+v_tbf = v_bf
+v_hbg = v_mhbg[0]
+v_fhbg = v_hbg
+v_thbg = v_hbg
+v_bbg = v_mbbg[0]
+v_fbbg = v_bbg
+v_tbbg = v_bbg
+v_hp = v_mhp[0]
+v_fhp = v_hp
+v_thp = v_hp
+v_pal_slot = 99
+v_last_pal = -1
+v_pal_timer = 0
+v_xf = 0
+v_xf_len = 120
+
+def shuffle_palettes {
+    for v_i in (0, v_num_pal - 1, 1)
+        v_pal_order[v_i] = v_i
+    endfor v_i
+    for v_i in (v_num_pal - 1, 1, -1)
+        call rand
+        v_j = floor(v_rnd * (v_i + 1))
+        v_tmp = v_pal_order[v_i]
+        v_pal_order[v_i] = v_pal_order[v_j]
+        v_pal_order[v_j] = v_tmp
+    endfor v_i
+    if v_pal_order[0] == v_last_pal then
+        v_tmp = v_pal_order[0]
+        v_pal_order[0] = v_pal_order[v_num_pal - 1]
+        v_pal_order[v_num_pal - 1] = v_tmp
+    endif
+    v_pal_slot = 0
+}
+
+def next_palette {
+    if v_pal_slot >= v_num_pal then
+        call shuffle_palettes
+    endif
+    v_pal = v_pal_order[v_pal_slot]
+    v_pal_slot = v_pal_slot + 1
+    v_last_pal = v_pal
+    v_fhb = v_hb
+    v_thb = v_mhb[v_pal]
+    v_fspread = v_spread
+    v_tspread = v_mspread[v_pal]
+    v_fbf = v_bf
+    v_tbf = v_mbf[v_pal]
+    v_fhbg = v_hbg
+    v_thbg = v_mhbg[v_pal]
+    v_fbbg = v_bbg
+    v_tbbg = v_mbbg[v_pal]
+    v_fhp = v_hp
+    v_thp = v_mhp[v_pal]
+    v_xf = 1
+    call rand
+    v_pal_timer = 1200 + floor(600 * v_rnd)
+}
+
+def paint_step {
+    if v_xf > 0 then
+        v_u = v_xf / v_xf_len
+        v_u = v_u * v_u * (3 - 2 * v_u)
+        v_hb = v_fhb + (v_thb - v_fhb) * v_u
+        v_spread = v_fspread + (v_tspread - v_fspread) * v_u
+        v_bf = v_fbf + (v_tbf - v_fbf) * v_u
+        v_hbg = v_fhbg + (v_thbg - v_fhbg) * v_u
+        v_bbg = v_fbbg + (v_tbbg - v_fbbg) * v_u
+        v_hp = v_fhp + (v_thp - v_fhp) * v_u
+        v_xf = v_xf + 1
+        if v_xf > v_xf_len then
+            v_xf = 0
+        endif
+    endif
+    v_pal_timer = v_pal_timer - 1
+    if v_pal_timer <= 0 then
+        call next_palette
+    endif
+}
+
+v_phase = 0
+v_fade = 0
+v_fade_sp = 1
+
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = v_half
+v_dummy_y[0] = v_half
+
+field_program sierpinski {
+    size 64
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_gx = grid_x - v_half + 0.5
+        v_gy = v_half - grid_y - 0.5
+        v_x = v_cx + v_gx * v_m11 + v_gy * v_m12
+        v_y = v_cy + v_gx * v_m21 + v_gy * v_m22
+        v_h = v_H
+        v_m = 1
+        v_lin = 0
+        # level 1
+        v_q1 = -0.8660254037844386 * v_x - 0.5 * v_y
+        v_q2 = 0.8660254037844386 * v_x - 0.5 * v_y
+        v_k1 = (v_q1 > v_y) * (v_q1 >= v_q2)
+        v_k2 = (v_q2 > v_y) * (v_q2 > v_q1)
+        v_k0 = 1 - v_k1 - v_k2
+        v_c = v_k1 + 2 * v_k2
+        v_cx2 = (v_k2 - v_k1) * 0.8660254037844386
+        v_cy2 = v_k0 - 0.5 * (v_k1 + v_k2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h2 = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h2 * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = v_slo + (v_shi - v_slo) * v_su * v_su * (3 - 2 * v_su)
+        v_x = (v_x - v_cx2) / v_s + v_cx2
+        v_y = (v_y - v_cy2) / v_s + v_cy2
+        v_m = v_m * v_s
+        v_h = v_h2
+        v_lin = v_lin + (v_c - 1) * clamp(1 - abs(v_m * v_sz0 - 28) / 22, 0, 1)
+        # level 2
+        v_q1 = -0.8660254037844386 * v_x - 0.5 * v_y
+        v_q2 = 0.8660254037844386 * v_x - 0.5 * v_y
+        v_k1 = (v_q1 > v_y) * (v_q1 >= v_q2)
+        v_k2 = (v_q2 > v_y) * (v_q2 > v_q1)
+        v_k0 = 1 - v_k1 - v_k2
+        v_c = v_k1 + 2 * v_k2
+        v_cx2 = (v_k2 - v_k1) * 0.8660254037844386
+        v_cy2 = v_k0 - 0.5 * (v_k1 + v_k2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h2 = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h2 * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = v_slo + (v_shi - v_slo) * v_su * v_su * (3 - 2 * v_su)
+        v_x = (v_x - v_cx2) / v_s + v_cx2
+        v_y = (v_y - v_cy2) / v_s + v_cy2
+        v_m = v_m * v_s
+        v_h = v_h2
+        v_lin = v_lin + (v_c - 1) * clamp(1 - abs(v_m * v_sz0 - 28) / 22, 0, 1)
+        # level 3
+        v_q1 = -0.8660254037844386 * v_x - 0.5 * v_y
+        v_q2 = 0.8660254037844386 * v_x - 0.5 * v_y
+        v_k1 = (v_q1 > v_y) * (v_q1 >= v_q2)
+        v_k2 = (v_q2 > v_y) * (v_q2 > v_q1)
+        v_k0 = 1 - v_k1 - v_k2
+        v_c = v_k1 + 2 * v_k2
+        v_cx2 = (v_k2 - v_k1) * 0.8660254037844386
+        v_cy2 = v_k0 - 0.5 * (v_k1 + v_k2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h2 = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h2 * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = v_slo + (v_shi - v_slo) * v_su * v_su * (3 - 2 * v_su)
+        v_x = (v_x - v_cx2) / v_s + v_cx2
+        v_y = (v_y - v_cy2) / v_s + v_cy2
+        v_m = v_m * v_s
+        v_h = v_h2
+        v_lin = v_lin + (v_c - 1) * clamp(1 - abs(v_m * v_sz0 - 28) / 22, 0, 1)
+        # level 4
+        v_q1 = -0.8660254037844386 * v_x - 0.5 * v_y
+        v_q2 = 0.8660254037844386 * v_x - 0.5 * v_y
+        v_k1 = (v_q1 > v_y) * (v_q1 >= v_q2)
+        v_k2 = (v_q2 > v_y) * (v_q2 > v_q1)
+        v_k0 = 1 - v_k1 - v_k2
+        v_c = v_k1 + 2 * v_k2
+        v_cx2 = (v_k2 - v_k1) * 0.8660254037844386
+        v_cy2 = v_k0 - 0.5 * (v_k1 + v_k2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h2 = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h2 * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = v_slo + (v_shi - v_slo) * v_su * v_su * (3 - 2 * v_su)
+        v_x = (v_x - v_cx2) / v_s + v_cx2
+        v_y = (v_y - v_cy2) / v_s + v_cy2
+        v_m = v_m * v_s
+        v_h = v_h2
+        v_lin = v_lin + (v_c - 1) * clamp(1 - abs(v_m * v_sz0 - 28) / 22, 0, 1)
+        # level 5
+        v_q1 = -0.8660254037844386 * v_x - 0.5 * v_y
+        v_q2 = 0.8660254037844386 * v_x - 0.5 * v_y
+        v_k1 = (v_q1 > v_y) * (v_q1 >= v_q2)
+        v_k2 = (v_q2 > v_y) * (v_q2 > v_q1)
+        v_k0 = 1 - v_k1 - v_k2
+        v_c = v_k1 + 2 * v_k2
+        v_cx2 = (v_k2 - v_k1) * 0.8660254037844386
+        v_cy2 = v_k0 - 0.5 * (v_k1 + v_k2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h2 = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h2 * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = v_slo + (v_shi - v_slo) * v_su * v_su * (3 - 2 * v_su)
+        v_x = (v_x - v_cx2) / v_s + v_cx2
+        v_y = (v_y - v_cy2) / v_s + v_cy2
+        v_m = v_m * v_s
+        v_h = v_h2
+        v_lin = v_lin + (v_c - 1) * clamp(1 - abs(v_m * v_sz0 - 28) / 22, 0, 1)
+        # level 6
+        v_q1 = -0.8660254037844386 * v_x - 0.5 * v_y
+        v_q2 = 0.8660254037844386 * v_x - 0.5 * v_y
+        v_k1 = (v_q1 > v_y) * (v_q1 >= v_q2)
+        v_k2 = (v_q2 > v_y) * (v_q2 > v_q1)
+        v_k0 = 1 - v_k1 - v_k2
+        v_c = v_k1 + 2 * v_k2
+        v_cx2 = (v_k2 - v_k1) * 0.8660254037844386
+        v_cy2 = v_k0 - 0.5 * (v_k1 + v_k2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h2 = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h2 * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = v_slo + (v_shi - v_slo) * v_su * v_su * (3 - 2 * v_su)
+        v_x = (v_x - v_cx2) / v_s + v_cx2
+        v_y = (v_y - v_cy2) / v_s + v_cy2
+        v_m = v_m * v_s
+        v_h = v_h2
+        v_lin = v_lin + (v_c - 1) * clamp(1 - abs(v_m * v_sz0 - 28) / 22, 0, 1)
+        # level 7
+        v_q1 = -0.8660254037844386 * v_x - 0.5 * v_y
+        v_q2 = 0.8660254037844386 * v_x - 0.5 * v_y
+        v_k1 = (v_q1 > v_y) * (v_q1 >= v_q2)
+        v_k2 = (v_q2 > v_y) * (v_q2 > v_q1)
+        v_k0 = 1 - v_k1 - v_k2
+        v_c = v_k1 + 2 * v_k2
+        v_cx2 = (v_k2 - v_k1) * 0.8660254037844386
+        v_cy2 = v_k0 - 0.5 * (v_k1 + v_k2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h2 = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h2 * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = v_slo + (v_shi - v_slo) * v_su * v_su * (3 - 2 * v_su)
+        v_x = (v_x - v_cx2) / v_s + v_cx2
+        v_y = (v_y - v_cy2) / v_s + v_cy2
+        v_m = v_m * v_s
+        v_h = v_h2
+        v_lin = v_lin + (v_c - 1) * clamp(1 - abs(v_m * v_sz0 - 28) / 22, 0, 1)
+        # ---- signed distance to the last triangle, in pixels ----
+        v_e = max(max(-v_y - 0.5, 0.8660254037844386 * v_x + 0.5 * v_y - 0.5), -0.8660254037844386 * v_x + 0.5 * v_y - 0.5)
+        v_dp = v_e * v_m * v_invk
+
+        # ---- paint ----
+        v_ad = abs(v_dp)
+        v_line = 1 / (1 + 0.6 * v_ad * v_ad)
+        v_wash = 0.72 + 0.28 * sin(v_lin * 1.3 + v_phase)
+        v_hue = v_hb + v_spread * v_lin
+        v_in = v_dp < 0
+        v_bri_in = (v_bf + 55 * v_line) * v_wash
+        v_bri_out = 85 * v_line
+        v_sh1 = sin(grid_x * 0.21 + grid_y * 0.13 + v_phase * 0.7) * sin(grid_y * 0.19 - grid_x * 0.09 - v_phase * 0.4)
+        v_bg = v_bbg * (0.6 + 0.6 * v_sh1 * v_sh1)
+        v_bri = where(v_in, v_bri_in, v_bri_out)
+        v_hue = where(v_in + (v_line > 0.15), v_hue, v_hbg)
+        v_bri = max(v_bri, v_bg) * v_fade
+        v_hue = v_hue - floor(v_hue / 100) * 100
+        v_out = where(v_bri >= 1, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 1, 99), -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+# ---------------- Main ----------------
+call shuffle_palettes
+call next_palette
+v_xf = 0
+v_hb = v_thb
+v_spread = v_tspread
+v_bf = v_tbf
+v_hbg = v_thbg
+v_bbg = v_tbbg
+v_hp = v_thp
+call pick_morph
+call rand
+v_spin = (0.0015 + 0.0025 * v_rnd)
+call rand
+if v_rnd < 0.5 then
+    v_spin = -v_spin
+endif
+call rand
+v_th = v_rnd * 6.283
+call new_target
+v_frame = 0
+v_mode = 0
+
+while true then
+    if v_mode == 0 then
+        # BUILD: chaos-game dots reveal the triangle, then it fades in
+        v_spawn = 0
+        v_splife = 260
+        if v_frame < 170 then
+            v_spawn = 3 + floor(v_frame / 12)
+        endif
+        v_fade = min(max((v_frame - 150) / 90, 0), 1)
+        v_fade_sp = 1
+        if v_frame >= 250 then
+            call start_dive
+        endif
+    endif
+    if v_mode == 1 then
+        call dive_step
+        v_spawn = 2
+        v_splife = 40
+    endif
+    if v_mode == 2 then
+        v_spawn = 10
+        v_splife = 60
+        v_mode_left = v_mode_left - 1
+        if v_mode_left <= 0 then
+            call start_dive
+        endif
+    endif
+    v_spin_now = v_spin
+    if v_mode == 2 then
+        v_spin_now = v_spin * 3
+    endif
+    v_th = v_th + v_spin_now
+    call set_basis
+    call morph_step
+    call paint_step
+    v_phase = v_phase + 0.05
+    v_frame = v_frame + 1
+
+    begin_frame
+        field_render(sierpinski)
+        call sparkles
+    end_frame
+endwhile

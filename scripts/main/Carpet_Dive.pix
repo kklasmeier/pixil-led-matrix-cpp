@@ -1,0 +1,739 @@
+# Carpet Dive — an endless dive into a shape-shifting Sierpinski carpet
+#
+# A square is split 3 x 3; each of the nine cells holds a smaller copy of the
+# whole square, and so on forever. Which cells hold a copy is the "rule":
+#   CARPET   corners + edges, centre empty     (Sierpinski carpet)
+#   CROSS    edges + centre                     (Vicsek fractal)
+#   SALTIRE  corners + centre                   (Vicsek X)
+#   DUST     corners only                       (Cantor dust)
+#   LACE     corners + edges, shrunk            (open lace)
+#   EDGES    edge cells only
+#   GRID     all nine, shrunk                   (a woven grid)
+# Here a cell is never simply on or off: corners, edges and centre each have a
+# size that grows and shrinks smoothly, so one rule melts into the next and
+# you watch holes punch open or squares swell into place at every scale at
+# once. Each copy also rolls its own dice for a slightly smaller size, so no
+# two neighbourhoods match. Copies never exceed their third of the parent,
+# which keeps every copy inside its own cell: the renderer gives each pixel to
+# exactly one copy, so overlapping copies would tear.
+#
+# The camera dives forever toward a point on the fractal (stored as a path
+# through the tree, so it stays on the fractal while sizes change). One level
+# deeper, the world is re-expressed in that copy's own coordinates, so the
+# numbers never shrink; the hand-over is pixel-exact.
+#
+#   BUILD    — opens as a solid square that punches out its holes
+#   EMBOSS   — tiles have bevelled edges lit by a slowly circling light
+#   LINEAGE  — tiles are coloured by their path (corner / edge / centre cells),
+#              weighted by on-screen size, so colours stay put while zooming
+#   HOVER    — every few levels the camera pulls back to the whole square, the
+#              rule changes while you watch the structure reshape, and a new
+#              dive begins (pulling back inside the current square is
+#              seamless: no level is undone)
+#   LOOKS    — TERRACOTTA, JADE, COBALT, CANDY, GOLD crossfade every ~45 s
+#   SEED     — seeded from the clock: every run is a different carpet
+#
+# value { } cannot loop: the 5 fold levels are unrolled.
+
+fps(30)
+throttle(0)
+
+v_half = 32
+v_M = 1048576
+v_third = 1 / 3
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+call rand
+v_H = floor(v_rnd * v_M)
+
+# ---------------- Rules: size of corner / edge / centre copies ----------------
+v_num_rules = 7
+create_array(v_rcor, v_num_rules)
+create_array(v_redg, v_num_rules)
+create_array(v_rcen, v_num_rules)
+# 0 CARPET
+v_rcor[0] = 0.3333333333333333
+v_redg[0] = 0.3333333333333333
+v_rcen[0] = 0.01
+# 1 CROSS
+v_rcor[1] = 0.01
+v_redg[1] = 0.3333333333333333
+v_rcen[1] = 0.3333333333333333
+# 2 SALTIRE
+v_rcor[2] = 0.3333333333333333
+v_redg[2] = 0.01
+v_rcen[2] = 0.3333333333333333
+# 3 DUST
+v_rcor[3] = 0.3333333333333333
+v_redg[3] = 0.01
+v_rcen[3] = 0.01
+# 4 LACE
+v_rcor[4] = 0.27
+v_redg[4] = 0.27
+v_rcen[4] = 0.01
+# 5 EDGES
+v_rcor[5] = 0.01
+v_redg[5] = 0.3333333333333333
+v_rcen[5] = 0.01
+# 6 GRID
+v_rcor[6] = 0.25
+v_redg[6] = 0.25
+v_rcen[6] = 0.25
+
+# live sizes (start as a solid square; the intro punches the holes)
+v_hcor = v_third
+v_hedg = v_third
+v_hcen = v_third
+v_hover_ruled = 0
+v_fcor = v_hcor
+v_fedg = v_hedg
+v_fcen = v_hcen
+v_tcor = v_hcor
+v_tedg = v_hedg
+v_tcen = v_hcen
+v_rule = -1
+v_rule_t = 0
+v_rule_len = 180
+
+# per-copy size jitter: each copy is between v_jlo and 1 times the rule size
+v_jlo = 0.85
+v_jlo_t = 0.85
+v_jit_timer = 0
+
+def pick_rule {
+    v_old = v_rule
+    call rand
+    v_rule = floor(v_rnd * v_num_rules)
+    if v_rule == v_old then
+        v_rule = v_rule + 1
+        if v_rule >= v_num_rules then
+            v_rule = 0
+        endif
+    endif
+    v_fcor = v_hcor
+    v_fedg = v_hedg
+    v_fcen = v_hcen
+    v_tcor = v_rcor[v_rule]
+    v_tedg = v_redg[v_rule]
+    v_tcen = v_rcen[v_rule]
+    v_rule_t = 1
+}
+
+def rule_step {
+    if v_rule_t > 0 then
+        v_u = v_rule_t / v_rule_len
+        v_u = v_u * v_u * (3 - 2 * v_u)
+        v_hcor = v_fcor + (v_tcor - v_fcor) * v_u
+        v_hedg = v_fedg + (v_tedg - v_fedg) * v_u
+        v_hcen = v_fcen + (v_tcen - v_fcen) * v_u
+        v_rule_t = v_rule_t + 1
+        if v_rule_t > v_rule_len then
+            v_rule_t = 0
+        endif
+    endif
+    v_jlo = v_jlo + (v_jlo_t - v_jlo) * 0.005
+    v_jit_timer = v_jit_timer - 1
+    if v_jit_timer <= 0 then
+        call rand
+        v_jlo_t = 0.7 + 0.3 * v_rnd
+        call rand
+        v_jit_timer = 400 + floor(400 * v_rnd)
+    endif
+}
+
+# ---------------- Scalar copies of the field maths ----------------
+def hn {
+    v_hq = v_lh * 1103515 + v_lc * 389117 + 7
+    v_hout = v_hq - floor(v_hq / v_M) * v_M
+}
+
+# size_of: cell v_lc (0..8), copy hash v_lh -> v_ls ; cell centre v_ccx, v_ccy
+def size_of {
+    v_ci = floor(v_lc / 3) - 1
+    v_cj = v_lc - floor(v_lc / 3) * 3 - 1
+    v_ccx = v_ci * 2 / 3
+    v_ccy = v_cj * 2 / 3
+    v_ct = abs(v_ci) + abs(v_cj)
+    v_base = v_hcen
+    if v_ct == 1 then
+        v_base = v_hedg
+    endif
+    if v_ct == 2 then
+        v_base = v_hcor
+    endif
+    v_su = v_lh * 0.00003528594970703125
+    v_su = v_su - floor(v_su)
+    v_ls = max(v_base * (v_jlo + (1 - v_jlo) * v_su * v_su * (3 - 2 * v_su)), 0.01)
+}
+
+# cell containing (v_qx, v_qy) -> v_child (0..8)
+def cell_of {
+    v_ci = min(max(floor(v_qx * 1.5 + 0.5), -1), 1)
+    v_cj = min(max(floor(v_qy * 1.5 + 0.5), -1), 1)
+    v_child = (v_ci + 1) * 3 + v_cj + 1
+}
+
+# ---------------- Camera ----------------
+v_cx = 0
+v_cy = 0
+v_cw = 2.6
+v_th = 0
+v_spin = 0.0015
+v_m11 = 0
+v_m12 = 0
+v_m21 = 0
+v_m22 = 0
+v_invk = 1
+v_sz0 = 1
+v_cosv = 1
+v_sinv = 0
+v_mode = 0            # 0 intro, 1 dive, 2 hover
+v_mode_left = 0
+v_zrate = 0.992
+v_levels_since_hover = 0
+
+v_tx = 0
+v_ty = 0
+v_tdepth = 0
+create_array(v_tadr, 10)
+create_array(v_tadh, 10)
+
+create_array(v_cox, 4)
+create_array(v_coy, 4)
+v_cox[0] = -32
+v_coy[0] = -32
+v_cox[1] = 32
+v_coy[1] = -32
+v_cox[2] = -32
+v_coy[2] = 32
+v_cox[3] = 32
+v_coy[3] = 32
+
+def set_basis {
+    v_k = v_cw / 64
+    v_cosv = cos(v_th)
+    v_sinv = sin(v_th)
+    v_m11 = v_cosv * v_k
+    v_m21 = v_sinv * v_k
+    v_m12 = -v_sinv * v_k
+    v_m22 = v_cosv * v_k
+    v_invk = 1 / v_k
+    v_sz0 = v_invk * 2
+}
+
+# Pick a branch: the cell under the camera (if it holds a decent copy) for the
+# first two steps, then random cells weighted toward the bigger copies.
+def new_target {
+    call rand
+    v_tdepth = 7 + floor(3 * v_rnd)
+    v_lh = v_H
+    v_qx = v_cx
+    v_qy = v_cy
+    for v_lv in (0, v_tdepth - 1, 1)
+        v_pick = -1
+        if v_lv < 2 then
+            call cell_of
+            v_lc = v_child
+            v_lh0 = v_lh
+            call hn
+            v_lh = v_hout
+            call size_of
+            v_lh = v_lh0
+            if v_ls > 0.12 then
+                v_pick = v_child
+            endif
+        endif
+        v_tries = 0
+        while v_pick < 0 and v_tries < 40 then
+            call rand
+            v_lc = floor(v_rnd * 9)
+            v_lh0 = v_lh
+            call hn
+            v_lh = v_hout
+            call size_of
+            v_lh = v_lh0
+            call rand
+            if v_ls > 0.12 and v_rnd < v_ls * 3 then
+                v_pick = v_lc
+            endif
+            v_tries = v_tries + 1
+        endwhile
+        if v_pick < 0 then
+            v_pick = 0
+        endif
+        v_lc = v_pick
+        call hn
+        v_tadr[v_lv] = v_pick
+        v_tadh[v_lv] = v_hout
+        v_lh = v_hout
+        call size_of
+        v_qx = (v_qx - v_ccx) / v_ls
+        v_qy = (v_qy - v_ccy) / v_ls
+    endfor v_lv
+}
+
+# current target position (centre of its deepest copy); flags a shrunken path
+def target_pos {
+    v_tx = 0
+    v_ty = 0
+    v_tmin = 1
+    for v_lv in (v_tdepth - 1, 0, -1)
+        v_lh = v_tadh[v_lv]
+        v_lc = v_tadr[v_lv]
+        call size_of
+        v_tmin = min(v_tmin, v_ls)
+        v_tx = v_tx * v_ls + v_ccx
+        v_ty = v_ty * v_ls + v_ccy
+    endfor v_lv
+}
+
+def renorm {
+    v_lc = v_tadr[0]
+    v_lh = v_tadh[0]
+    call size_of
+    v_cx = (v_cx - v_ccx) / v_ls
+    v_cy = (v_cy - v_ccy) / v_ls
+    v_cw = v_cw / v_ls
+    # the copy we just entered becomes the root
+    v_H = v_tadh[0]
+    for v_lv in (0, v_tdepth - 2, 1)
+        v_tadr[v_lv] = v_tadr[v_lv + 1]
+        v_tadh[v_lv] = v_tadh[v_lv + 1]
+    endfor v_lv
+    v_tdepth = v_tdepth - 1
+    v_levels_since_hover = v_levels_since_hover + 1
+}
+
+def dive_step {
+    call target_pos
+    if v_tmin < 0.06 then
+        # the branch we were heading for has shrunk away: pick another
+        call new_target
+        call target_pos
+    endif
+    v_mx = (v_tx - v_cx) * 0.04
+    v_my = (v_ty - v_cy) * 0.04
+    v_ml = sqrt(v_mx * v_mx + v_my * v_my)
+    v_mlim = 0.012 * v_cw
+    if v_ml > v_mlim then
+        v_mx = v_mx * v_mlim / v_ml
+        v_my = v_my * v_mlim / v_ml
+    endif
+    v_cx = v_cx + v_mx
+    v_cy = v_cy + v_my
+    v_tdist = sqrt((v_tx - v_cx) * (v_tx - v_cx) + (v_ty - v_cy) * (v_ty - v_cy))
+    v_zf = min(max(1 - v_tdist / (0.3 * v_cw), 0), 1)
+    v_cw = v_cw * (1 - (1 - v_zrate) * v_zf)
+    # target well off-screen: pull back (at most to the whole square) while travelling
+    if v_tdist > 0.6 * v_cw and v_cw < 2.4 then
+        v_cw = v_cw * 1.012
+    endif
+
+    v_rc = v_tadr[0]
+    v_lc = v_rc
+    v_lh = v_tadh[0]
+    call size_of
+    if v_cw < 1.6 * v_ls then
+        call set_basis
+        v_ok = 1
+        for v_i in (0, 3, 1)
+            v_qx = v_cx + v_cox[v_i] * v_m11 + v_coy[v_i] * v_m12
+            v_qy = v_cy + v_cox[v_i] * v_m21 + v_coy[v_i] * v_m22
+            call cell_of
+            if v_child != v_rc then
+                v_ok = 0
+            endif
+        endfor v_i
+        if v_ok == 1 then
+            call renorm
+            if v_tdepth < 4 then
+                call new_target
+            endif
+            call target_pos
+            call rand
+            if v_levels_since_hover >= 2 and v_rnd < 0.35 then
+                call start_hover
+            endif
+        endif
+    endif
+}
+
+def start_hover {
+    # pull back to the whole square, then change the rule while it is in view
+    v_mode = 2
+    v_mode_left = 400
+    v_hover_ruled = 0
+    v_levels_since_hover = 0
+    call rand
+    if v_rnd < 0.5 then
+        v_spin = -v_spin
+    endif
+}
+
+def start_dive {
+    v_mode = 1
+    call rand
+    v_zrate = 0.9915 + 0.003 * v_rnd
+}
+
+# ---------------- Looks ----------------
+# hb base hue, spread (lineage), bf fill, bev bevel light, hbg/bbg background
+v_num_pal = 5
+create_array(v_pal_order, v_num_pal)
+create_array(v_mhb, v_num_pal)
+create_array(v_mspread, v_num_pal)
+create_array(v_mbf, v_num_pal)
+create_array(v_mbev, v_num_pal)
+create_array(v_mhbg, v_num_pal)
+create_array(v_mbbg, v_num_pal)
+
+# 0 TERRACOTTA
+v_mhb[0] = 8
+v_mspread[0] = 6
+v_mbf[0] = 44
+v_mbev[0] = 34
+v_mhbg[0] = 70
+v_mbbg[0] = 3
+
+# 1 JADE
+v_mhb[1] = 30
+v_mspread[1] = 8
+v_mbf[1] = 40
+v_mbev[1] = 32
+v_mhbg[1] = 60
+v_mbbg[1] = 3
+
+# 2 COBALT
+v_mhb[2] = 64
+v_mspread[2] = 7
+v_mbf[2] = 40
+v_mbev[2] = 36
+v_mhbg[2] = 80
+v_mbbg[2] = 4
+
+# 3 CANDY
+v_mhb[3] = 85
+v_mspread[3] = 18
+v_mbf[3] = 44
+v_mbev[3] = 30
+v_mhbg[3] = 60
+v_mbbg[3] = 3
+
+# 4 GOLD
+v_mhb[4] = 12
+v_mspread[4] = 4
+v_mbf[4] = 46
+v_mbev[4] = 36
+v_mhbg[4] = 66
+v_mbbg[4] = 3
+
+v_hb = v_mhb[0]
+v_fhb = v_hb
+v_thb = v_hb
+v_spread = v_mspread[0]
+v_fspread = v_spread
+v_tspread = v_spread
+v_bf = v_mbf[0]
+v_fbf = v_bf
+v_tbf = v_bf
+v_bev = v_mbev[0]
+v_fbev = v_bev
+v_tbev = v_bev
+v_hbg = v_mhbg[0]
+v_fhbg = v_hbg
+v_thbg = v_hbg
+v_bbg = v_mbbg[0]
+v_fbbg = v_bbg
+v_tbbg = v_bbg
+v_pal_slot = 99
+v_last_pal = -1
+v_pal_timer = 0
+v_xf = 0
+v_xf_len = 120
+
+def shuffle_palettes {
+    for v_i in (0, v_num_pal - 1, 1)
+        v_pal_order[v_i] = v_i
+    endfor v_i
+    for v_i in (v_num_pal - 1, 1, -1)
+        call rand
+        v_j = floor(v_rnd * (v_i + 1))
+        v_tmp = v_pal_order[v_i]
+        v_pal_order[v_i] = v_pal_order[v_j]
+        v_pal_order[v_j] = v_tmp
+    endfor v_i
+    if v_pal_order[0] == v_last_pal then
+        v_tmp = v_pal_order[0]
+        v_pal_order[0] = v_pal_order[v_num_pal - 1]
+        v_pal_order[v_num_pal - 1] = v_tmp
+    endif
+    v_pal_slot = 0
+}
+
+def next_palette {
+    if v_pal_slot >= v_num_pal then
+        call shuffle_palettes
+    endif
+    v_pal = v_pal_order[v_pal_slot]
+    v_pal_slot = v_pal_slot + 1
+    v_last_pal = v_pal
+    v_fhb = v_hb
+    v_thb = v_mhb[v_pal]
+    v_fspread = v_spread
+    v_tspread = v_mspread[v_pal]
+    v_fbf = v_bf
+    v_tbf = v_mbf[v_pal]
+    v_fbev = v_bev
+    v_tbev = v_mbev[v_pal]
+    v_fhbg = v_hbg
+    v_thbg = v_mhbg[v_pal]
+    v_fbbg = v_bbg
+    v_tbbg = v_mbbg[v_pal]
+    v_xf = 1
+    call rand
+    v_pal_timer = 1200 + floor(600 * v_rnd)
+}
+
+def paint_step {
+    if v_xf > 0 then
+        v_u = v_xf / v_xf_len
+        v_u = v_u * v_u * (3 - 2 * v_u)
+        v_hb = v_fhb + (v_thb - v_fhb) * v_u
+        v_spread = v_fspread + (v_tspread - v_fspread) * v_u
+        v_bf = v_fbf + (v_tbf - v_fbf) * v_u
+        v_bev = v_fbev + (v_tbev - v_fbev) * v_u
+        v_hbg = v_fhbg + (v_thbg - v_fhbg) * v_u
+        v_bbg = v_fbbg + (v_tbbg - v_fbbg) * v_u
+        v_xf = v_xf + 1
+        if v_xf > v_xf_len then
+            v_xf = 0
+        endif
+    endif
+    v_pal_timer = v_pal_timer - 1
+    if v_pal_timer <= 0 then
+        call next_palette
+    endif
+}
+
+v_phase = 0
+v_fade = 0
+v_lang = 0
+v_lx = 1
+v_ly = 0
+
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = v_half
+v_dummy_y[0] = v_half
+
+field_program carpet {
+    size 64
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_gx = grid_x - v_half + 0.5
+        v_gy = v_half - grid_y - 0.5
+        v_x = v_cx + v_gx * v_m11 + v_gy * v_m12
+        v_y = v_cy + v_gx * v_m21 + v_gy * v_m22
+        v_h = v_H
+        v_m = 1
+        v_act = 1
+        v_lin = 0
+        # level 1
+        v_ci = clamp(floor(v_x * 1.5 + 0.5), -1, 1)
+        v_cj = clamp(floor(v_y * 1.5 + 0.5), -1, 1)
+        v_c = (v_ci + 1) * 3 + v_cj + 1
+        v_ct = abs(v_ci) + abs(v_cj)
+        v_base = v_hcen + (v_hedg - v_hcen) * (v_ct == 1) + (v_hcor - v_hcen) * (v_ct == 2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = max(v_base * (v_jlo + (1 - v_jlo) * v_su * v_su * (3 - 2 * v_su)), 0.01)
+        v_act = v_act * (v_m * v_sz0 > 5)
+        v_se = where(v_act > 0, v_s, 1)
+        v_x = (v_x - v_act * v_ci * 0.6666666666666666) / v_se
+        v_y = (v_y - v_act * v_cj * 0.6666666666666666) / v_se
+        v_m = v_m * v_se
+        v_lin = v_lin + v_act * (v_ct - 1) * clamp(1 - abs(v_m * v_sz0 - 30) / 24, 0, 1)
+        # level 2
+        v_ci = clamp(floor(v_x * 1.5 + 0.5), -1, 1)
+        v_cj = clamp(floor(v_y * 1.5 + 0.5), -1, 1)
+        v_c = (v_ci + 1) * 3 + v_cj + 1
+        v_ct = abs(v_ci) + abs(v_cj)
+        v_base = v_hcen + (v_hedg - v_hcen) * (v_ct == 1) + (v_hcor - v_hcen) * (v_ct == 2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = max(v_base * (v_jlo + (1 - v_jlo) * v_su * v_su * (3 - 2 * v_su)), 0.01)
+        v_act = v_act * (v_m * v_sz0 > 5)
+        v_se = where(v_act > 0, v_s, 1)
+        v_x = (v_x - v_act * v_ci * 0.6666666666666666) / v_se
+        v_y = (v_y - v_act * v_cj * 0.6666666666666666) / v_se
+        v_m = v_m * v_se
+        v_lin = v_lin + v_act * (v_ct - 1) * clamp(1 - abs(v_m * v_sz0 - 30) / 24, 0, 1)
+        # level 3
+        v_ci = clamp(floor(v_x * 1.5 + 0.5), -1, 1)
+        v_cj = clamp(floor(v_y * 1.5 + 0.5), -1, 1)
+        v_c = (v_ci + 1) * 3 + v_cj + 1
+        v_ct = abs(v_ci) + abs(v_cj)
+        v_base = v_hcen + (v_hedg - v_hcen) * (v_ct == 1) + (v_hcor - v_hcen) * (v_ct == 2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = max(v_base * (v_jlo + (1 - v_jlo) * v_su * v_su * (3 - 2 * v_su)), 0.01)
+        v_act = v_act * (v_m * v_sz0 > 5)
+        v_se = where(v_act > 0, v_s, 1)
+        v_x = (v_x - v_act * v_ci * 0.6666666666666666) / v_se
+        v_y = (v_y - v_act * v_cj * 0.6666666666666666) / v_se
+        v_m = v_m * v_se
+        v_lin = v_lin + v_act * (v_ct - 1) * clamp(1 - abs(v_m * v_sz0 - 30) / 24, 0, 1)
+        # level 4
+        v_ci = clamp(floor(v_x * 1.5 + 0.5), -1, 1)
+        v_cj = clamp(floor(v_y * 1.5 + 0.5), -1, 1)
+        v_c = (v_ci + 1) * 3 + v_cj + 1
+        v_ct = abs(v_ci) + abs(v_cj)
+        v_base = v_hcen + (v_hedg - v_hcen) * (v_ct == 1) + (v_hcor - v_hcen) * (v_ct == 2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = max(v_base * (v_jlo + (1 - v_jlo) * v_su * v_su * (3 - 2 * v_su)), 0.01)
+        v_act = v_act * (v_m * v_sz0 > 5)
+        v_se = where(v_act > 0, v_s, 1)
+        v_x = (v_x - v_act * v_ci * 0.6666666666666666) / v_se
+        v_y = (v_y - v_act * v_cj * 0.6666666666666666) / v_se
+        v_m = v_m * v_se
+        v_lin = v_lin + v_act * (v_ct - 1) * clamp(1 - abs(v_m * v_sz0 - 30) / 24, 0, 1)
+        # level 5
+        v_ci = clamp(floor(v_x * 1.5 + 0.5), -1, 1)
+        v_cj = clamp(floor(v_y * 1.5 + 0.5), -1, 1)
+        v_c = (v_ci + 1) * 3 + v_cj + 1
+        v_ct = abs(v_ci) + abs(v_cj)
+        v_base = v_hcen + (v_hedg - v_hcen) * (v_ct == 1) + (v_hcor - v_hcen) * (v_ct == 2)
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        v_su = v_h * 0.00003528594970703125
+        v_su = v_su - floor(v_su)
+        v_s = max(v_base * (v_jlo + (1 - v_jlo) * v_su * v_su * (3 - 2 * v_su)), 0.01)
+        v_act = v_act * (v_m * v_sz0 > 5)
+        v_se = where(v_act > 0, v_s, 1)
+        v_x = (v_x - v_act * v_ci * 0.6666666666666666) / v_se
+        v_y = (v_y - v_act * v_cj * 0.6666666666666666) / v_se
+        v_m = v_m * v_se
+        v_lin = v_lin + v_act * (v_ct - 1) * clamp(1 - abs(v_m * v_sz0 - 30) / 24, 0, 1)
+        # ---- signed distance to the last square, in pixels ----
+        v_ax = abs(v_x)
+        v_ay = abs(v_y)
+        v_dp = (max(v_ax, v_ay) - 1) * v_m * v_invk
+
+        # ---- paint ----
+        v_in = v_dp < 0
+        v_xm = v_ax > v_ay
+        v_nx = where(v_xm, where(v_x > 0, 1, -1), 0)
+        v_ny = where(v_xm, 0, where(v_y > 0, 1, -1))
+        v_bevel = clamp(1 + v_dp / 2.5, 0, 1)
+        v_lit = (v_nx * v_lx + v_ny * v_ly) * v_bevel
+        v_wash = 0.8 + 0.2 * sin(v_lin * 1.4 + v_phase)
+        v_hue = v_hb + v_spread * v_lin
+        v_bri_in = (v_bf + v_bev * v_lit + 18 * v_bevel) * v_wash * clamp(v_m * v_sz0 / 3, 0.3, 1)
+        v_ad = abs(v_dp)
+        v_glow = 30 / (1 + 0.5 * v_ad * v_ad)
+        v_sh1 = sin(grid_x * 0.21 + grid_y * 0.13 + v_phase * 0.7) * sin(grid_y * 0.19 - grid_x * 0.09 - v_phase * 0.4)
+        v_bg = v_bbg * (0.6 + 0.6 * v_sh1 * v_sh1)
+        v_bri = where(v_in, v_bri_in, max(v_glow, v_bg))
+        v_hue = where(v_in + (v_glow > v_bg), v_hue, v_hbg)
+        v_bri = v_bri * v_fade
+        v_hue = v_hue - floor(v_hue / 100) * 100
+        v_out = where(v_bri >= 1, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 1, 99), -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+# ---------------- Main ----------------
+call shuffle_palettes
+call next_palette
+v_xf = 0
+v_hb = v_thb
+v_spread = v_tspread
+v_bf = v_tbf
+v_bev = v_tbev
+v_hbg = v_thbg
+v_bbg = v_tbbg
+call rand
+v_spin = 0.001 + 0.0015 * v_rnd
+call rand
+if v_rnd < 0.5 then
+    v_spin = -v_spin
+endif
+call rand
+v_lang = v_rnd * 6.283
+v_frame = 0
+v_mode = 0
+
+while true then
+    if v_mode == 0 then
+        # BUILD: a solid square fades in, then punches out its holes
+        v_fade = min(v_frame / 60, 1)
+        if v_frame == 70 then
+            v_rule_len = 240
+            call pick_rule
+        endif
+        if v_frame >= 330 then
+            v_rule_len = 180
+            call new_target
+            call start_dive
+        endif
+    endif
+    if v_mode == 1 then
+        call dive_step
+    endif
+    if v_mode == 2 then
+        v_cw = v_cw + (2.3 - v_cw) * 0.02
+        v_cx = v_cx * 0.98
+        v_cy = v_cy * 0.98
+        if v_hover_ruled == 0 and v_cw > 1.7 then
+            call pick_rule
+            v_hover_ruled = 1
+            v_mode_left = v_rule_len + 40
+        endif
+        v_mode_left = v_mode_left - 1
+        if v_mode_left <= 0 and v_hover_ruled == 1 then
+            call new_target
+            call start_dive
+        endif
+    endif
+    v_spin_now = v_spin
+    if v_mode == 2 then
+        v_spin_now = v_spin * 3
+    endif
+    v_th = v_th + v_spin_now
+    call set_basis
+    call rule_step
+    call paint_step
+    v_lang = v_lang + 0.012
+    v_lx = cos(v_lang)
+    v_ly = sin(v_lang)
+    v_phase = v_phase + 0.05
+    v_frame = v_frame + 1
+
+    begin_frame
+        field_render(carpet)
+    end_frame
+endwhile

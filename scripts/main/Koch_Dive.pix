@@ -1,0 +1,987 @@
+# Koch Dive — an endless, never-repeating dive into a random Koch coastline
+#
+# The coast is a Koch curve where every copy, at every scale, rolls its own
+# dice for a signed spike angle: positive spikes point out to sea, negative
+# ones cut inland as bays. The result reads like a real fractal shoreline,
+# and no two copies are alike.
+#
+# The angle range is kept inside an envelope that was checked numerically:
+# while any spike may point inland, every angle stays within +-60 degrees;
+# only when all spikes point outward may they grow to 84 degrees. Outside
+# that envelope, neighbouring copies overlap, and the fold renderer (which
+# gives each pixel to exactly one copy) would clip them into a torn line.
+# A negative angle tilts the spike inland (no mirroring), so as the range
+# drifts a spike folds smoothly from outward, through flat, to inward.
+# Nothing pops.
+#
+# Shading far from the shore uses screen-space effects only: a fold
+# renderer's distance is exact near the curve but jumps across fold lines
+# further away, so distance-driven bands out at sea or inland would tear.
+#
+# The camera dives forever. At each step it picks one of the four smaller
+# copies of the stretch it is looking at (a tip, a flank, a spike) and glides
+# into it. When it is deep enough, the whole world is quietly re-expressed in
+# that copy's own coordinates ("renormalised"), so the numbers never shrink
+# and the zoom never runs out of precision. The hand-over is pixel-exact:
+# you never see it happen.
+#
+# Other things that keep it alive:
+#   CRUISE  — now and then the dive pauses and the camera sails sideways
+#             along the coast (the top level is an endless row of copies)
+#   PULSES  — bright sparks race along the shoreline in both directions
+#   MORPH   — the signed spike-angle range drifts, so the coast slowly
+#             changes character: soft bays, deep inlets, sharp needles
+#   LOOKS   — paint presets crossfade every ~45 s:
+#             COAST, NEON, LAVA, ICE, NIGHT
+#   SEED    — seeded from the clock, so every run is a different coastline
+#
+# Camera / renormalisation maths and the field program must agree exactly,
+# so the per-copy dice use an integer hash that is exact in doubles.
+# value { } cannot loop: the 8 fold levels are unrolled.
+
+fps(30)
+throttle(0)
+
+v_half = 32
+v_M = 1048576
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+# ---------------- Coastline dice ----------------
+call rand
+v_H = floor(v_rnd * v_M)
+v_L0 = 1
+# Signed spike-angle range (radians); drifts toward random targets.
+# Negative = spike cuts inland. Safe envelope: see header.
+call rand
+v_alo = radians(-40 + 50 * v_rnd)
+v_ahi = radians(58)
+v_alo_t = v_alo
+v_ahi_t = v_ahi
+v_morph_timer = 0
+v_hb = 0.5
+
+def set_hull {
+    # bound on how far a copy strays from its base line (used to lock land/sea)
+    v_am = max(abs(v_alo), abs(v_ahi))
+    v_tr = 1 / (2 + 2 * cos(v_am))
+    v_hb = v_tr * sin(v_am) / (1 - v_tr) + 0.05
+}
+
+# Highest safe spike angle for a given low end: 60 deg while any spike can
+# point inland, rising smoothly to 84 deg once the low end is 10 deg or more
+def safe_hi {
+    v_hmax = radians(60) + radians(24) * min(max(v_alo / radians(10), 0), 1)
+}
+
+def pick_morph {
+    # low end: clearly inland (-58..-25) or clearly outward (15..45)
+    call rand
+    v_lo_deg = -58 + 33 * v_rnd
+    call rand
+    if v_rnd < 0.45 then
+        call rand
+        v_lo_deg = 15 + 30 * v_rnd
+    endif
+    v_alo_t = radians(v_lo_deg)
+    v_hcap = 60 + 24 * min(max(v_lo_deg / 10, 0), 1)
+    v_hmin = max(v_lo_deg + 10, 40)
+    call rand
+    v_ahi_t = radians(v_hmin + (v_hcap - v_hmin) * v_rnd)
+    call rand
+    v_morph_timer = 600 + floor(400 * v_rnd)
+}
+
+def morph_step {
+    v_alo = v_alo + (v_alo_t - v_alo) * 0.004
+    v_ahi = v_ahi + (v_ahi_t - v_ahi) * 0.004
+    v_alo = max(v_alo, radians(-60))
+    call safe_hi
+    v_ahi = min(v_ahi, v_hmax)
+    v_ahi = max(v_ahi, v_alo + radians(5))
+    call set_hull
+    v_morph_timer = v_morph_timer - 1
+    if v_morph_timer <= 0 then
+        call pick_morph
+    endif
+}
+
+# ---------------- Scalar copies of the field maths (camera) ----------------
+# lvl: v_lh -> v_lF, v_lr, v_lnx, v_lny
+def lvl {
+    v_au = v_lh * 0.00003528594970703125
+    v_au = v_au - floor(v_au)
+    # skew toward the ends of the range: few flat spikes, mostly clear in/out
+    v_la = v_alo + (v_ahi - v_alo) * (0.5 - 0.5 * cos(3.141592653589793 * v_au))
+    # a negative angle simply tilts the spike inland (no mirroring, so the
+    # shape passes smoothly through flat at 0 degrees)
+    v_lF = 1
+    v_lch = cos(v_la * 0.5)
+    v_lsh = sin(v_la * 0.5)
+    v_lr = 1 / (4 * v_lch * v_lch)
+    v_lnx = -v_lch
+    v_lny = -v_lsh
+}
+
+# hn: (v_lh, v_lc) -> v_hout
+def hn {
+    v_hq = v_lh * 1103515 + v_lc * 389117 + 7
+    v_hout = v_hq - floor(v_hq / v_M) * v_M
+}
+
+# cellhash: (v_H, v_cj) -> v_hj
+def cellhash {
+    v_hj = v_H
+    if v_cj != 0 then
+        v_lh = v_H
+        v_lc = v_cj + 101
+        call hn
+        v_hj = v_hout
+    endif
+}
+
+# child_of: (v_qx, v_qy) in cell frame, v_lh -> v_child
+def child_of {
+    call lvl
+    v_wx = v_qx
+    v_wy = v_qy * v_lF
+    v_ws = 0
+    if v_wx > 0.5 then
+        v_wx = 1 - v_wx
+        v_ws = 1
+    endif
+    v_wd = (v_wx - v_lr) * v_lnx + v_wy * v_lny
+    v_wf = 0
+    if v_wd < 0 then
+        v_wf = 1
+    endif
+    v_child = v_wf
+    if v_ws == 1 then
+        v_child = 3 - v_wf
+    endif
+}
+
+# to_child: (v_qx, v_qy), v_lh, v_lc, v_isvec -> (v_qx, v_qy), v_det
+def to_child {
+    call lvl
+    v_qy = v_qy * v_lF
+    v_det = v_lF
+    if v_lc >= 2 then
+        v_det = -v_det
+        if v_isvec == 1 then
+            v_qx = -v_qx
+        else
+            v_qx = 1 - v_qx
+        endif
+    endif
+    if v_lc == 1 or v_lc == 2 then
+        v_det = -v_det
+        v_wd = v_qx * v_lnx + v_qy * v_lny
+        if v_isvec == 0 then
+            v_wd = (v_qx - v_lr) * v_lnx + v_qy * v_lny
+        endif
+        v_qx = v_qx - 2 * v_wd * v_lnx
+        v_qy = v_qy - 2 * v_wd * v_lny
+    endif
+    v_qx = v_qx / v_lr
+    v_qy = v_qy / v_lr
+}
+
+# from_child: inverse of to_child
+def from_child {
+    call lvl
+    v_qx = v_qx * v_lr
+    v_qy = v_qy * v_lr
+    if v_lc == 1 or v_lc == 2 then
+        v_wd = v_qx * v_lnx + v_qy * v_lny
+        if v_isvec == 0 then
+            v_wd = (v_qx - v_lr) * v_lnx + v_qy * v_lny
+        endif
+        v_qx = v_qx - 2 * v_wd * v_lnx
+        v_qy = v_qy - 2 * v_wd * v_lny
+    endif
+    if v_lc >= 2 then
+        if v_isvec == 1 then
+            v_qx = -v_qx
+        else
+            v_qx = 1 - v_qx
+        endif
+    endif
+    v_qy = v_qy * v_lF
+}
+
+# param_at: (v_qx, v_qy) world -> v_tq  (position along the coast)
+def param_at {
+    v_cj = floor(v_qx)
+    call cellhash
+    v_lh = v_hj
+    v_wx = v_qx - v_cj
+    v_wy = v_qy
+    v_wt0 = v_cj
+    v_wdr = 1
+    v_wsp = 1
+    for v_lv in (1, 8, 1)
+        call lvl
+        v_wy = v_wy * v_lF
+        v_ws = 0
+        if v_wx > 0.5 then
+            v_wx = 1 - v_wx
+            v_ws = 1
+        endif
+        v_wd = (v_wx - v_lr) * v_lnx + v_wy * v_lny
+        v_wf = 0
+        if v_wd < 0 then
+            v_wf = 1
+            v_wx = v_wx - 2 * v_wd * v_lnx
+            v_wy = v_wy - 2 * v_wd * v_lny
+        endif
+        v_wc = v_wf
+        v_wrv = v_wf
+        if v_ws == 1 then
+            v_wc = 3 - v_wf
+            v_wrv = 1 - v_wf
+        endif
+        v_wt0 = v_wt0 + v_wdr * v_wsp * (v_wc + v_wrv) / 4
+        v_wdr = v_wdr * (1 - 2 * v_wrv)
+        v_wsp = v_wsp / 4
+        v_wx = v_wx / v_lr
+        v_wy = v_wy / v_lr
+        v_lc = v_wc
+        call hn
+        v_lh = v_hout
+    endfor v_lv
+    v_tq = v_wt0 + v_wdr * v_wsp * min(max(v_wx, 0), 1)
+}
+
+# ---------------- Camera ----------------
+v_cx = 0.5
+v_cy = 0.0
+v_cw = 1.1
+v_th = 0
+v_hd = 1
+v_m11 = 0
+v_m12 = 0
+v_m21 = 0
+v_m22 = 0
+v_invk = 1
+
+v_mode = 0            # 0 dive, 1 cruise
+v_mode_left = 0
+v_dj = 0              # dive: cell, child, target param in child
+v_dc = 0
+v_dq = 0.5
+v_zrate = 0.992
+v_ease = 0.04
+v_cruise_dir = 1
+
+create_array(v_cox, 4)
+create_array(v_coy, 4)
+v_cox[0] = -32
+v_coy[0] = -32
+v_cox[1] = 32
+v_coy[1] = -32
+v_cox[2] = -32
+v_coy[2] = 32
+v_cox[3] = 32
+v_coy[3] = 32
+
+def set_basis {
+    v_k = v_cw / 64
+    v_c = cos(v_th)
+    v_s = sin(v_th)
+    v_m11 = v_c * v_k
+    v_m21 = v_s * v_k
+    v_m12 = -v_s * v_k * v_hd
+    v_m22 = v_c * v_k * v_hd
+    v_invk = 1 / v_k
+}
+
+def start_dive {
+    # child to dive into: often the one under the camera, otherwise any
+    v_dj = floor(v_cx)
+    call rand
+    if v_rnd < 0.45 then
+        v_cj = v_dj
+        call cellhash
+        v_lh = v_hj
+        v_qx = v_cx - v_dj
+        v_qy = v_cy
+        call child_of
+        v_dc = v_child
+    else
+        call rand
+        v_dc = floor(v_rnd * 4)
+    endif
+    call rand
+    v_dq = 0.35 + 0.3 * v_rnd
+    if v_dc == 1 or v_dc == 2 then
+        v_dq = 0.55 + 0.15 * v_rnd
+    endif
+    call rand
+    v_zrate = 0.9905 + 0.004 * v_rnd
+    v_mode = 0
+}
+
+def start_cruise {
+    v_mode = 1
+    call rand
+    v_mode_left = 240 + floor(240 * v_rnd)
+    v_cruise_dir = 1
+    call rand
+    if v_rnd < 0.5 then
+        v_cruise_dir = -1
+    endif
+}
+
+# Re-express the camera (and pulses) in child v_dc of cell v_dj
+def renorm {
+    v_cj = v_dj
+    call cellhash
+    v_lh = v_hj
+    v_lc = v_dc
+    call lvl
+    v_rF = v_lF
+    v_rr = v_lr
+    # basis vector
+    v_qx = cos(v_th) * v_cw
+    v_qy = sin(v_th) * v_cw
+    v_isvec = 1
+    v_lh = v_hj
+    v_lc = v_dc
+    call to_child
+    v_th = atan2(v_qy, v_qx)
+    v_cw = sqrt(v_qx * v_qx + v_qy * v_qy)
+    v_hd = v_hd * v_det
+    # centre
+    v_qx = v_cx - v_dj
+    v_qy = v_cy
+    v_isvec = 0
+    v_lh = v_hj
+    v_lc = v_dc
+    call to_child
+    v_cx = v_qx
+    v_cy = v_qy
+    # pulses: coast parameter of the old root -> child's own parameter
+    v_rrv = 0
+    if v_dc == 1 or v_dc == 3 then
+        v_rrv = 1
+    endif
+    v_rst = v_dj + (v_dc + v_rrv) / 4
+    for v_i in (0, v_np - 1, 1)
+        v_pp[v_i] = (v_pp[v_i] - v_rst) * 4 * (1 - 2 * v_rrv)
+        v_pdir[v_i] = v_pdir[v_i] * (1 - 2 * v_rrv)
+    endfor v_i
+    # new root
+    v_L0 = v_L0 * v_rF
+    v_lh = v_hj
+    v_lc = v_dc
+    call hn
+    v_H = v_hout
+}
+
+def dive_step {
+    v_cj = v_dj
+    call cellhash
+    v_lh = v_hj
+    v_lc = v_dc
+    v_qx = v_dq
+    v_qy = 0
+    v_isvec = 0
+    call from_child
+    v_tx = v_qx + v_dj
+    v_ty = v_qy
+    v_rr = v_lr
+    # glide toward the target, but never faster than ~1% of the view per frame
+    v_mx = (v_tx - v_cx) * v_ease
+    v_my = (v_ty - v_cy) * v_ease
+    v_ml = sqrt(v_mx * v_mx + v_my * v_my)
+    v_mlim = 0.009 * v_cw
+    if v_ml > v_mlim then
+        v_mx = v_mx * v_mlim / v_ml
+        v_my = v_my * v_mlim / v_ml
+    endif
+    v_cx = v_cx + v_mx
+    v_cy = v_cy + v_my
+    # only zoom while the target is near the middle of the view
+    v_tdist = sqrt((v_tx - v_cx) * (v_tx - v_cx) + (v_ty - v_cy) * (v_ty - v_cy))
+    v_zf = min(max(1 - v_tdist / (0.3 * v_cw), 0), 1)
+    v_cw = v_cw * (1 - (1 - v_zrate) * v_zf)
+    # sea direction of the target copy, in root coordinates
+    v_qx = 0
+    v_qy = v_L0 * v_lF
+    v_isvec = 1
+    v_lh = v_hj
+    v_lc = v_dc
+    call from_child
+    v_seax = v_qx
+    v_seay = v_qy
+    if v_cw < 0.42 * v_rr then
+        # ready once the whole view sits inside that copy
+        call set_basis
+        v_ok = 1
+        for v_i in (0, 3, 1)
+            v_px = v_cx + v_cox[v_i] * v_m11 + v_coy[v_i] * v_m12 - v_dj
+            v_py = v_cy + v_cox[v_i] * v_m21 + v_coy[v_i] * v_m22
+            if v_px < 0 or v_px > 1 then
+                v_ok = 0
+            else
+                v_qx = v_px
+                v_qy = v_py
+                v_lh = v_hj
+                call child_of
+                if v_child != v_dc then
+                    v_ok = 0
+                else
+                    v_qx = v_px
+                    v_qy = v_py
+                    v_isvec = 0
+                    v_lh = v_hj
+                    v_lc = v_dc
+                    call to_child
+                    if v_qx < 0 or v_qx > 1 then
+                        v_ok = 0
+                    endif
+                endif
+            endif
+        endfor v_i
+        if v_ok == 1 or v_cw < 0.06 * v_rr then
+            call renorm
+            call rand
+            if v_rnd < 0.2 then
+                call start_cruise
+            else
+                call start_dive
+            endif
+        endif
+    endif
+}
+
+def cruise_step {
+    v_cx = v_cx + v_cruise_dir * v_cw * 0.0055
+    v_cy = v_cy + (v_L0 * 0.08 * v_cw - v_cy) * 0.02
+    v_cw = v_cw + (0.5 - v_cw) * 0.01
+    v_seax = 0
+    v_seay = v_L0
+    v_mode_left = v_mode_left - 1
+    if v_mode_left <= 0 then
+        call start_dive
+    endif
+}
+
+def steer {
+    # turn so the sea is up (screen +y) along the current stretch of coast
+    v_tgt = atan2(-v_seax * v_hd, v_seay * v_hd)
+    v_dth = v_tgt - v_th
+    v_dth = v_dth - floor((v_dth + pi) / tau) * tau
+    v_th = v_th + max(min(v_dth * 0.03, 0.012), -0.012)
+}
+
+# ---------------- Pulses ----------------
+v_np = 4
+create_array(v_pp, v_np)
+create_array(v_pdir, v_np)
+for v_i in (0, v_np - 1, 1)
+    v_pp[v_i] = -100
+    v_pdir[v_i] = 1 - 2 * (v_i % 2)
+endfor v_i
+v_p0 = -100
+v_p1 = -100
+v_p2 = -100
+v_p3 = -100
+v_pw = 0.01
+
+def pulses {
+    v_qx = v_cx
+    v_qy = v_cy
+    call param_at
+    v_tcam = v_tq
+    v_span = 0.9 * exp(1.262 * log(v_cw))
+    v_pw = v_span * 0.035
+    for v_i in (0, v_np - 1, 1)
+        v_pp[v_i] = v_pp[v_i] + v_pdir[v_i] * v_span / 120
+        if abs(v_pp[v_i] - v_tcam) > 1.3 * v_span then
+            call rand
+            v_pp[v_i] = v_tcam - v_pdir[v_i] * v_span * (0.7 + 0.6 * v_rnd)
+        endif
+    endfor v_i
+    v_p0 = v_pp[0]
+    v_p1 = v_pp[1]
+    v_p2 = v_pp[2]
+    v_p3 = v_pp[3]
+}
+
+# ---------------- Looks ----------------
+# hl line hue, hsea, bsea, wave, hland, bland, lgrad, terr, hp pulse hue
+v_num_pal = 5
+create_array(v_pal_order, v_num_pal)
+create_array(v_mhl, v_num_pal)
+create_array(v_mhsea, v_num_pal)
+create_array(v_mbsea, v_num_pal)
+create_array(v_mwave, v_num_pal)
+create_array(v_mhland, v_num_pal)
+create_array(v_mbland, v_num_pal)
+create_array(v_mlgrad, v_num_pal)
+create_array(v_mterr, v_num_pal)
+create_array(v_mhp, v_num_pal)
+
+# 0 COAST
+v_mhl[0] = 14
+v_mhsea[0] = 62
+v_mbsea[0] = 6
+v_mwave[0] = 18
+v_mhland[0] = 30
+v_mbland[0] = 10
+v_mlgrad[0] = 18
+v_mterr[0] = 8
+v_mhp[0] = 52
+
+# 1 NEON
+v_mhl[1] = 52
+v_mhsea[1] = 72
+v_mbsea[1] = 4
+v_mwave[1] = 14
+v_mhland[1] = 83
+v_mbland[1] = 5
+v_mlgrad[1] = 12
+v_mterr[1] = 6
+v_mhp[1] = 14
+
+# 2 LAVA
+v_mhl[2] = 10
+v_mhsea[2] = 76
+v_mbsea[2] = 3
+v_mwave[2] = 10
+v_mhland[2] = 2
+v_mbland[2] = 12
+v_mlgrad[2] = 30
+v_mterr[2] = 12
+v_mhp[2] = 16
+
+# 3 ICE
+v_mhl[3] = 56
+v_mhsea[3] = 66
+v_mbsea[3] = 5
+v_mwave[3] = 16
+v_mhland[3] = 50
+v_mbland[3] = 14
+v_mlgrad[3] = 20
+v_mterr[3] = 6
+v_mhp[3] = 84
+
+# 4 NIGHT
+v_mhl[4] = 40
+v_mhsea[4] = 66
+v_mbsea[4] = 1
+v_mwave[4] = 6
+v_mhland[4] = 66
+v_mbland[4] = 1
+v_mlgrad[4] = 4
+v_mterr[4] = 0
+v_mhp[4] = 8
+
+v_hl = v_mhl[0]
+v_fhl = v_hl
+v_thl = v_hl
+v_hsea = v_mhsea[0]
+v_fhsea = v_hsea
+v_thsea = v_hsea
+v_bsea = v_mbsea[0]
+v_fbsea = v_bsea
+v_tbsea = v_bsea
+v_wave = v_mwave[0]
+v_fwave = v_wave
+v_twave = v_wave
+v_hland = v_mhland[0]
+v_fhland = v_hland
+v_thland = v_hland
+v_bland = v_mbland[0]
+v_fbland = v_bland
+v_tbland = v_bland
+v_lgrad = v_mlgrad[0]
+v_flgrad = v_lgrad
+v_tlgrad = v_lgrad
+v_terr = v_mterr[0]
+v_fterr = v_terr
+v_tterr = v_terr
+v_hp = v_mhp[0]
+v_fhp = v_hp
+v_thp = v_hp
+v_pal_slot = 99
+v_last_pal = -1
+v_pal_timer = 0
+v_xf = 0
+v_xf_len = 120
+
+def shuffle_palettes {
+    for v_i in (0, v_num_pal - 1, 1)
+        v_pal_order[v_i] = v_i
+    endfor v_i
+    for v_i in (v_num_pal - 1, 1, -1)
+        call rand
+        v_j = floor(v_rnd * (v_i + 1))
+        v_tmp = v_pal_order[v_i]
+        v_pal_order[v_i] = v_pal_order[v_j]
+        v_pal_order[v_j] = v_tmp
+    endfor v_i
+    if v_pal_order[0] == v_last_pal then
+        v_tmp = v_pal_order[0]
+        v_pal_order[0] = v_pal_order[v_num_pal - 1]
+        v_pal_order[v_num_pal - 1] = v_tmp
+    endif
+    v_pal_slot = 0
+}
+
+def next_palette {
+    if v_pal_slot >= v_num_pal then
+        call shuffle_palettes
+    endif
+    v_pal = v_pal_order[v_pal_slot]
+    v_pal_slot = v_pal_slot + 1
+    v_last_pal = v_pal
+    v_fhl = v_hl
+    v_thl = v_mhl[v_pal]
+    v_fhsea = v_hsea
+    v_thsea = v_mhsea[v_pal]
+    v_fbsea = v_bsea
+    v_tbsea = v_mbsea[v_pal]
+    v_fwave = v_wave
+    v_twave = v_mwave[v_pal]
+    v_fhland = v_hland
+    v_thland = v_mhland[v_pal]
+    v_fbland = v_bland
+    v_tbland = v_mbland[v_pal]
+    v_flgrad = v_lgrad
+    v_tlgrad = v_mlgrad[v_pal]
+    v_fterr = v_terr
+    v_tterr = v_mterr[v_pal]
+    v_fhp = v_hp
+    v_thp = v_mhp[v_pal]
+    v_xf = 1
+    call rand
+    v_pal_timer = 1200 + floor(600 * v_rnd)
+}
+
+def paint_step {
+    if v_xf > 0 then
+        v_u = v_xf / v_xf_len
+        v_u = v_u * v_u * (3 - 2 * v_u)
+        v_hl = v_fhl + (v_thl - v_fhl) * v_u
+        v_hsea = v_fhsea + (v_thsea - v_fhsea) * v_u
+        v_bsea = v_fbsea + (v_tbsea - v_fbsea) * v_u
+        v_wave = v_fwave + (v_twave - v_fwave) * v_u
+        v_hland = v_fhland + (v_thland - v_fhland) * v_u
+        v_bland = v_fbland + (v_tbland - v_fbland) * v_u
+        v_lgrad = v_flgrad + (v_tlgrad - v_flgrad) * v_u
+        v_terr = v_fterr + (v_tterr - v_fterr) * v_u
+        v_hp = v_fhp + (v_thp - v_fhp) * v_u
+        v_xf = v_xf + 1
+        if v_xf > v_xf_len then
+            v_xf = 0
+        endif
+    endif
+    v_pal_timer = v_pal_timer - 1
+    if v_pal_timer <= 0 then
+        call next_palette
+    endif
+}
+
+v_phase = 0
+v_fade = 0
+
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = v_half
+v_dummy_y[0] = v_half
+
+field_program koch_coast {
+    size 64
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_gx = grid_x - v_half + 0.5
+        v_gy = v_half - grid_y - 0.5
+        v_x = v_cx + v_gx * v_m11 + v_gy * v_m12
+        v_y = v_cy + v_gx * v_m21 + v_gy * v_m22
+        v_cell = floor(v_x)
+        v_x = v_x - v_cell
+        v_hq = v_H * 1103515 + (v_cell + 101) * 389117 + 7
+        v_hq = v_hq - floor(v_hq / 1048576) * 1048576
+        v_h = where(v_cell == 0, v_H, v_hq)
+        v_L = v_L0
+        v_m = 1
+        v_t0 = v_cell
+        v_dr = 1
+        v_sp = 1
+        v_dec = 0
+        v_sd = 0
+        # level 1
+        v_au = v_h * 0.00003528594970703125
+        v_sa = v_alo + (v_ahi - v_alo) * (0.5 - 0.5 * cos(3.141592653589793 * (v_au - floor(v_au))))
+        v_ch = cos(v_sa * 0.5)
+        v_sh = sin(v_sa * 0.5)
+        v_r = 1 / (4 * v_ch * v_ch)
+        v_out = max(max(abs(v_y) > v_hb, v_x < -v_hb), v_x > 1 + v_hb)
+        v_sd = v_sd + v_out * (1 - v_dec) * where(v_y * v_L > 0, 1, -1)
+        v_dec = max(v_dec, v_out)
+        v_s = v_x > 0.5
+        v_x = where(v_s, 1 - v_x, v_x)
+        v_dd = (v_x - v_r) * -v_ch + v_y * -v_sh
+        v_f = v_dd < 0
+        v_x = v_x + v_f * 2 * v_dd * v_ch
+        v_y = v_y + v_f * 2 * v_dd * v_sh
+        v_c = where(v_s, 3 - v_f, v_f)
+        v_rv = where(v_s, 1 - v_f, v_f)
+        v_t0 = v_t0 + v_dr * v_sp * (v_c + v_rv) / 4
+        v_dr = v_dr * (1 - 2 * v_rv)
+        v_sp = v_sp / 4
+        v_x = v_x / v_r
+        v_y = v_y / v_r
+        v_m = v_m * v_r
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        # level 2
+        v_au = v_h * 0.00003528594970703125
+        v_sa = v_alo + (v_ahi - v_alo) * (0.5 - 0.5 * cos(3.141592653589793 * (v_au - floor(v_au))))
+        v_ch = cos(v_sa * 0.5)
+        v_sh = sin(v_sa * 0.5)
+        v_r = 1 / (4 * v_ch * v_ch)
+        v_out = max(max(abs(v_y) > v_hb, v_x < -v_hb), v_x > 1 + v_hb)
+        v_sd = v_sd + v_out * (1 - v_dec) * where(v_y * v_L > 0, 1, -1)
+        v_dec = max(v_dec, v_out)
+        v_s = v_x > 0.5
+        v_x = where(v_s, 1 - v_x, v_x)
+        v_dd = (v_x - v_r) * -v_ch + v_y * -v_sh
+        v_f = v_dd < 0
+        v_x = v_x + v_f * 2 * v_dd * v_ch
+        v_y = v_y + v_f * 2 * v_dd * v_sh
+        v_c = where(v_s, 3 - v_f, v_f)
+        v_rv = where(v_s, 1 - v_f, v_f)
+        v_t0 = v_t0 + v_dr * v_sp * (v_c + v_rv) / 4
+        v_dr = v_dr * (1 - 2 * v_rv)
+        v_sp = v_sp / 4
+        v_x = v_x / v_r
+        v_y = v_y / v_r
+        v_m = v_m * v_r
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        # level 3
+        v_au = v_h * 0.00003528594970703125
+        v_sa = v_alo + (v_ahi - v_alo) * (0.5 - 0.5 * cos(3.141592653589793 * (v_au - floor(v_au))))
+        v_ch = cos(v_sa * 0.5)
+        v_sh = sin(v_sa * 0.5)
+        v_r = 1 / (4 * v_ch * v_ch)
+        v_out = max(max(abs(v_y) > v_hb, v_x < -v_hb), v_x > 1 + v_hb)
+        v_sd = v_sd + v_out * (1 - v_dec) * where(v_y * v_L > 0, 1, -1)
+        v_dec = max(v_dec, v_out)
+        v_s = v_x > 0.5
+        v_x = where(v_s, 1 - v_x, v_x)
+        v_dd = (v_x - v_r) * -v_ch + v_y * -v_sh
+        v_f = v_dd < 0
+        v_x = v_x + v_f * 2 * v_dd * v_ch
+        v_y = v_y + v_f * 2 * v_dd * v_sh
+        v_c = where(v_s, 3 - v_f, v_f)
+        v_rv = where(v_s, 1 - v_f, v_f)
+        v_t0 = v_t0 + v_dr * v_sp * (v_c + v_rv) / 4
+        v_dr = v_dr * (1 - 2 * v_rv)
+        v_sp = v_sp / 4
+        v_x = v_x / v_r
+        v_y = v_y / v_r
+        v_m = v_m * v_r
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        # level 4
+        v_au = v_h * 0.00003528594970703125
+        v_sa = v_alo + (v_ahi - v_alo) * (0.5 - 0.5 * cos(3.141592653589793 * (v_au - floor(v_au))))
+        v_ch = cos(v_sa * 0.5)
+        v_sh = sin(v_sa * 0.5)
+        v_r = 1 / (4 * v_ch * v_ch)
+        v_out = max(max(abs(v_y) > v_hb, v_x < -v_hb), v_x > 1 + v_hb)
+        v_sd = v_sd + v_out * (1 - v_dec) * where(v_y * v_L > 0, 1, -1)
+        v_dec = max(v_dec, v_out)
+        v_s = v_x > 0.5
+        v_x = where(v_s, 1 - v_x, v_x)
+        v_dd = (v_x - v_r) * -v_ch + v_y * -v_sh
+        v_f = v_dd < 0
+        v_x = v_x + v_f * 2 * v_dd * v_ch
+        v_y = v_y + v_f * 2 * v_dd * v_sh
+        v_c = where(v_s, 3 - v_f, v_f)
+        v_rv = where(v_s, 1 - v_f, v_f)
+        v_t0 = v_t0 + v_dr * v_sp * (v_c + v_rv) / 4
+        v_dr = v_dr * (1 - 2 * v_rv)
+        v_sp = v_sp / 4
+        v_x = v_x / v_r
+        v_y = v_y / v_r
+        v_m = v_m * v_r
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        # level 5
+        v_au = v_h * 0.00003528594970703125
+        v_sa = v_alo + (v_ahi - v_alo) * (0.5 - 0.5 * cos(3.141592653589793 * (v_au - floor(v_au))))
+        v_ch = cos(v_sa * 0.5)
+        v_sh = sin(v_sa * 0.5)
+        v_r = 1 / (4 * v_ch * v_ch)
+        v_s = v_x > 0.5
+        v_x = where(v_s, 1 - v_x, v_x)
+        v_dd = (v_x - v_r) * -v_ch + v_y * -v_sh
+        v_f = v_dd < 0
+        v_x = v_x + v_f * 2 * v_dd * v_ch
+        v_y = v_y + v_f * 2 * v_dd * v_sh
+        v_c = where(v_s, 3 - v_f, v_f)
+        v_rv = where(v_s, 1 - v_f, v_f)
+        v_t0 = v_t0 + v_dr * v_sp * (v_c + v_rv) / 4
+        v_dr = v_dr * (1 - 2 * v_rv)
+        v_sp = v_sp / 4
+        v_x = v_x / v_r
+        v_y = v_y / v_r
+        v_m = v_m * v_r
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        # level 6
+        v_au = v_h * 0.00003528594970703125
+        v_sa = v_alo + (v_ahi - v_alo) * (0.5 - 0.5 * cos(3.141592653589793 * (v_au - floor(v_au))))
+        v_ch = cos(v_sa * 0.5)
+        v_sh = sin(v_sa * 0.5)
+        v_r = 1 / (4 * v_ch * v_ch)
+        v_s = v_x > 0.5
+        v_x = where(v_s, 1 - v_x, v_x)
+        v_dd = (v_x - v_r) * -v_ch + v_y * -v_sh
+        v_f = v_dd < 0
+        v_x = v_x + v_f * 2 * v_dd * v_ch
+        v_y = v_y + v_f * 2 * v_dd * v_sh
+        v_c = where(v_s, 3 - v_f, v_f)
+        v_rv = where(v_s, 1 - v_f, v_f)
+        v_t0 = v_t0 + v_dr * v_sp * (v_c + v_rv) / 4
+        v_dr = v_dr * (1 - 2 * v_rv)
+        v_sp = v_sp / 4
+        v_x = v_x / v_r
+        v_y = v_y / v_r
+        v_m = v_m * v_r
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        # level 7
+        v_au = v_h * 0.00003528594970703125
+        v_sa = v_alo + (v_ahi - v_alo) * (0.5 - 0.5 * cos(3.141592653589793 * (v_au - floor(v_au))))
+        v_ch = cos(v_sa * 0.5)
+        v_sh = sin(v_sa * 0.5)
+        v_r = 1 / (4 * v_ch * v_ch)
+        v_s = v_x > 0.5
+        v_x = where(v_s, 1 - v_x, v_x)
+        v_dd = (v_x - v_r) * -v_ch + v_y * -v_sh
+        v_f = v_dd < 0
+        v_x = v_x + v_f * 2 * v_dd * v_ch
+        v_y = v_y + v_f * 2 * v_dd * v_sh
+        v_c = where(v_s, 3 - v_f, v_f)
+        v_rv = where(v_s, 1 - v_f, v_f)
+        v_t0 = v_t0 + v_dr * v_sp * (v_c + v_rv) / 4
+        v_dr = v_dr * (1 - 2 * v_rv)
+        v_sp = v_sp / 4
+        v_x = v_x / v_r
+        v_y = v_y / v_r
+        v_m = v_m * v_r
+        v_hq = v_h * 1103515 + v_c * 389117 + 7
+        v_h = v_hq - floor(v_hq / 1048576) * 1048576
+        # level 8
+        v_au = v_h * 0.00003528594970703125
+        v_sa = v_alo + (v_ahi - v_alo) * (0.5 - 0.5 * cos(3.141592653589793 * (v_au - floor(v_au))))
+        v_ch = cos(v_sa * 0.5)
+        v_sh = sin(v_sa * 0.5)
+        v_r = 1 / (4 * v_ch * v_ch)
+        v_s = v_x > 0.5
+        v_x = where(v_s, 1 - v_x, v_x)
+        v_dd = (v_x - v_r) * -v_ch + v_y * -v_sh
+        v_f = v_dd < 0
+        v_x = v_x + v_f * 2 * v_dd * v_ch
+        v_y = v_y + v_f * 2 * v_dd * v_sh
+        v_c = where(v_s, 3 - v_f, v_f)
+        v_rv = where(v_s, 1 - v_f, v_f)
+        v_t0 = v_t0 + v_dr * v_sp * (v_c + v_rv) / 4
+        v_dr = v_dr * (1 - 2 * v_rv)
+        v_sp = v_sp / 4
+        v_x = v_x / v_r
+        v_y = v_y / v_r
+        v_m = v_m * v_r
+        # ---- distance, side, coast parameter ----
+        v_ex = v_x - clamp(v_x, 0, 1)
+        v_side = v_dec * v_sd + (1 - v_dec) * where(v_y * v_L > 0, 1, -1)
+        v_dp = sqrt(v_ex * v_ex + v_y * v_y) * v_m * v_invk * v_side
+        v_t = v_t0 + v_dr * v_sp * clamp(v_x, 0, 1)
+
+        # ---- paint ----
+        v_ad = abs(v_dp)
+        v_line = 1 / (1 + 0.7 * v_ad * v_ad)
+        v_soft = 1 / (1 + 0.25 * v_ad * v_ad)
+        v_near = clamp(1 - v_ad / 5, 0, 1)
+        v_sh1 = sin(grid_x * 0.31 + grid_y * 0.17 + v_phase) * sin(grid_y * 0.23 - grid_x * 0.11 - v_phase * 0.6)
+        v_sh1 = v_sh1 * v_sh1
+        v_vg = grid_y / 63
+        v_bsea2 = v_bsea * (0.5 + 0.9 * v_vg) + v_wave * 0.6 * v_sh1 + v_terr * v_near
+        v_bland2 = v_bland * (1.4 - 0.8 * v_vg) + v_lgrad * 0.6 * v_near
+        v_sea = v_dp > 0
+        v_hue = where(v_sea, v_hsea, v_hland)
+        v_bri = where(v_sea, v_bsea2, v_bland2)
+        v_lw = min(v_line * 1.3, 1)
+        v_hue = v_hue + (v_hl - v_hue) * v_lw
+        v_bri = v_bri + 90 * v_line
+        v_pu = max(1 - abs(v_t - v_p0) / v_pw, 0) + max(1 - abs(v_t - v_p1) / v_pw, 0) + max(1 - abs(v_t - v_p2) / v_pw, 0) + max(1 - abs(v_t - v_p3) / v_pw, 0)
+        v_pu = min(v_pu, 1) * v_soft
+        v_hue = v_hue + (v_hp - v_hue) * v_pu
+        v_bri = (v_bri + 70 * v_pu) * v_fade
+        v_out2 = where(v_bri >= 1, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 1, 99), -1)
+    }
+
+    plot_if v_out2 >= 0
+    color clamp(floor(v_out2 / 1000), 0, 99)
+    opacity clamp(v_out2 - floor(v_out2 / 1000) * 1000, 0, 100)
+}
+
+# ---------------- Main ----------------
+call shuffle_palettes
+call next_palette
+v_xf = 0
+v_hl = v_thl
+v_hsea = v_thsea
+v_bsea = v_tbsea
+v_wave = v_twave
+v_hland = v_thland
+v_bland = v_tbland
+v_lgrad = v_tlgrad
+v_terr = v_tterr
+v_hp = v_thp
+call pick_morph
+call safe_hi
+v_ahi = min(v_ahi, v_hmax)
+call set_hull
+call start_dive
+v_frame = 0
+
+while true then
+    if v_mode == 0 then
+        call dive_step
+    else
+        call cruise_step
+    endif
+    call steer
+    call set_basis
+
+    call morph_step
+
+    call pulses
+    call paint_step
+    v_phase = v_phase + 0.09
+    v_fade = min(v_frame / 45, 1)
+    v_frame = v_frame + 1
+
+    begin_frame
+        field_render(koch_coast)
+    end_frame
+endwhile

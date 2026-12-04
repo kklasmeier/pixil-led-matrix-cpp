@@ -1,0 +1,638 @@
+# Apollonian Dive — dive and surface through a breathing circle-inversion gasket
+#
+# Every pixel is folded into a unit cell and inverted in a circle, nine times
+# over. What survives is a lace of tangent circles packed inside circles,
+# all the way down: an Apollonian-style gasket. One number, the inversion
+# strength, sets how the circles pack; it drifts, so bubbles swell, split
+# and merge.
+#
+# This fractal is not built from scaled copies of itself, so it cannot use
+# the endless-dive trick of the Koch / Sierpinski / Carpet scripts. Instead
+# the camera dives and surfaces:
+#   DIVE     — find a point where circles touch (sampled with the same maths
+#              in Pixil), glide to it and zoom in 40x to 900x
+#   HOLD     — linger at depth, turning slowly
+#   SURFACE  — rise back to the full view, drifting to a new region of the
+#              (endless, repeating) pattern
+# The breathing slows as the camera goes deeper, so deep views stay calm.
+#
+#   COMETS   — three sparks fly through the gaps, bouncing off circle walls
+#              (a billiard ball in the gasket), each with a fading tail
+#   LOOKS    — BUBBLE, EMBER, MINT, VIOLET, GOLD crossfade every ~45 s
+#   SEED     — seeded from the clock: every run takes a different path
+#
+# value { } cannot loop: the 9 inversions are unrolled.
+
+fps(30)
+throttle(0)
+
+v_half = 32
+v_M = 1048576
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+# ---------------- Inversion strength (drifts; slower when deep) ----------------
+call rand
+v_s = 1.02 + 0.18 * v_rnd
+v_s_t = v_s
+v_s_timer = 0
+
+def s_step {
+    v_s_timer = v_s_timer - 1
+    if v_s_timer <= 0 then
+        call rand
+        v_s_t = 1.0 + 0.25 * v_rnd
+        call rand
+        v_s_timer = 300 + floor(400 * v_rnd)
+    endif
+    v_depthf = min(v_cw / 2.6, 1)
+    v_s = v_s + (v_s_t - v_s) * 0.004 * v_depthf * v_depthf
+}
+
+# ---------------- Scalar copy of the field maths ----------------
+# apod: (v_qx, v_qy) -> v_qd   distance to the nearest circle wall
+def apod {
+    v_ax = v_qx
+    v_ay = v_qy
+    v_asc = 1
+    for v_ai in (1, 9, 1)
+        v_ax = v_ax * 0.5 + 0.5
+        v_ax = 2 * (v_ax - floor(v_ax)) - 1
+        v_ay = v_ay * 0.5 + 0.5
+        v_ay = 2 * (v_ay - floor(v_ay)) - 1
+        v_ar2 = max(v_ax * v_ax + v_ay * v_ay, 0.000000000001)
+        v_ak = v_s / v_ar2
+        v_ax = v_ax * v_ak
+        v_ay = v_ay * v_ak
+        v_asc = v_asc * v_ak
+    endfor v_ai
+    v_qd = 0.25 * abs(v_ay) / v_asc
+}
+
+# ---------------- Camera ----------------
+call rand
+v_cx = 2 * v_rnd - 1
+call rand
+v_cy = 2 * v_rnd - 1
+v_cw = 2.6
+v_wtop = 2.6
+v_th = 0
+v_spin = 0.0015
+v_m11 = 0
+v_m12 = 0
+v_m21 = 0
+v_m22 = 0
+v_invk = 1
+v_cosv = 1
+v_sinv = 0
+v_mode = 2            # 0 dive, 1 hold, 2 surface
+v_mode_left = 0
+v_tx = 0
+v_ty = 0
+v_wmin = 0.1
+v_zrate = 0.987
+v_dx = 0
+v_dy = 0
+
+def set_basis {
+    v_k = v_cw / 64
+    v_cosv = cos(v_th)
+    v_sinv = sin(v_th)
+    v_m11 = v_cosv * v_k
+    v_m21 = v_sinv * v_k
+    v_m12 = -v_sinv * v_k
+    v_m22 = v_cosv * v_k
+    v_invk = 1 / v_k
+}
+
+# pick a dive target: the sample closest to a circle wall near the view centre
+def pick_target {
+    v_best = 1000
+    for v_i in (1, 48, 1)
+        call rand
+        v_qx = v_cx + (v_rnd - 0.5) * 0.7 * v_cw
+        call rand
+        v_qy = v_cy + (v_rnd - 0.5) * 0.7 * v_cw
+        call apod
+        if v_qd < v_best then
+            v_best = v_qd
+            v_tx = v_qx
+            v_ty = v_qy
+        endif
+    endfor v_i
+    call rand
+    v_wmin = v_wtop / exp(log(40) + (log(900) - log(40)) * v_rnd)
+    call rand
+    v_zrate = 0.985 + 0.005 * v_rnd
+}
+
+def start_dive {
+    call pick_target
+    v_mode = 0
+}
+
+def start_hold {
+    v_mode = 1
+    call rand
+    v_mode_left = 90 + floor(90 * v_rnd)
+    call rand
+    if v_rnd < 0.5 then
+        v_spin = -v_spin
+    endif
+}
+
+def start_surface {
+    v_mode = 2
+    # drift toward a new region while rising
+    call rand
+    v_dang = v_rnd * 6.283
+    v_dx = cos(v_dang)
+    v_dy = sin(v_dang)
+}
+
+def camera_step {
+    if v_mode == 0 then
+        v_mx = (v_tx - v_cx) * 0.05
+        v_my = (v_ty - v_cy) * 0.05
+        v_ml = sqrt(v_mx * v_mx + v_my * v_my)
+        v_mlim = 0.012 * v_cw
+        if v_ml > v_mlim then
+            v_mx = v_mx * v_mlim / v_ml
+            v_my = v_my * v_mlim / v_ml
+        endif
+        v_cx = v_cx + v_mx
+        v_cy = v_cy + v_my
+        v_tdist = sqrt((v_tx - v_cx) * (v_tx - v_cx) + (v_ty - v_cy) * (v_ty - v_cy))
+        v_zf = min(max(1 - v_tdist / (0.3 * v_cw), 0), 1)
+        v_cw = v_cw * (1 - (1 - v_zrate) * v_zf)
+        if v_cw <= v_wmin then
+            call start_hold
+        endif
+    endif
+    if v_mode == 1 then
+        v_mode_left = v_mode_left - 1
+        if v_mode_left <= 0 then
+            call start_surface
+        endif
+    endif
+    if v_mode == 2 then
+        v_cw = min(v_cw * 1.016, v_wtop)
+        v_cx = v_cx + v_dx * v_cw * 0.004
+        v_cy = v_cy + v_dy * v_cw * 0.004
+        if v_cw >= v_wtop then
+            call start_dive
+        endif
+    endif
+    v_spin_now = v_spin
+    if v_mode == 1 then
+        v_spin_now = v_spin * 2.5
+    endif
+    v_th = v_th + v_spin_now
+    call set_basis
+}
+
+# ---------------- Comets: billiard balls in the gaps ----------------
+v_nc = 3
+v_tl = 10
+create_array(v_cpx, v_nc)
+create_array(v_cpy, v_nc)
+create_array(v_cdx, v_nc)
+create_array(v_cdy, v_nc)
+create_array(v_chead, v_nc)
+create_array(v_trx, v_nc * v_tl)
+create_array(v_try, v_nc * v_tl)
+create_array(v_trok, v_nc * v_tl)
+for v_i in (0, v_nc * v_tl - 1, 1)
+    v_trok[v_i] = 0
+endfor v_i
+
+def comet_spawn {
+    # a random spot in an open gap near the view centre, random heading
+    v_tries = 0
+    v_found = 0
+    while v_found == 0 and v_tries < 20 then
+        call rand
+        v_qx = v_cx + (v_rnd - 0.5) * 0.6 * v_cw
+        call rand
+        v_qy = v_cy + (v_rnd - 0.5) * 0.6 * v_cw
+        call apod
+        if v_qd > v_cw * 0.03 then
+            v_found = 1
+        endif
+        v_tries = v_tries + 1
+    endwhile
+    v_cpx[v_ci] = v_qx
+    v_cpy[v_ci] = v_qy
+    call rand
+    v_ang = v_rnd * 6.283
+    v_cdx[v_ci] = cos(v_ang)
+    v_cdy[v_ci] = sin(v_ang)
+    for v_j in (0, v_tl - 1, 1)
+        v_trok[v_ci * v_tl + v_j] = 0
+    endfor v_j
+}
+
+def comet_step {
+    v_px = v_cpx[v_ci]
+    v_py = v_cpy[v_ci]
+    v_ddx = v_cdx[v_ci]
+    v_ddy = v_cdy[v_ci]
+    v_left = v_cw * 0.02
+    v_sub = 0
+    while v_left > 0 and v_sub < 4 then
+        v_qx = v_px
+        v_qy = v_py
+        call apod
+        v_d0 = v_qd
+        if v_d0 < v_cw * 0.006 then
+            # bounce: wall normal from the distance gradient
+            v_e = v_cw * 0.003
+            v_qx = v_px + v_e
+            v_qy = v_py
+            call apod
+            v_g1 = v_qd
+            v_qx = v_px - v_e
+            call apod
+            v_gx = v_g1 - v_qd
+            v_qx = v_px
+            v_qy = v_py + v_e
+            call apod
+            v_g1 = v_qd
+            v_qy = v_py - v_e
+            call apod
+            v_gy = v_g1 - v_qd
+            v_gl = sqrt(v_gx * v_gx + v_gy * v_gy)
+            if v_gl > 0 then
+                v_gx = v_gx / v_gl
+                v_gy = v_gy / v_gl
+                v_dot = v_ddx * v_gx + v_ddy * v_gy
+                if v_dot < 0 then
+                    v_ddx = v_ddx - 2 * v_dot * v_gx
+                    v_ddy = v_ddy - 2 * v_dot * v_gy
+                endif
+            endif
+        endif
+        v_step = min(max(v_d0 * 0.9, v_cw * 0.003), v_left)
+        v_px = v_px + v_ddx * v_step
+        v_py = v_py + v_ddy * v_step
+        v_left = v_left - v_step
+        v_sub = v_sub + 1
+    endwhile
+    v_cpx[v_ci] = v_px
+    v_cpy[v_ci] = v_py
+    v_cdx[v_ci] = v_ddx
+    v_cdy[v_ci] = v_ddy
+    # record the trail (ring buffer)
+    v_hd = v_chead[v_ci] + 1
+    if v_hd >= v_tl then
+        v_hd = 0
+    endif
+    v_chead[v_ci] = v_hd
+    v_trx[v_ci * v_tl + v_hd] = v_px
+    v_try[v_ci * v_tl + v_hd] = v_py
+    v_trok[v_ci * v_tl + v_hd] = 1
+    # wandered off screen: respawn
+    v_ox = v_px - v_cx
+    v_oy = v_py - v_cy
+    if v_ox * v_ox + v_oy * v_oy > 0.5 * v_cw * v_cw then
+        call comet_spawn
+    endif
+}
+
+def comets {
+    for v_ci in (0, v_nc - 1, 1)
+        call comet_step
+    endfor v_ci
+    set_layer(1)
+    for v_ci in (0, v_nc - 1, 1)
+        for v_j in (0, v_tl - 1, 1)
+            v_slot = v_chead[v_ci] - v_j
+            if v_slot < 0 then
+                v_slot = v_slot + v_tl
+            endif
+            v_ix = v_ci * v_tl + v_slot
+            if v_trok[v_ix] == 1 then
+                v_ddx = v_trx[v_ix] - v_cx
+                v_ddy = v_try[v_ix] - v_cy
+                v_sx = (v_ddx * v_cosv + v_ddy * v_sinv) * v_invk + 31.5
+                v_sy = 31.5 - (v_ddy * v_cosv - v_ddx * v_sinv) * v_invk
+                v_tb = (35 + 60 * (1 - v_j / v_tl)) * v_fade
+                if v_tb >= 1 then
+                    mplot(floor(v_sx + 0.5), floor(v_sy + 0.5), floor(v_hc), v_tb)
+                endif
+            endif
+        endfor v_j
+    endfor v_ci
+}
+
+# ---------------- Looks ----------------
+# h0 bubble hue, hs hue span across bubbles, bfill bubble glow, gk line sharpness, hc comet hue
+
+v_num_pal = 5
+create_array(v_pal_order, v_num_pal)
+create_array(v_mh0, v_num_pal)
+create_array(v_mhs, v_num_pal)
+create_array(v_mbfill, v_num_pal)
+create_array(v_mgk, v_num_pal)
+create_array(v_mhc, v_num_pal)
+
+# 0 BUBBLE
+v_mh0[0] = 56
+v_mhs[0] = 14
+v_mbfill[0] = 55
+v_mgk[0] = 2.5
+v_mhc[0] = 14
+
+# 1 EMBER
+v_mh0[1] = 2
+v_mhs[1] = 12
+v_mbfill[1] = 55
+v_mgk[1] = 2.5
+v_mhc[1] = 50
+
+# 2 MINT
+v_mh0[2] = 34
+v_mhs[2] = 16
+v_mbfill[2] = 50
+v_mgk[2] = 2.5
+v_mhc[2] = 84
+
+# 3 VIOLET
+v_mh0[3] = 74
+v_mhs[3] = 16
+v_mbfill[3] = 55
+v_mgk[3] = 2.5
+v_mhc[3] = 16
+
+# 4 GOLD
+v_mh0[4] = 10
+v_mhs[4] = 8
+v_mbfill[4] = 58
+v_mgk[4] = 2.5
+v_mhc[4] = 62
+
+v_h0 = v_mh0[0]
+v_fh0 = v_h0
+v_th0 = v_h0
+v_hs = v_mhs[0]
+v_fhs = v_hs
+v_ths = v_hs
+v_bfill = v_mbfill[0]
+v_fbfill = v_bfill
+v_tbfill = v_bfill
+v_gk = v_mgk[0]
+v_fgk = v_gk
+v_tgk = v_gk
+v_hc = v_mhc[0]
+v_fhc = v_hc
+v_thc = v_hc
+v_pal_slot = 99
+v_last_pal = -1
+v_pal_timer = 0
+v_xf = 0
+v_xf_len = 120
+
+def shuffle_palettes {
+    for v_i in (0, v_num_pal - 1, 1)
+        v_pal_order[v_i] = v_i
+    endfor v_i
+    for v_i in (v_num_pal - 1, 1, -1)
+        call rand
+        v_j = floor(v_rnd * (v_i + 1))
+        v_tmp = v_pal_order[v_i]
+        v_pal_order[v_i] = v_pal_order[v_j]
+        v_pal_order[v_j] = v_tmp
+    endfor v_i
+    if v_pal_order[0] == v_last_pal then
+        v_tmp = v_pal_order[0]
+        v_pal_order[0] = v_pal_order[v_num_pal - 1]
+        v_pal_order[v_num_pal - 1] = v_tmp
+    endif
+    v_pal_slot = 0
+}
+
+def next_palette {
+    if v_pal_slot >= v_num_pal then
+        call shuffle_palettes
+    endif
+    v_pal = v_pal_order[v_pal_slot]
+    v_pal_slot = v_pal_slot + 1
+    v_last_pal = v_pal
+    v_fh0 = v_h0
+    v_th0 = v_mh0[v_pal]
+    v_fhs = v_hs
+    v_ths = v_mhs[v_pal]
+    v_fbfill = v_bfill
+    v_tbfill = v_mbfill[v_pal]
+    v_fgk = v_gk
+    v_tgk = v_mgk[v_pal]
+    v_fhc = v_hc
+    v_thc = v_mhc[v_pal]
+    v_xf = 1
+    call rand
+    v_pal_timer = 1200 + floor(600 * v_rnd)
+}
+
+def paint_step {
+    if v_xf > 0 then
+        v_u = v_xf / v_xf_len
+        v_u = v_u * v_u * (3 - 2 * v_u)
+        v_h0 = v_fh0 + (v_th0 - v_fh0) * v_u
+        v_hs = v_fhs + (v_ths - v_fhs) * v_u
+        v_bfill = v_fbfill + (v_tbfill - v_fbfill) * v_u
+        v_gk = v_fgk + (v_tgk - v_fgk) * v_u
+        v_hc = v_fhc + (v_thc - v_fhc) * v_u
+        v_xf = v_xf + 1
+        if v_xf > v_xf_len then
+            v_xf = 0
+        endif
+    endif
+    v_pal_timer = v_pal_timer - 1
+    if v_pal_timer <= 0 then
+        call next_palette
+    endif
+}
+
+v_phase = 0
+v_fade = 0
+
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = v_half
+v_dummy_y[0] = v_half
+
+field_program apollonian {
+    size 64
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_gx = grid_x - v_half + 0.5
+        v_gy = v_half - grid_y - 0.5
+        v_x = v_cx + v_gx * v_m11 + v_gy * v_m12
+        v_y = v_cy + v_gx * v_m21 + v_gy * v_m22
+        v_sc = 1
+        v_trap = 9
+        # inversion 1
+        v_x = v_x * 0.5 + 0.5
+        v_x = 2 * (v_x - floor(v_x)) - 1
+        v_y = v_y * 0.5 + 0.5
+        v_y = 2 * (v_y - floor(v_y)) - 1
+        v_r2 = max(v_x * v_x + v_y * v_y, 0.000000000001)
+        v_k = v_s / v_r2
+        v_x = v_x * v_k
+        v_y = v_y * v_k
+        v_sc = v_sc * v_k
+        v_trap = min(v_trap, v_r2)
+        # inversion 2
+        v_x = v_x * 0.5 + 0.5
+        v_x = 2 * (v_x - floor(v_x)) - 1
+        v_y = v_y * 0.5 + 0.5
+        v_y = 2 * (v_y - floor(v_y)) - 1
+        v_r2 = max(v_x * v_x + v_y * v_y, 0.000000000001)
+        v_k = v_s / v_r2
+        v_x = v_x * v_k
+        v_y = v_y * v_k
+        v_sc = v_sc * v_k
+        v_trap = min(v_trap, v_r2)
+        # inversion 3
+        v_x = v_x * 0.5 + 0.5
+        v_x = 2 * (v_x - floor(v_x)) - 1
+        v_y = v_y * 0.5 + 0.5
+        v_y = 2 * (v_y - floor(v_y)) - 1
+        v_r2 = max(v_x * v_x + v_y * v_y, 0.000000000001)
+        v_k = v_s / v_r2
+        v_x = v_x * v_k
+        v_y = v_y * v_k
+        v_sc = v_sc * v_k
+        v_trap = min(v_trap, v_r2)
+        # inversion 4
+        v_x = v_x * 0.5 + 0.5
+        v_x = 2 * (v_x - floor(v_x)) - 1
+        v_y = v_y * 0.5 + 0.5
+        v_y = 2 * (v_y - floor(v_y)) - 1
+        v_r2 = max(v_x * v_x + v_y * v_y, 0.000000000001)
+        v_k = v_s / v_r2
+        v_x = v_x * v_k
+        v_y = v_y * v_k
+        v_sc = v_sc * v_k
+        v_trap = min(v_trap, v_r2)
+        # inversion 5
+        v_x = v_x * 0.5 + 0.5
+        v_x = 2 * (v_x - floor(v_x)) - 1
+        v_y = v_y * 0.5 + 0.5
+        v_y = 2 * (v_y - floor(v_y)) - 1
+        v_r2 = max(v_x * v_x + v_y * v_y, 0.000000000001)
+        v_k = v_s / v_r2
+        v_x = v_x * v_k
+        v_y = v_y * v_k
+        v_sc = v_sc * v_k
+        v_trap = min(v_trap, v_r2)
+        # inversion 6
+        v_x = v_x * 0.5 + 0.5
+        v_x = 2 * (v_x - floor(v_x)) - 1
+        v_y = v_y * 0.5 + 0.5
+        v_y = 2 * (v_y - floor(v_y)) - 1
+        v_r2 = max(v_x * v_x + v_y * v_y, 0.000000000001)
+        v_k = v_s / v_r2
+        v_x = v_x * v_k
+        v_y = v_y * v_k
+        v_sc = v_sc * v_k
+        v_trap = min(v_trap, v_r2)
+        # inversion 7
+        v_x = v_x * 0.5 + 0.5
+        v_x = 2 * (v_x - floor(v_x)) - 1
+        v_y = v_y * 0.5 + 0.5
+        v_y = 2 * (v_y - floor(v_y)) - 1
+        v_r2 = max(v_x * v_x + v_y * v_y, 0.000000000001)
+        v_k = v_s / v_r2
+        v_x = v_x * v_k
+        v_y = v_y * v_k
+        v_sc = v_sc * v_k
+        v_trap = min(v_trap, v_r2)
+        # inversion 8
+        v_x = v_x * 0.5 + 0.5
+        v_x = 2 * (v_x - floor(v_x)) - 1
+        v_y = v_y * 0.5 + 0.5
+        v_y = 2 * (v_y - floor(v_y)) - 1
+        v_r2 = max(v_x * v_x + v_y * v_y, 0.000000000001)
+        v_k = v_s / v_r2
+        v_x = v_x * v_k
+        v_y = v_y * v_k
+        v_sc = v_sc * v_k
+        v_trap = min(v_trap, v_r2)
+        # inversion 9
+        v_x = v_x * 0.5 + 0.5
+        v_x = 2 * (v_x - floor(v_x)) - 1
+        v_y = v_y * 0.5 + 0.5
+        v_y = 2 * (v_y - floor(v_y)) - 1
+        v_r2 = max(v_x * v_x + v_y * v_y, 0.000000000001)
+        v_k = v_s / v_r2
+        v_x = v_x * v_k
+        v_y = v_y * v_k
+        v_sc = v_sc * v_k
+        v_trap = min(v_trap, v_r2)
+        # ---- distance to the nearest circle wall, in pixels ----
+        v_dp = 0.25 * abs(v_y) / v_sc * v_invk
+
+        # ---- paint ----
+        v_line = 1 / (1 + v_gk * v_dp * v_dp)
+        v_tb = sqrt(min(v_trap, 1))
+        v_it = 1 - v_tb
+        v_ring = 0.8 + 0.2 * sin(v_tb * 7 - v_phase)
+        v_hue = v_h0 + v_hs * v_tb + 5 * v_line
+        v_bub = v_bfill * v_it * sqrt(v_it) * v_ring
+        v_bri = max(78 * v_line * (0.45 + 0.55 * v_tb), v_bub) + 2
+        v_hue = v_hue - floor(v_hue / 100) * 100
+        v_bri = v_bri * v_fade
+        v_out = where(v_bri >= 1, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 1, 99), -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+# ---------------- Main ----------------
+call shuffle_palettes
+call next_palette
+v_xf = 0
+v_h0 = v_th0
+v_hs = v_ths
+v_bfill = v_tbfill
+v_gk = v_tgk
+v_hc = v_thc
+call rand
+v_spin = 0.001 + 0.0015 * v_rnd
+call rand
+if v_rnd < 0.5 then
+    v_spin = -v_spin
+endif
+for v_ci in (0, v_nc - 1, 1)
+    call comet_spawn
+endfor v_ci
+call start_dive
+v_frame = 0
+
+while true then
+    call s_step
+    call camera_step
+    call paint_step
+    v_phase = v_phase + 0.04
+    v_fade = min(v_frame / 45, 1)
+    v_frame = v_frame + 1
+
+    begin_frame
+        field_render(apollonian)
+        call comets
+    end_frame
+endwhile
