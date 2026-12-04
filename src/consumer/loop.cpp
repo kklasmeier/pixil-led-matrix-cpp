@@ -178,7 +178,11 @@ int run_consumer(MatrixApi& api, const ConsumerOptions& opts) {
                 if (errno == EINTR) continue;
                 return;
             }
+            // D arms swallow-until-K (and interrupts rest). d clears it.
+            // D is control-plane and can lag the data-plane K when this thread
+            // is busy answering Q; a late D after K would stick forever without d.
             if (b == 'D') drain_requested.store(true);
+            else if (b == 'd') drain_requested.store(false);
             else if (b == 'X') force_shutdown.store(true);
             else if (b == 'Q') {
                 uint32_t depth = static_cast<uint32_t>(inbox.size());
@@ -239,6 +243,8 @@ int run_consumer(MatrixApi& api, const ConsumerOptions& opts) {
             return blackout_and_exit(0);
         }
         if (f.kind == 'R') {
+            // Script boundaries must not inherit a stuck drain from a D/K race.
+            drain_requested.store(false);
             api.reset_fps();
             if (api.frame_mode()) {
                 try {
@@ -254,6 +260,8 @@ int run_consumer(MatrixApi& api, const ConsumerOptions& opts) {
             continue;
         }
         if (f.kind == 'K') {
+            // Control D can still be unread; producer follows the K reply with
+            // control d so a late D cannot leave drain_requested stuck true.
             drain_requested.store(false);
             char payload[4];
             std::memcpy(payload, &swallowed, 4);

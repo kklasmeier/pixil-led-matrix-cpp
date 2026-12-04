@@ -1,0 +1,237 @@
+# Phyllotaxis Bloom — a sunflower head that never stops growing
+#
+# New seeds are born at the centre, each turned by the "divergence angle"
+# from the one before, and drift outward as they age. At the golden angle
+# (137.5 degrees) they pack into the famous interlocking spirals: count them
+# and you get Fibonacci numbers (8, 13, 21, 34...).
+#
+#   ANGLE    — every so often the plant changes its angle: to a different
+#              "noble" angle (99.5, 151.1, 78.0 degrees) or to the mirror-image
+#              spiral. Only new seeds use it,
+#              so the change grows out from the centre across the whole head
+#   COLOUR   — spiral-arm rainbows (one Fibonacci family lit up), moving
+#              growth rings, or two-tone arms; palettes crossfade
+#   FLORETS  — every seed glows in its cell; the head slowly breathes and turns
+#   SEED     — seeded from the clock
+
+fps(30)
+throttle(0)
+
+# ================= SETTINGS =================
+v_rate = 0.3          # new seeds per frame (how fast the head grows outward)
+v_angle_secs = 25      # roughly how long the plant keeps an angle
+v_turn_secs = 1.5        # how long a change of angle takes
+v_spin = 0.0015        # slow rotation of the whole head
+# =============================================
+
+v_N = 300
+v_M = 1048576
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+
+create_array(v_sx, 300)
+create_array(v_sy, 300)
+create_array(v_sw, 300)
+create_array(v_sc, 300)
+create_array(v_th, 300)
+
+v_head = 0
+v_alpha = 2.399963
+v_alpha_from = 2.399963
+v_alpha_to = 2.399963
+v_at = 1
+v_cum = 0
+v_spinang = 0
+v_scale = 3.3
+v_scale_t = 3.3
+
+# birth angles for a head that is already full
+for v_k in (0, 299, 1)
+    v_th[v_k] = v_k * v_alpha
+endfor v_k
+v_cum = 300 * v_alpha
+v_head = 300
+
+# ---------------- Angle schedule ----------------
+create_array(v_angles, 10)
+v_angles[0] = 137.50776
+v_angles[1] = 137.50776
+v_angles[2] = 222.49224
+v_angles[3] = 222.49224
+v_angles[4] = 137.50776
+v_angles[5] = 99.50155
+v_angles[6] = 151.13537
+v_angles[7] = 77.95525
+v_angles[8] = 260.49845
+v_angles[9] = 208.86463
+v_hold = 30 * v_angle_secs
+
+def angle_step {
+    if v_at < 1 then
+        v_at = min(1, v_at + 1 / (30 * v_turn_secs))
+        v_u = v_at * v_at * (3 - 2 * v_at)
+        v_alpha = v_alpha_from + (v_alpha_to - v_alpha_from) * v_u
+    else
+        v_hold = v_hold - 1
+        if v_hold <= 0 then
+            call rand
+            v_pick = floor(v_rnd * 10)
+            v_alpha_from = v_alpha
+            v_alpha_to = v_angles[v_pick] * 3.14159265 / 180
+            if abs(v_alpha_to - v_alpha) < 0.0005 then
+                v_alpha_to = 137.50776 * 3.14159265 / 180
+                if abs(v_alpha_to - v_alpha) < 0.0005 then
+                    v_alpha_to = 222.49224 * 3.14159265 / 180
+                endif
+            endif
+            v_at = 0
+            call rand
+            v_hold = 30 * v_angle_secs * (0.6 + 0.8 * v_rnd)
+        endif
+    endif
+}
+
+# ---------------- Colour ----------------
+v_cmode = 0
+v_cdip = 1
+v_fam = 21
+v_h0 = 10
+v_hs = 30
+v_h0_t = 10
+v_hs_t = 30
+v_ctimer = 0
+def colour_step {
+    v_ctimer = v_ctimer - 1
+    # colour-mode changes happen while the cells dip and come back
+    v_cdip = 1
+    if v_ctimer < 24 then
+        v_cdip = abs(v_ctimer - 12) / 12
+    endif
+    if v_ctimer == 12 then
+        call rand
+        v_cmode = floor(v_rnd * 3)
+    endif
+    if v_ctimer <= 0 then
+        call rand
+        v_fam = 13
+        if v_rnd > 0.35 then
+            v_fam = 21
+        endif
+        if v_rnd > 0.75 then
+            v_fam = 34
+        endif
+        if v_rnd < 0.12 then
+            v_fam = 8
+        endif
+        call rand
+        v_h0_t = floor(v_rnd * 100)
+        call rand
+        v_hs_t = 12 + 40 * v_rnd
+        call rand
+        v_scale_t = 3.0 + 0.8 * v_rnd
+        call rand
+        v_ctimer = 30 * (18 + 14 * v_rnd)
+    endif
+    v_h0 = v_h0 + (v_h0_t - v_h0) * 0.01
+    v_hs = v_hs + (v_hs_t - v_hs) * 0.01
+    v_scale = v_scale + (v_scale_t - v_scale) * 0.004
+}
+
+# ---------------- Seeds ----------------
+def seed_step {
+    v_head = v_head + v_rate
+    # births: each new seed takes the current divergence angle
+    while v_born < floor(v_head) then
+        v_born = v_born + 1
+        v_cum = v_cum + v_alpha
+        v_th[v_born % 300] = v_cum
+    endwhile
+    v_spinang = v_spinang + v_spin
+    for v_i in (0, 299, 1)
+        # slot i holds seed number k (the newest seeds have the largest k)
+        v_k = v_born - ((v_born - v_i) % 300)
+        v_age = v_head - v_k
+        v_r = v_scale * sqrt(v_age)
+        v_a = v_th[v_i] + v_spinang
+        v_sx[v_i] = 31.5 + v_r * cos(v_a)
+        v_sy[v_i] = 31.5 + v_r * sin(v_a)
+        v_sw[v_i] = v_scale * 0.62 * min(v_age / 3, 1)
+        if v_cmode == 0 then
+            v_c = v_h0 + v_hs * ((v_k % v_fam) / v_fam)
+        endif
+        if v_cmode == 1 then
+            v_c = v_h0 + v_hs * (0.5 + 0.5 * cos(v_age * 0.045))
+        endif
+        if v_cmode == 2 then
+            v_c = v_h0 + v_hs * ((v_k % v_fam) % 2)
+        endif
+        v_sc[v_i] = floor(v_c - floor(v_c / 100) * 100)
+    endfor v_i
+}
+v_born = 299
+
+field_program cells {
+    size 64
+    sites v_sx, v_sy
+    mode voronoi
+    site_colors v_sc
+    fill_opacity v_fill
+}
+
+field_program florets {
+    size 64
+    sites v_sx, v_sy
+    weights v_sw
+    mode metaballs
+    plot_if v_sum > v_thr
+    color v_fh
+    opacity clamp(45 + (v_sum - v_thr) * v_gain, 45, 99)
+}
+
+v_fill = 40
+v_thr = 1.0
+v_gain = 40
+v_fh = 15
+v_fade = 0
+v_frame = 0
+
+# ---------------- Main ----------------
+call rand
+v_spinang = v_rnd * 6.283
+call colour_step
+call rand
+v_cmode = floor(v_rnd * 3)
+v_h0 = v_h0_t
+v_hs = v_hs_t
+v_scale = v_scale_t
+call rand
+v_hold = 30 * v_angle_secs * v_rnd
+
+while true then
+    call angle_step
+    call colour_step
+    call seed_step
+    v_frame = v_frame + 1
+    v_fade = min(v_frame / 40, 1)
+    v_fill = 4 + 36 * v_fade * v_cdip
+    # floret threshold follows the seed size so the glow stays a dot
+    v_thr = 0.384 * v_scale * v_scale * 0.3 + 2.1
+    v_gain = 60 / (0.384 * v_scale * v_scale)
+    v_fh = floor(v_h0 + v_hs + 10) % 100
+
+    begin_frame
+        field_render(cells)
+        set_layer(1)
+        field_render(florets)
+    end_frame
+endwhile

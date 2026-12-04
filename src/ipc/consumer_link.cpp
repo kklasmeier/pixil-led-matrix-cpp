@@ -274,6 +274,9 @@ uint32_t ConsumerLink::drain(int timeout_ms) {
     write_control('D');
     write_frame(data_fd_, 'K', {});
     Reply r = wait_reply('K', timeout_ms, "drain fence");
+    // Clear any D that the control thread reads after K already finished.
+    // D and d share the control pipe, so they stay ordered: late D then d → false.
+    write_control('d');
     uint32_t swallowed = 0;
     if (r.payload.size() == 4) std::memcpy(&swallowed, r.payload.data(), 4);
     return swallowed;

@@ -1,0 +1,443 @@
+# Penrose Dive — an endless zoom into a Penrose tiling
+#
+# A Penrose tiling covers the plane with just two rhombs, a fat one and a
+# thin one, and never repeats. It is also self-similar: every tile splits
+# into smaller copies of the two tiles (by the golden ratio). So the camera
+# can dive forever: each time it has zoomed in by 1.618x it steps down one
+# level, picks a new random tile to head for, and carries on.
+#
+#   DIVE     — never the same path twice (seeded from the clock)
+#   DETAIL   — the next level of smaller tiles fades in as the old ones grow
+#   COLOURS  — fat and thin tiles in two colours with glowing centres
+#   LOOKS    — GOLD, AZURE, JADE, ROSE, EMBER, VIOLET crossfade every ~45 s
+
+fps(30)
+throttle(0)
+
+# ================= SETTINGS =================
+v_step_secs = 4        # seconds per golden-ratio zoom step (smaller = faster dive)
+v_turn = 0.0012        # slow turn of the view
+# =============================================
+
+v_M = 1048576
+v_PHI = 1.6180339887
+v_IP = 0.6180339887
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+
+# ---------------- Root triangle (type 0 = half fat rhomb, 1 = half thin rhomb) ----------------
+v_tt = 0
+v_ax = 0
+v_ay = 0
+v_bx = cos(-0.314159265)
+v_by = sin(-0.314159265)
+v_cx = cos(0.314159265)
+v_cy = sin(0.314159265)
+
+def incentre {
+    # of triangle (v_ix1,v_iy1)-(v_ix2,v_iy2)-(v_ix3,v_iy3) -> v_icx, v_icy
+    v_la = sqrt((v_ix2 - v_ix3) * (v_ix2 - v_ix3) + (v_iy2 - v_iy3) * (v_iy2 - v_iy3))
+    v_lb = sqrt((v_ix3 - v_ix1) * (v_ix3 - v_ix1) + (v_iy3 - v_iy1) * (v_iy3 - v_iy1))
+    v_lc = sqrt((v_ix1 - v_ix2) * (v_ix1 - v_ix2) + (v_iy1 - v_iy2) * (v_iy1 - v_iy2))
+    v_icx = (v_la * v_ix1 + v_lb * v_ix2 + v_lc * v_ix3) / (v_la + v_lb + v_lc)
+    v_icy = (v_la * v_iy1 + v_lb * v_iy2 + v_lc * v_iy3) / (v_la + v_lb + v_lc)
+}
+
+# pick a random child of the root -> v_n* (type and vertices)
+def pick_child {
+    call rand
+    if v_tt == 0 then
+        v_ppx = v_ax + (v_bx - v_ax) * v_IP
+        v_ppy = v_ay + (v_by - v_ay) * v_IP
+        if v_rnd < 0.5 then
+            v_nt = 0
+            v_nax = v_cx
+            v_nay = v_cy
+            v_nbx = v_ppx
+            v_nby = v_ppy
+            v_ncx = v_bx
+            v_ncy = v_by
+        else
+            v_nt = 1
+            v_nax = v_ppx
+            v_nay = v_ppy
+            v_nbx = v_cx
+            v_nby = v_cy
+            v_ncx = v_ax
+            v_ncy = v_ay
+        endif
+    else
+        v_qqx = v_bx + (v_ax - v_bx) * v_IP
+        v_qqy = v_by + (v_ay - v_by) * v_IP
+        v_rrx = v_bx + (v_cx - v_bx) * v_IP
+        v_rry = v_by + (v_cy - v_by) * v_IP
+        if v_rnd < 0.34 then
+            v_nt = 1
+            v_nax = v_rrx
+            v_nay = v_rry
+            v_nbx = v_cx
+            v_nby = v_cy
+            v_ncx = v_ax
+            v_ncy = v_ay
+        else
+            if v_rnd < 0.67 then
+                v_nt = 1
+                v_nax = v_qqx
+                v_nay = v_qqy
+                v_nbx = v_rrx
+                v_nby = v_rry
+                v_ncx = v_bx
+                v_ncy = v_by
+            else
+                v_nt = 0
+                v_nax = v_rrx
+                v_nay = v_rry
+                v_nbx = v_qqx
+                v_nby = v_qqy
+                v_ncx = v_ax
+                v_ncy = v_ay
+            endif
+        endif
+    endif
+}
+
+# ---------------- Camera ----------------
+# The view (a circle round the screen) always fits inside the root triangle:
+# it slides from the root's incentre to the chosen child's incentre exactly
+# in step with the zoom, so it never leaves the root.
+v_h0 = 0.95 * 0.2245139883 / 45.26
+v_u = 0
+v_c0x = 0
+v_c0y = 0
+v_c1x = 0
+v_c1y = 0
+
+def begin_step {
+    v_ix1 = v_ax
+    v_iy1 = v_ay
+    v_ix2 = v_bx
+    v_iy2 = v_by
+    v_ix3 = v_cx
+    v_iy3 = v_cy
+    call incentre
+    v_c0x = v_icx
+    v_c0y = v_icy
+    call pick_child
+    v_ix1 = v_nax
+    v_iy1 = v_nay
+    v_ix2 = v_nbx
+    v_iy2 = v_nby
+    v_ix3 = v_ncx
+    v_iy3 = v_ncy
+    call incentre
+    v_c1x = v_icx
+    v_c1y = v_icy
+}
+
+def end_step {
+    # the child becomes the root, rescaled by phi around the camera
+    v_tt = v_nt
+    v_ax = (v_nax - v_c1x) * v_PHI
+    v_ay = (v_nay - v_c1y) * v_PHI
+    v_bx = (v_nbx - v_c1x) * v_PHI
+    v_by = (v_nby - v_c1y) * v_PHI
+    v_cx = (v_ncx - v_c1x) * v_PHI
+    v_cy = (v_ncy - v_c1y) * v_PHI
+    call begin_step
+}
+
+v_rot = 0
+def camera_step {
+    v_u = v_u + 1 / (30 * v_step_secs)
+    if v_u >= 1 then
+        v_u = v_u - 1
+        call end_step
+    endif
+    v_zm = pow(v_PHI, -v_u)
+    v_g = (1 - v_zm) / (1 - v_IP)
+    v_camx = v_c0x + (v_c1x - v_c0x) * v_g
+    v_camy = v_c0y + (v_c1y - v_c0y) * v_g
+    v_hh = v_h0 * v_zm
+    v_rot = v_rot + v_turn
+    v_hc = v_hh * cos(v_rot)
+    v_hs = v_hh * sin(v_rot)
+    # screen pixel -> barycentric (b, c) in the root triangle
+    v_m1x = v_bx - v_ax
+    v_m1y = v_by - v_ay
+    v_m2x = v_cx - v_ax
+    v_m2y = v_cy - v_ay
+    v_det = v_m1x * v_m2y - v_m2x * v_m1y
+    v_ox = v_camx - v_ax
+    v_oy = v_camy - v_ay
+    v_kb0 = (v_ox * v_m2y - v_m2x * v_oy) / v_det
+    v_kc0 = (v_m1x * v_oy - v_ox * v_m1y) / v_det
+    v_kbx = (v_hc * v_m2y - v_m2x * v_hs) / v_det
+    v_kcx = (v_m1x * v_hs - v_hc * v_m1y) / v_det
+    v_kby = (-v_hs * v_m2y - v_m2x * v_hc) / v_det
+    v_kcy = (v_m1x * v_hc + v_hs * v_m1y) / v_det
+    # finer level fades in during the middle of the step
+    v_wm = min(max((v_u - 0.4) / 0.2, 0), 1)
+    v_wm = v_wm * v_wm * (3 - 2 * v_wm)
+}
+
+# ---------------- Looks ----------------
+# hf fat tiles, hn thin tiles
+
+v_num_pal = 6
+create_array(v_pal_order, v_num_pal)
+create_array(v_mhf, v_num_pal)
+create_array(v_mhn, v_num_pal)
+
+# 0 GOLD
+v_mhf[0] = 12
+v_mhn[0] = 4
+
+# 1 AZURE
+v_mhf[1] = 58
+v_mhn[1] = 68
+
+# 2 JADE
+v_mhf[2] = 30
+v_mhn[2] = 42
+
+# 3 ROSE
+v_mhf[3] = 92
+v_mhn[3] = 82
+
+# 4 EMBER
+v_mhf[4] = 2
+v_mhn[4] = 10
+
+# 5 VIOLET
+v_mhf[5] = 76
+v_mhn[5] = 86
+
+v_hf = v_mhf[0]
+v_fhf = v_hf
+v_thf = v_hf
+v_hn = v_mhn[0]
+v_fhn = v_hn
+v_thn = v_hn
+v_pal_slot = 99
+v_last_pal = -1
+v_pal_timer = 0
+v_xf = 0
+v_xf_len = 120
+
+def shuffle_palettes {
+    for v_i in (0, v_num_pal - 1, 1)
+        v_pal_order[v_i] = v_i
+    endfor v_i
+    for v_i in (v_num_pal - 1, 1, -1)
+        call rand
+        v_j = floor(v_rnd * (v_i + 1))
+        v_tmp = v_pal_order[v_i]
+        v_pal_order[v_i] = v_pal_order[v_j]
+        v_pal_order[v_j] = v_tmp
+    endfor v_i
+    if v_pal_order[0] == v_last_pal then
+        v_tmp = v_pal_order[0]
+        v_pal_order[0] = v_pal_order[v_num_pal - 1]
+        v_pal_order[v_num_pal - 1] = v_tmp
+    endif
+    v_pal_slot = 0
+}
+
+def next_palette {
+    if v_pal_slot >= v_num_pal then
+        call shuffle_palettes
+    endif
+    v_pal = v_pal_order[v_pal_slot]
+    v_pal_slot = v_pal_slot + 1
+    v_last_pal = v_pal
+    v_fhf = v_hf
+    v_thf = v_mhf[v_pal]
+    v_fhn = v_hn
+    v_thn = v_mhn[v_pal]
+    v_xf = 1
+    call rand
+    v_pal_timer = 1200 + floor(600 * v_rnd)
+}
+
+def paint_step {
+    if v_xf > 0 then
+        v_u = v_xf / v_xf_len
+        v_u = v_u * v_u * (3 - 2 * v_u)
+        v_hf = v_fhf + (v_thf - v_fhf) * v_u
+        v_hn = v_fhn + (v_thn - v_fhn) * v_u
+        v_xf = v_xf + 1
+        if v_xf > v_xf_len then
+            v_xf = 0
+        endif
+    endif
+    v_pal_timer = v_pal_timer - 1
+    if v_pal_timer <= 0 then
+        call next_palette
+    endif
+}
+
+v_fade = 0
+v_frame = 0
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = 32
+v_dummy_y[0] = 32
+
+field_program penrose {
+    size 64
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_sx = grid_x - 31.5
+        v_sy = grid_y - 31.5
+        # barycentric weights (b, c) of the pixel in the root triangle
+        v_b = v_kb0 + v_kbx * v_sx + v_kby * v_sy
+        v_c = v_kc0 + v_kcx * v_sx + v_kcy * v_sy
+        v_t = v_tt + v_sx * 0
+        # ---- level 1 ----
+        v_a = 1 - v_b - v_c
+        v_r0 = v_b - 0.6180339887 * (1 - v_c) > 0
+        v_q1 = v_c * 0.6180339887 - v_b > 0
+        v_q2 = v_b > 0.3819660113
+        v_b4 = v_b * 2.6180339887 - v_c * 1.6180339887
+        v_nb = where(v_t < 0.5, where(v_r0, v_a * 2.6180339887, v_c), where(v_q1, v_c - v_b * 1.6180339887, where(v_q2, v_c * 1.6180339887, v_b4)))
+        v_nc = where(v_t < 0.5, where(v_r0, v_b - v_a * 1.6180339887, v_a - v_b * 0.6180339887), where(v_q1, v_a, where(v_q2, v_b - (v_a + v_c) * 0.6180339887, v_a - v_b4 * 0.6180339887)))
+        v_t = where(v_t < 0.5, 1 - v_r0, v_q1 + (1 - v_q1) * v_q2)
+        v_b = v_nb
+        v_c = v_nc
+        # ---- level 2 ----
+        v_a = 1 - v_b - v_c
+        v_r0 = v_b - 0.6180339887 * (1 - v_c) > 0
+        v_q1 = v_c * 0.6180339887 - v_b > 0
+        v_q2 = v_b > 0.3819660113
+        v_b4 = v_b * 2.6180339887 - v_c * 1.6180339887
+        v_nb = where(v_t < 0.5, where(v_r0, v_a * 2.6180339887, v_c), where(v_q1, v_c - v_b * 1.6180339887, where(v_q2, v_c * 1.6180339887, v_b4)))
+        v_nc = where(v_t < 0.5, where(v_r0, v_b - v_a * 1.6180339887, v_a - v_b * 0.6180339887), where(v_q1, v_a, where(v_q2, v_b - (v_a + v_c) * 0.6180339887, v_a - v_b4 * 0.6180339887)))
+        v_t = where(v_t < 0.5, 1 - v_r0, v_q1 + (1 - v_q1) * v_q2)
+        v_b = v_nb
+        v_c = v_nc
+        # ---- level 3 ----
+        v_a = 1 - v_b - v_c
+        v_r0 = v_b - 0.6180339887 * (1 - v_c) > 0
+        v_q1 = v_c * 0.6180339887 - v_b > 0
+        v_q2 = v_b > 0.3819660113
+        v_b4 = v_b * 2.6180339887 - v_c * 1.6180339887
+        v_nb = where(v_t < 0.5, where(v_r0, v_a * 2.6180339887, v_c), where(v_q1, v_c - v_b * 1.6180339887, where(v_q2, v_c * 1.6180339887, v_b4)))
+        v_nc = where(v_t < 0.5, where(v_r0, v_b - v_a * 1.6180339887, v_a - v_b * 0.6180339887), where(v_q1, v_a, where(v_q2, v_b - (v_a + v_c) * 0.6180339887, v_a - v_b4 * 0.6180339887)))
+        v_t = where(v_t < 0.5, 1 - v_r0, v_q1 + (1 - v_q1) * v_q2)
+        v_b = v_nb
+        v_c = v_nc
+        # ---- level 4 ----
+        v_a = 1 - v_b - v_c
+        v_r0 = v_b - 0.6180339887 * (1 - v_c) > 0
+        v_q1 = v_c * 0.6180339887 - v_b > 0
+        v_q2 = v_b > 0.3819660113
+        v_b4 = v_b * 2.6180339887 - v_c * 1.6180339887
+        v_nb = where(v_t < 0.5, where(v_r0, v_a * 2.6180339887, v_c), where(v_q1, v_c - v_b * 1.6180339887, where(v_q2, v_c * 1.6180339887, v_b4)))
+        v_nc = where(v_t < 0.5, where(v_r0, v_b - v_a * 1.6180339887, v_a - v_b * 0.6180339887), where(v_q1, v_a, where(v_q2, v_b - (v_a + v_c) * 0.6180339887, v_a - v_b4 * 0.6180339887)))
+        v_t = where(v_t < 0.5, 1 - v_r0, v_q1 + (1 - v_q1) * v_q2)
+        v_b = v_nb
+        v_c = v_nc
+        # ---- level 5 ----
+        v_a = 1 - v_b - v_c
+        v_r0 = v_b - 0.6180339887 * (1 - v_c) > 0
+        v_q1 = v_c * 0.6180339887 - v_b > 0
+        v_q2 = v_b > 0.3819660113
+        v_b4 = v_b * 2.6180339887 - v_c * 1.6180339887
+        v_nb = where(v_t < 0.5, where(v_r0, v_a * 2.6180339887, v_c), where(v_q1, v_c - v_b * 1.6180339887, where(v_q2, v_c * 1.6180339887, v_b4)))
+        v_nc = where(v_t < 0.5, where(v_r0, v_b - v_a * 1.6180339887, v_a - v_b * 0.6180339887), where(v_q1, v_a, where(v_q2, v_b - (v_a + v_c) * 0.6180339887, v_a - v_b4 * 0.6180339887)))
+        v_t = where(v_t < 0.5, 1 - v_r0, v_q1 + (1 - v_q1) * v_q2)
+        v_b = v_nb
+        v_c = v_nc
+        # ---- level 6 ----
+        v_a = 1 - v_b - v_c
+        v_r0 = v_b - 0.6180339887 * (1 - v_c) > 0
+        v_q1 = v_c * 0.6180339887 - v_b > 0
+        v_q2 = v_b > 0.3819660113
+        v_b4 = v_b * 2.6180339887 - v_c * 1.6180339887
+        v_nb = where(v_t < 0.5, where(v_r0, v_a * 2.6180339887, v_c), where(v_q1, v_c - v_b * 1.6180339887, where(v_q2, v_c * 1.6180339887, v_b4)))
+        v_nc = where(v_t < 0.5, where(v_r0, v_b - v_a * 1.6180339887, v_a - v_b * 0.6180339887), where(v_q1, v_a, where(v_q2, v_b - (v_a + v_c) * 0.6180339887, v_a - v_b4 * 0.6180339887)))
+        v_t = where(v_t < 0.5, 1 - v_r0, v_q1 + (1 - v_q1) * v_q2)
+        v_b = v_nb
+        v_c = v_nc
+        # ---- level 7 ----
+        v_a = 1 - v_b - v_c
+        v_r0 = v_b - 0.6180339887 * (1 - v_c) > 0
+        v_q1 = v_c * 0.6180339887 - v_b > 0
+        v_q2 = v_b > 0.3819660113
+        v_b4 = v_b * 2.6180339887 - v_c * 1.6180339887
+        v_nb = where(v_t < 0.5, where(v_r0, v_a * 2.6180339887, v_c), where(v_q1, v_c - v_b * 1.6180339887, where(v_q2, v_c * 1.6180339887, v_b4)))
+        v_nc = where(v_t < 0.5, where(v_r0, v_b - v_a * 1.6180339887, v_a - v_b * 0.6180339887), where(v_q1, v_a, where(v_q2, v_b - (v_a + v_c) * 0.6180339887, v_a - v_b4 * 0.6180339887)))
+        v_t = where(v_t < 0.5, 1 - v_r0, v_q1 + (1 - v_q1) * v_q2)
+        v_b = v_nb
+        v_c = v_nc
+        # distance in pixels to the tile's two outer edges (both halves have the same height)
+        v_eL = min(v_b, v_c) * 0.0202444137 / v_hh
+        v_tL = v_t
+        # ---- level 8 ----
+        v_a = 1 - v_b - v_c
+        v_r0 = v_b - 0.6180339887 * (1 - v_c) > 0
+        v_q1 = v_c * 0.6180339887 - v_b > 0
+        v_q2 = v_b > 0.3819660113
+        v_b4 = v_b * 2.6180339887 - v_c * 1.6180339887
+        v_nb = where(v_t < 0.5, where(v_r0, v_a * 2.6180339887, v_c), where(v_q1, v_c - v_b * 1.6180339887, where(v_q2, v_c * 1.6180339887, v_b4)))
+        v_nc = where(v_t < 0.5, where(v_r0, v_b - v_a * 1.6180339887, v_a - v_b * 0.6180339887), where(v_q1, v_a, where(v_q2, v_b - (v_a + v_c) * 0.6180339887, v_a - v_b4 * 0.6180339887)))
+        v_t = where(v_t < 0.5, 1 - v_r0, v_q1 + (1 - v_q1) * v_q2)
+        v_b = v_nb
+        v_c = v_nc
+        # distance in pixels to the tile's two outer edges (both halves have the same height)
+        v_eM = min(v_b, v_c) * 0.0125117357 / v_hh
+        v_tM = v_t
+        # colour each level: fat / thin, tinted by parent, dark grout, inner glow
+        v_hueL = where(v_tL < 0.5, v_hf, v_hn)
+        v_hueM = where(v_tM < 0.5, v_hf, v_hn)
+        v_bL = where(v_tL < 0.5, 96, 74) * (0.45 + 0.55 * clamp(v_eL / 5, 0, 1)) * clamp((v_eL - 0.35) * 1.6, 0, 1)
+        v_bM = where(v_tM < 0.5, 96, 74) * (0.45 + 0.55 * clamp(v_eM / 5, 0, 1)) * clamp((v_eM - 0.35) * 1.6, 0, 1)
+        v_hue = v_hueL + (v_hueM - v_hueL) * v_wm
+        v_bri = (v_bL + (v_bM - v_bL) * v_wm) * (0.85 + 0.15 * sin(v_sx * 0.09 + v_sy * 0.07 + v_frame * 0.03)) * v_fade
+        v_hue = v_hue - floor(v_hue / 100) * 100
+        v_out = where(v_bri >= 1, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 1, 99), -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+# ---------------- Main ----------------
+call shuffle_palettes
+call next_palette
+v_xf = 0
+v_hf = v_thf
+v_hn = v_thn
+# start a few random steps in, at a random turn
+call rand
+v_rot = v_rnd * 6.283
+call begin_step
+call rand
+v_skip = 3 + floor(v_rnd * 6)
+for v_i in (1, v_skip, 1)
+    call end_step
+endfor v_i
+
+while true then
+    call camera_step
+    call paint_step
+    v_frame = v_frame + 1
+    v_fade = min(v_frame / 40, 1)
+
+    begin_frame
+        field_render(penrose)
+    end_frame
+endwhile

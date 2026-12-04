@@ -1,0 +1,371 @@
+# Celtic Knotwork — endless interlaced ribbons that keep re-weaving themselves
+#
+# The knot is built from square tiles: most are crossings where one ribbon
+# passes over the other, some are "breaks" where the ribbons turn back on
+# themselves. Over and under always alternate along every ribbon, just like
+# real knotwork. Ribbons blend between two colours as they turn corners.
+#
+#   RE-WEAVE — every so often a ripple spreads from a point and the knot is
+#              rewoven into a new design behind it
+#   DESIGNS  — free-flowing knots, or mirror-symmetric panels; sparse breaks
+#              (long plaits) to dense breaks (tight little knots)
+#   CAMERA   — slow drift, turn and zoom
+#   LOOKS    — KELLS (gold & green), BRONZE, ICE, ROYAL, EMERALD, EMBER
+#   SEED     — seeded from the clock
+
+fps(60)
+throttle(0)
+
+# ================= SETTINGS =================
+v_weave_secs = 14      # seconds between re-weaves
+v_wave_secs = 3        # how long a re-weave ripple takes to cross the screen
+v_drift = 0.008        # camera drift speed (tiles per frame)
+# =============================================
+
+v_M = 1048576
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+
+# ---------------- Designs ----------------
+v_sdA = 1
+v_sdB = 1
+v_pbA = 0.3
+v_pbB = 0.3
+v_symA = 0
+v_symB = 0
+v_P = 100
+v_ox = 0
+v_oy = 0
+v_wtimer = 0
+
+def new_design {
+    call rand
+    v_sd = floor(v_rnd * 9000) + 11
+    call rand
+    v_pb = 0.12 + 0.38 * v_rnd
+    call rand
+    v_sym = 0
+    if v_rnd < 0.5 then
+        v_sym = 1
+    endif
+}
+
+def weave_step {
+    v_wtimer = v_wtimer - 1
+    if v_wtimer <= 0 then
+        v_sdA = v_sdB
+        v_pbA = v_pbB
+        v_symA = v_symB
+        call new_design
+        v_sdB = v_sd
+        v_pbB = v_pb
+        v_symB = v_sym
+        call rand
+        v_ox = v_cu + (v_rnd - 0.5) * 6
+        call rand
+        v_oy = v_cv + (v_rnd - 0.5) * 6
+        v_P = -0.2
+        call rand
+        v_wtimer = floor(30 * v_weave_secs * (0.75 + 0.5 * v_rnd))
+    endif
+    v_P = v_P + 9 / (30 * v_wave_secs)
+}
+
+# ---------------- Camera ----------------
+v_rot = 0.785
+v_tile = 12
+v_tile_t = 12
+v_ctimer = 0
+v_ang = 0
+v_cu = 0
+v_cv = 0
+def camera_step {
+    v_ctimer = v_ctimer - 1
+    if v_ctimer <= 0 then
+        call rand
+        v_tile_t = 9 + 6 * v_rnd
+        call rand
+        v_ctimer = 300 + floor(400 * v_rnd)
+    endif
+    v_tile = v_tile + (v_tile_t - v_tile) * 0.006
+    v_rot = 0.785 + 0.5 * sin(v_frame * 0.0011)
+    # wander around the origin so symmetric panels stay in view
+    v_ang = v_ang + v_drift / 5
+    v_cu = 4.5 * sin(v_ang * 1.3) + 0.5
+    v_cv = 4.5 * sin(v_ang * 0.9 + 1.1) + 0.5
+    v_cr = cos(v_rot) / v_tile
+    v_sr = sin(v_rot) / v_tile
+}
+
+# ---------------- Looks ----------------
+# hh / hv: ribbon colours, hb: background hue, bb: background glow, rst: ribbon style
+
+v_num_pal = 6
+create_array(v_pal_order, v_num_pal)
+create_array(v_mhh, v_num_pal)
+create_array(v_mhv, v_num_pal)
+create_array(v_mhb, v_num_pal)
+create_array(v_mbb, v_num_pal)
+create_array(v_mrst, v_num_pal)
+
+# 0 KELLS
+v_mhh[0] = 12
+v_mhv[0] = 30
+v_mhb[0] = 62
+v_mbb[0] = 9
+v_mrst[0] = 0
+
+# 1 BRONZE
+v_mhh[1] = 6
+v_mhv[1] = 15
+v_mhb[1] = 2
+v_mbb[1] = 7
+v_mrst[1] = 1
+
+# 2 ICE
+v_mhh[2] = 52
+v_mhv[2] = 64
+v_mhb[2] = 74
+v_mbb[2] = 8
+v_mrst[2] = 0
+
+# 3 ROYAL
+v_mhh[3] = 78
+v_mhv[3] = 12
+v_mhb[3] = 70
+v_mbb[3] = 8
+v_mrst[3] = 1
+
+# 4 EMERALD
+v_mhh[4] = 28
+v_mhv[4] = 40
+v_mhb[4] = 58
+v_mbb[4] = 7
+v_mrst[4] = 0
+
+# 5 EMBER
+v_mhh[5] = 0
+v_mhv[5] = 10
+v_mhb[5] = 84
+v_mbb[5] = 7
+v_mrst[5] = 1
+
+v_hh = v_mhh[0]
+v_fhh = v_hh
+v_thh = v_hh
+v_hv = v_mhv[0]
+v_fhv = v_hv
+v_thv = v_hv
+v_hb = v_mhb[0]
+v_fhb = v_hb
+v_thb = v_hb
+v_bb = v_mbb[0]
+v_fbb = v_bb
+v_tbb = v_bb
+v_rst = v_mrst[0]
+v_frst = v_rst
+v_trst = v_rst
+v_pal_slot = 99
+v_last_pal = -1
+v_pal_timer = 0
+v_xf = 0
+v_xf_len = 120
+
+def shuffle_palettes {
+    for v_i in (0, v_num_pal - 1, 1)
+        v_pal_order[v_i] = v_i
+    endfor v_i
+    for v_i in (v_num_pal - 1, 1, -1)
+        call rand
+        v_j = floor(v_rnd * (v_i + 1))
+        v_tmp = v_pal_order[v_i]
+        v_pal_order[v_i] = v_pal_order[v_j]
+        v_pal_order[v_j] = v_tmp
+    endfor v_i
+    if v_pal_order[0] == v_last_pal then
+        v_tmp = v_pal_order[0]
+        v_pal_order[0] = v_pal_order[v_num_pal - 1]
+        v_pal_order[v_num_pal - 1] = v_tmp
+    endif
+    v_pal_slot = 0
+}
+
+def next_palette {
+    if v_pal_slot >= v_num_pal then
+        call shuffle_palettes
+    endif
+    v_pal = v_pal_order[v_pal_slot]
+    v_pal_slot = v_pal_slot + 1
+    v_last_pal = v_pal
+    v_fhh = v_hh
+    v_thh = v_mhh[v_pal]
+    v_fhv = v_hv
+    v_thv = v_mhv[v_pal]
+    v_fhb = v_hb
+    v_thb = v_mhb[v_pal]
+    v_fbb = v_bb
+    v_tbb = v_mbb[v_pal]
+    v_frst = v_rst
+    v_trst = v_mrst[v_pal]
+    v_xf = 1
+    call rand
+    v_pal_timer = 1200 + floor(600 * v_rnd)
+}
+
+def paint_step {
+    if v_xf > 0 then
+        v_u = v_xf / v_xf_len
+        v_u = v_u * v_u * (3 - 2 * v_u)
+        v_hh = v_fhh + (v_thh - v_fhh) * v_u
+        v_hv = v_fhv + (v_thv - v_fhv) * v_u
+        v_hb = v_fhb + (v_thb - v_fhb) * v_u
+        v_bb = v_fbb + (v_tbb - v_fbb) * v_u
+        v_rst = v_frst + (v_trst - v_frst) * v_u
+        v_xf = v_xf + 1
+        if v_xf > v_xf_len then
+            v_xf = 0
+        endif
+    endif
+    v_pal_timer = v_pal_timer - 1
+    if v_pal_timer <= 0 then
+        call next_palette
+    endif
+}
+
+v_fade = 0
+v_dhv = 0
+v_frame = 0
+v_wr = 0.17
+v_wo = 0.26
+
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = 32
+v_dummy_y[0] = 32
+
+field_program knot {
+    size 64
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_px = grid_x - 31.5
+        v_py = grid_y - 31.5
+        v_u = v_px * v_cr - v_py * v_sr + v_cu
+        v_v = v_px * v_sr + v_py * v_cr + v_cv
+        v_i = floor(v_u)
+        v_j = floor(v_v)
+        v_x = v_u - v_i - 0.5
+        v_y = v_v - v_j - 0.5
+        v_aA = where(v_symA > 0.5, abs(v_i), v_i)
+        v_bA = where(v_symA > 0.5, abs(v_j), v_j)
+        v_hA = sin(v_aA * 127.1 + v_bA * 311.7 + v_sdA * 0.731) * 43758.5453
+        v_hA = v_hA - floor(v_hA)
+        v_gA = sin(v_aA * 269.5 + v_bA * 183.3 + v_sdA * 0.377) * 24634.6345
+        v_gA = v_gA - floor(v_gA)
+        v_tA = where(v_hA < v_pbA, where(v_gA < 0.5, 1, 2), 0)
+        v_tA = where(v_symA * (v_i * v_j < 0) * (v_tA > 0) > 0.5, 3 - v_tA, v_tA)
+        v_aB = where(v_symB > 0.5, abs(v_i), v_i)
+        v_bB = where(v_symB > 0.5, abs(v_j), v_j)
+        v_hB = sin(v_aB * 127.1 + v_bB * 311.7 + v_sdB * 0.731) * 43758.5453
+        v_hB = v_hB - floor(v_hB)
+        v_gB = sin(v_aB * 269.5 + v_bB * 183.3 + v_sdB * 0.377) * 24634.6345
+        v_gB = v_gB - floor(v_gB)
+        v_tB = where(v_hB < v_pbB, where(v_gB < 0.5, 1, 2), 0)
+        v_tB = where(v_symB * (v_i * v_j < 0) * (v_tB > 0) > 0.5, 3 - v_tB, v_tB)
+        # the re-weave ripple: tiles switch design as it passes, dipping briefly
+        v_wd = sqrt((v_i + 0.5 - v_ox) * (v_i + 0.5 - v_ox) + (v_j + 0.5 - v_oy) * (v_j + 0.5 - v_oy))
+        v_t = where(v_P > v_wd, v_tB, v_tA)
+        v_dip = where(v_tA == v_tB, 1, clamp(abs(v_P - v_wd) * 2.5, 0, 1))
+        # crossing tile: horizontal ribbon is on top when (i + j) is even
+        v_e = (v_i + v_j) - 2 * floor((v_i + v_j) / 2)
+        v_dh = abs(v_y)
+        v_dv = abs(v_x)
+        v_dov = where(v_e < 0.5, v_dh, v_dv)
+        v_dun = where(v_e < 0.5, v_dv, v_dh)
+        v_hov = where(v_e < 0.5, v_hh, v_hv)
+        v_hun = where(v_e < 0.5, v_hv, v_hh)
+        # break tile: two quarter arcs around opposite corners
+        v_s = where(v_t == 1, -1, 1)
+        v_r1x = v_x - 0.5
+        v_r1y = v_y - 0.5 * v_s
+        v_r2x = v_x + 0.5
+        v_r2y = v_y + 0.5 * v_s
+        v_l1 = abs(sqrt(v_r1x * v_r1x + v_r1y * v_r1y) - 0.5)
+        v_l2 = abs(sqrt(v_r2x * v_r2x + v_r2y * v_r2y) - 0.5)
+        v_rx = where(v_l1 < v_l2, v_r1x, v_r2x)
+        v_ry = where(v_l1 < v_l2, v_r1y, v_r2y)
+        v_darc = min(v_l1, v_l2)
+        v_ta = atan2(abs(v_ry), abs(v_rx)) / 1.5708
+        v_harc = v_hv + v_dhv * v_ta
+        # combine: d1 is the top ribbon, d2 the one underneath
+        v_d1 = where(v_t == 0, v_dov, v_darc)
+        v_h1 = where(v_t == 0, v_hov, v_harc)
+        v_d2 = where(v_t == 0, v_dun, 9)
+        v_top = v_d1 < v_wo
+        v_d = where(v_top, v_d1, v_d2)
+        v_hue = where(v_top, v_h1, v_hun)
+        v_q = clamp(v_d / v_wr, 0, 1)
+        v_rb = (1 - v_rst) * (30 + 65 * (1 - v_q * v_q)) + v_rst * (22 + 73 * v_q * v_q * v_q)
+        # the lower ribbon darkens as it dives under the top one
+        v_rb = v_rb * where(v_top, 1, 0.55 + 0.45 * clamp((v_d1 - v_wo) * 4, 0, 1))
+        v_rb = v_rb + 10 * sin(v_u * 1.3 + v_v * 0.7 - v_frame * 0.05)
+        v_bg = v_bb * (0.6 + 0.4 * sin(v_u * 0.5 + v_frame * 0.01) * sin(v_v * 0.5))
+        v_rib = v_d < v_wr
+        v_edge = v_d < v_wo
+        v_bri = where(v_rib, v_rb, where(v_edge, 0, v_bg)) * v_dip * v_fade
+        v_hue = where(v_rib, v_hue, v_hb)
+        v_hue = v_hue - floor(v_hue / 100) * 100
+        v_out = where(v_bri >= 1, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 1, 99), -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+# ---------------- Main ----------------
+call shuffle_palettes
+call next_palette
+v_xf = 0
+v_hh = v_thh
+v_hv = v_thv
+v_hb = v_thb
+v_bb = v_tbb
+v_rst = v_trst
+call new_design
+v_sdA = v_sd
+v_pbA = v_pb
+v_symA = v_sym
+v_sdB = v_sd
+v_pbB = v_pb
+v_symB = v_sym
+call rand
+v_ang = v_rnd * 100
+call rand
+v_wtimer = floor(30 * v_weave_secs * (0.5 + 0.5 * v_rnd))
+
+while true then
+    call camera_step
+    call weave_step
+    call paint_step
+    # blend arc colours the short way round the colour wheel
+    v_dhv = v_hh - v_hv
+    v_dhv = v_dhv - 100 * floor((v_dhv + 50) / 100)
+    v_frame = v_frame + 1
+    v_fade = min(v_frame / 40, 1)
+
+    begin_frame
+        field_render(knot)
+    end_frame
+endwhile

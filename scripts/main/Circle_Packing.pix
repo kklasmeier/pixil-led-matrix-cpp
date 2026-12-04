@@ -1,0 +1,627 @@
+# Circle Packing — circles sprout, grow until they touch, then the whole
+# packing bursts in a chain reaction and a new one begins
+#
+# Each circle is born at a random free spot and swells until it meets a
+# neighbour or the edge. Gaps get filled by ever smaller circles until there
+# is no room left. Then a pop wave sweeps out from a random point and every
+# circle bursts from the centre outward.
+#
+# Every round picks:
+#   STYLE    — SOLID (bright rim), RINGS (hollow bubbles), CONCENTRIC (ripples),
+#              PEARL (shaded spheres)
+#   SPAWN    — SCATTER (random), BLOOM (grows outward from one spot),
+#              BIG-FIRST (large circles first, then smaller ones fill the gaps)
+#   COLOUR   — random tints, colour wheel by angle, or rings by distance
+#   SEED     — seeded from the clock, so no two rounds are alike
+
+fps(30)
+throttle(0)
+
+# ================= SETTINGS =================
+v_grow = 0.16          # how fast circles grow (pixels per frame)
+v_min_gap = 1.6        # smallest room a new circle needs (pixels)
+v_max_growing = 10     # how many circles may grow at the same time
+v_hold_secs = 3        # admire the finished packing this long before it pops
+v_round_secs = 90      # force the pop after this long, even if not full
+v_pop_speed = 0.7      # how fast the pop wave travels (pixels per frame)
+# =============================================
+
+v_M = 1048576
+v_N = 260
+v_LN = 12
+v_SN = 24
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+
+create_array(v_cx, 260)
+create_array(v_cy, 260)
+create_array(v_cr, 260)
+create_array(v_ch, 260)
+create_array(v_lim, 260)
+create_array(v_st, 260)
+create_array(v_pp, 260)
+create_array(v_gl, 12)
+create_array(v_newst, 24)
+
+# live (growing) circles
+create_array(v_lx, 12)
+create_array(v_ly, 12)
+create_array(v_lr, 12)
+create_array(v_lp, 12)
+create_array(v_la, 12)
+# stamps (newly settled or popping circles), drawn onto the kept layer
+create_array(v_sx, 24)
+create_array(v_sy, 24)
+create_array(v_sr, 24)
+create_array(v_sp, 24)
+create_array(v_sa, 24)
+
+for v_i in (0, 11, 1)
+    v_lx[v_i] = -100
+    v_ly[v_i] = -100
+    v_lr[v_i] = 0.01
+    v_la[v_i] = 0
+endfor v_i
+for v_i in (0, 23, 1)
+    v_sx[v_i] = -100
+    v_sy[v_i] = -100
+    v_sr[v_i] = 0.01
+    v_sa[v_i] = 0
+endfor v_i
+
+v_used = 0
+v_gn = 0
+v_nn = 0
+v_fail = 0
+v_mode = 0
+v_t = 0
+v_clear = 0
+v_alive = 0
+v_ck = 2
+v_hs = 0
+v_style = 0
+
+def round_init {
+    if v_used > 0 then
+        for v_j in (0, v_used - 1, 1)
+            v_st[v_j] = 0
+        endfor v_j
+    endif
+    v_used = 0
+    v_gn = 0
+    v_nn = 0
+    v_fail = 0
+    v_alive = 0
+    v_t = 0
+    v_mode = 0
+    call rand
+    v_style = floor(v_rnd * 4)
+    call rand
+    v_spawn = floor(v_rnd * 3)
+    call rand
+    v_hmode = floor(v_rnd * 3)
+    call rand
+    v_h0 = floor(v_rnd * 100)
+    call rand
+    v_hspread = 8 + 45 * v_rnd
+    call rand
+    v_hs = (v_rnd - 0.5) * 16
+    call rand
+    v_ck = 1.4 + 1.4 * v_rnd
+    call rand
+    v_rmax = 7 + 15 * v_rnd
+    call rand
+    v_p0 = 0.08 + 0.3 * v_rnd
+    call rand
+    v_fx = 10 + 44 * v_rnd
+    call rand
+    v_fy = 10 + 44 * v_rnd
+    call rand
+    v_ha = v_rnd * 6.283
+    v_gap = v_min_gap
+    if v_spawn == 2 then
+        v_gap = 7 + 5 * v_rnd
+        v_p0 = 0.5
+    endif
+}
+
+def pick_hue {
+    if v_hmode == 0 then
+        call rand
+        v_hue = v_h0 + v_hspread * v_rnd
+    endif
+    if v_hmode == 1 then
+        v_hue = v_h0 + v_hspread * (0.5 + 0.5 * cos(atan2(v_y - 32, v_x - 32) - v_ha))
+    endif
+    if v_hmode == 2 then
+        v_hue = v_h0 + v_hspread * (0.5 + 0.5 * cos(sqrt((v_x - v_fx) * (v_x - v_fx) + (v_y - v_fy) * (v_y - v_fy)) * 0.18))
+    endif
+    v_hue = floor(v_hue - floor(v_hue / 100) * 100)
+}
+
+def try_spawn {
+    call rand
+    v_x = 0.5 + 62 * v_rnd
+    call rand
+    v_y = 0.5 + 62 * v_rnd
+    if v_spawn == 1 then
+        v_sprd = 4 + v_t * 0.06
+        call rand
+        v_x = v_fx + (v_rnd - 0.5) * 2 * v_sprd
+        call rand
+        v_y = v_fy + (v_rnd - 0.5) * 2 * v_sprd
+        v_x = min(max(v_x, 0.5), 62.5)
+        v_y = min(max(v_y, 0.5), 62.5)
+    endif
+    v_free = min(min(v_x + 0.5, 63.5 - v_x), min(v_y + 0.5, 63.5 - v_y))
+    v_lim0 = v_free
+    if v_used > 0 then
+        for v_j in (0, v_used - 1, 1)
+            if v_st[v_j] == 1 or v_st[v_j] == 2 then
+                v_ddx = v_x - v_cx[v_j]
+                v_ddy = v_y - v_cy[v_j]
+                v_dd = sqrt(v_ddx * v_ddx + v_ddy * v_ddy) - v_cr[v_j]
+                if v_dd < v_free then
+                    v_free = v_dd
+                endif
+                if v_st[v_j] == 2 and v_dd < v_lim0 then
+                    v_lim0 = v_dd
+                endif
+                if v_free < v_gap then
+                    break
+                endif
+            endif
+        endfor v_j
+    endif
+    v_ok = 0
+    if v_free >= v_gap and v_used < v_N then
+        v_i = v_used
+        v_used = v_used + 1
+        v_cx[v_i] = v_x
+        v_cy[v_i] = v_y
+        v_cr[v_i] = 0.4
+        call rand
+        v_lim[v_i] = min(v_lim0 - 0.03, v_rmax * (0.6 + 0.4 * v_rnd))
+        v_st[v_i] = 1
+        call pick_hue
+        v_ch[v_i] = v_hue
+        v_gl[v_gn] = v_i
+        v_gn = v_gn + 1
+        v_alive = v_alive + 1
+        v_fail = 0
+        v_ok = 1
+    else
+        v_fail = v_fail + 1
+    endif
+}
+
+def spawn_step {
+    if v_spawn == 2 then
+        v_gap = max(v_min_gap, v_gap - 0.012)
+    endif
+    call rand
+    if v_rnd < min(1, v_p0 + v_t * 0.0008) then
+        v_tries = 0
+        while v_tries < 6 and v_gn < v_max_growing then
+            call try_spawn
+            v_tries = v_tries + 1
+            if v_ok == 1 then
+                break
+            endif
+        endwhile
+    endif
+}
+
+def grow_step {
+    v_nn = 0
+    if v_gn > 0 then
+        for v_a in (0, v_gn - 1, 1)
+            v_i = v_gl[v_a]
+            v_cr[v_i] = v_cr[v_i] + v_grow
+        endfor v_a
+        # growing circles that meet each other both stop
+        if v_gn > 1 then
+            for v_a in (0, v_gn - 2, 1)
+                v_i = v_gl[v_a]
+                for v_b in (v_a + 1, v_gn - 1, 1)
+                    v_k = v_gl[v_b]
+                    v_ddx = v_cx[v_i] - v_cx[v_k]
+                    v_ddy = v_cy[v_i] - v_cy[v_k]
+                    v_dd = sqrt(v_ddx * v_ddx + v_ddy * v_ddy)
+                    v_e = v_cr[v_i] + v_cr[v_k] - v_dd
+                    if v_e > -0.02 then
+                        v_e = v_e / 2 + 0.02
+                        v_cr[v_i] = v_cr[v_i] - v_e
+                        v_cr[v_k] = v_cr[v_k] - v_e
+                        v_st[v_i] = 4
+                        v_st[v_k] = 4
+                    endif
+                endfor v_b
+            endfor v_a
+        endif
+        # circles that reach a settled neighbour, the edge or their max size
+        for v_a in (0, v_gn - 1, 1)
+            v_i = v_gl[v_a]
+            if v_st[v_i] == 1 and v_cr[v_i] >= v_lim[v_i] then
+                v_cr[v_i] = v_lim[v_i]
+                v_st[v_i] = 4
+            endif
+        endfor v_a
+        # settle the stopped ones and tighten everyone else's limit
+        v_g2 = 0
+        for v_a in (0, v_gn - 1, 1)
+            v_i = v_gl[v_a]
+            if v_st[v_i] == 4 then
+                v_st[v_i] = 2
+                v_cr[v_i] = max(v_cr[v_i], 0.3)
+                if v_nn < 24 then
+                    v_newst[v_nn] = v_i
+                    v_nn = v_nn + 1
+                endif
+                for v_b in (0, v_gn - 1, 1)
+                    v_k = v_gl[v_b]
+                    if v_st[v_k] == 1 then
+                        v_ddx = v_cx[v_i] - v_cx[v_k]
+                        v_ddy = v_cy[v_i] - v_cy[v_k]
+                        v_dd = sqrt(v_ddx * v_ddx + v_ddy * v_ddy) - v_cr[v_i] - 0.03
+                        if v_dd < v_lim[v_k] then
+                            v_lim[v_k] = v_dd
+                        endif
+                    endif
+                endfor v_b
+            endif
+        endfor v_a
+        for v_a in (0, v_gn - 1, 1)
+            v_i = v_gl[v_a]
+            if v_st[v_i] == 1 then
+                v_gl[v_g2] = v_i
+                v_g2 = v_g2 + 1
+            endif
+        endfor v_a
+        v_gn = v_g2
+    endif
+}
+
+# ---------------- The pop wave ----------------
+def pop_start {
+    v_mode = 2
+    call rand
+    v_ox = 4 + 56 * v_rnd
+    call rand
+    v_oy = 4 + 56 * v_rnd
+    v_popR = 0
+    v_npop = 0
+}
+
+def pop_step {
+    v_popR = v_popR + v_pop_speed
+    v_nn = 0
+    v_npop = 0
+    for v_j in (0, v_used - 1, 1)
+        if v_st[v_j] == 3 then
+            v_pp[v_j] = v_pp[v_j] + 1
+            if v_pp[v_j] > 12 then
+                v_st[v_j] = 0
+                v_alive = v_alive - 1
+            else
+                v_npop = v_npop + 1
+            endif
+        endif
+    endfor v_j
+    for v_j in (0, v_used - 1, 1)
+        if v_st[v_j] == 2 and v_npop < 20 then
+            v_ddx = v_cx[v_j] - v_ox
+            v_ddy = v_cy[v_j] - v_oy
+            if sqrt(v_ddx * v_ddx + v_ddy * v_ddy) - v_cr[v_j] < v_popR then
+                v_st[v_j] = 3
+                v_pp[v_j] = 0
+                v_npop = v_npop + 1
+                if v_bn < 24 then
+                    v_bx[v_bn] = v_cx[v_j]
+                    v_by[v_bn] = v_cy[v_j]
+                    v_br[v_bn] = v_cr[v_j]
+                    v_bh[v_bn] = v_ch[v_j]
+                    v_bn = v_bn + 1
+                endif
+            endif
+        endif
+    endfor v_j
+}
+create_array(v_bx, 24)
+create_array(v_by, 24)
+create_array(v_br, 24)
+create_array(v_bh, 24)
+v_bn = 0
+
+# ---------------- Build the site lists for drawing ----------------
+def build_sites {
+    for v_a in (0, 11, 1)
+        v_la[v_a] = 0
+    endfor v_a
+    v_ln = v_gn
+    if v_gn > 0 then
+        for v_a in (0, v_gn - 1, 1)
+            v_i = v_gl[v_a]
+            v_lx[v_a] = v_cx[v_i]
+            v_ly[v_a] = v_cy[v_i]
+            v_lr[v_a] = v_cr[v_i]
+            v_lp[v_a] = v_ch[v_i]
+            v_la[v_a] = 1
+        endfor v_a
+    endif
+    for v_a in (0, 23, 1)
+        v_sa[v_a] = 0
+    endfor v_a
+    v_sn = 0
+    if v_nn > 0 then
+        for v_a in (0, v_nn - 1, 1)
+            v_i = v_newst[v_a]
+            v_sx[v_sn] = v_cx[v_i]
+            v_sy[v_sn] = v_cy[v_i]
+            v_sr[v_sn] = v_cr[v_i]
+            v_sp[v_sn] = v_ch[v_i]
+            v_sa[v_sn] = 1
+            v_sn = v_sn + 1
+        endfor v_a
+    endif
+    if v_mode == 2 and v_used > 0 then
+        for v_j in (0, v_used - 1, 1)
+            if v_st[v_j] == 3 and v_sn < 24 then
+                v_sx[v_sn] = v_cx[v_j]
+                v_sy[v_sn] = v_cy[v_j]
+                v_sr[v_sn] = v_cr[v_j]
+                v_sp[v_sn] = v_ch[v_j] + min(v_pp[v_j], 12) / 13
+                v_sa[v_sn] = 1
+                v_sn = v_sn + 1
+            endif
+        endfor v_j
+    endif
+}
+
+
+field_program live_0 {
+    size 64
+    sites v_lx, v_ly
+    weights v_lr
+    phases v_lp
+    active v_la
+    mode formula
+
+    value {
+        v_s = sum_sites(where(dist2 < weight * weight, (floor(clamp(floor(phase) + v_hs * dist2 / (weight * weight), 0, 99)) + 1) * 1000 + clamp(where(dist2 < pow(max((phase - floor(phase)) * 1.4 - 0.2, 0) * weight, 2), 0, where(dist2 < pow((phase - floor(phase)) * 1.4 * weight, 2), 99, (30 + 65 * (dist2 / (weight * weight)) * (dist2 / (weight * weight))) * (1 - 0.5 * min((phase - floor(phase)) * 50, 1)))), 0, 99), 0))
+        v_out = where(v_s > 0, v_s, -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000) - 1, 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+field_program stamp_0 {
+    size 64
+    sites v_sx, v_sy
+    weights v_sr
+    phases v_sp
+    active v_sa
+    mode formula
+
+    value {
+        v_s = sum_sites(where(dist2 < weight * weight, (floor(clamp(floor(phase) + v_hs * dist2 / (weight * weight), 0, 99)) + 1) * 1000 + clamp(where(dist2 < pow(max((phase - floor(phase)) * 1.4 - 0.2, 0) * weight, 2), 0, where(dist2 < pow((phase - floor(phase)) * 1.4 * weight, 2), 99, (30 + 65 * (dist2 / (weight * weight)) * (dist2 / (weight * weight))) * (1 - 0.5 * min((phase - floor(phase)) * 50, 1)))), 0, 99), 0))
+        v_out = where(v_s > 0, v_s, -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000) - 1, 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+field_program live_1 {
+    size 64
+    sites v_lx, v_ly
+    weights v_lr
+    phases v_lp
+    active v_la
+    mode formula
+
+    value {
+        v_s = sum_sites(where(dist2 < weight * weight, (floor(clamp(floor(phase) + v_hs * dist2 / (weight * weight), 0, 99)) + 1) * 1000 + clamp(where(dist2 < pow(max((phase - floor(phase)) * 1.4 - 0.2, 0) * weight, 2), 0, where(dist2 < pow((phase - floor(phase)) * 1.4 * weight, 2), 99, (4 + 94 * pow((dist2 / (weight * weight)), 5)) * (1 - 0.5 * min((phase - floor(phase)) * 50, 1)))), 0, 99), 0))
+        v_out = where(v_s > 0, v_s, -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000) - 1, 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+field_program stamp_1 {
+    size 64
+    sites v_sx, v_sy
+    weights v_sr
+    phases v_sp
+    active v_sa
+    mode formula
+
+    value {
+        v_s = sum_sites(where(dist2 < weight * weight, (floor(clamp(floor(phase) + v_hs * dist2 / (weight * weight), 0, 99)) + 1) * 1000 + clamp(where(dist2 < pow(max((phase - floor(phase)) * 1.4 - 0.2, 0) * weight, 2), 0, where(dist2 < pow((phase - floor(phase)) * 1.4 * weight, 2), 99, (4 + 94 * pow((dist2 / (weight * weight)), 5)) * (1 - 0.5 * min((phase - floor(phase)) * 50, 1)))), 0, 99), 0))
+        v_out = where(v_s > 0, v_s, -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000) - 1, 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+field_program live_2 {
+    size 64
+    sites v_lx, v_ly
+    weights v_lr
+    phases v_lp
+    active v_la
+    mode formula
+
+    value {
+        v_s = sum_sites(where(dist2 < weight * weight, (floor(clamp(floor(phase) + v_hs * dist2 / (weight * weight), 0, 99)) + 1) * 1000 + clamp(where(dist2 < pow(max((phase - floor(phase)) * 1.4 - 0.2, 0) * weight, 2), 0, where(dist2 < pow((phase - floor(phase)) * 1.4 * weight, 2), 99, (12 + 80 * (0.5 + 0.5 * cos(sqrt(dist2) * v_ck)) * (0.45 + 0.55 * (dist2 / (weight * weight)))) * (1 - 0.5 * min((phase - floor(phase)) * 50, 1)))), 0, 99), 0))
+        v_out = where(v_s > 0, v_s, -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000) - 1, 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+field_program stamp_2 {
+    size 64
+    sites v_sx, v_sy
+    weights v_sr
+    phases v_sp
+    active v_sa
+    mode formula
+
+    value {
+        v_s = sum_sites(where(dist2 < weight * weight, (floor(clamp(floor(phase) + v_hs * dist2 / (weight * weight), 0, 99)) + 1) * 1000 + clamp(where(dist2 < pow(max((phase - floor(phase)) * 1.4 - 0.2, 0) * weight, 2), 0, where(dist2 < pow((phase - floor(phase)) * 1.4 * weight, 2), 99, (12 + 80 * (0.5 + 0.5 * cos(sqrt(dist2) * v_ck)) * (0.45 + 0.55 * (dist2 / (weight * weight)))) * (1 - 0.5 * min((phase - floor(phase)) * 50, 1)))), 0, 99), 0))
+        v_out = where(v_s > 0, v_s, -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000) - 1, 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+field_program live_3 {
+    size 64
+    sites v_lx, v_ly
+    weights v_lr
+    phases v_lp
+    active v_la
+    mode formula
+
+    value {
+        v_s = sum_sites(where(dist2 < weight * weight, (floor(clamp(floor(phase) + v_hs * dist2 / (weight * weight), 0, 99)) + 1) * 1000 + clamp(where(dist2 < pow(max((phase - floor(phase)) * 1.4 - 0.2, 0) * weight, 2), 0, where(dist2 < pow((phase - floor(phase)) * 1.4 * weight, 2), 99, (6 + 92 * clamp(1 - ((dx / weight + 0.38) * (dx / weight + 0.38) + (dy / weight + 0.38) * (dy / weight + 0.38)) * 0.7, 0, 1)) * (1 - 0.5 * min((phase - floor(phase)) * 50, 1)))), 0, 99), 0))
+        v_out = where(v_s > 0, v_s, -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000) - 1, 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+field_program stamp_3 {
+    size 64
+    sites v_sx, v_sy
+    weights v_sr
+    phases v_sp
+    active v_sa
+    mode formula
+
+    value {
+        v_s = sum_sites(where(dist2 < weight * weight, (floor(clamp(floor(phase) + v_hs * dist2 / (weight * weight), 0, 99)) + 1) * 1000 + clamp(where(dist2 < pow(max((phase - floor(phase)) * 1.4 - 0.2, 0) * weight, 2), 0, where(dist2 < pow((phase - floor(phase)) * 1.4 * weight, 2), 99, (6 + 92 * clamp(1 - ((dx / weight + 0.38) * (dx / weight + 0.38) + (dy / weight + 0.38) * (dy / weight + 0.38)) * 0.7, 0, 1)) * (1 - 0.5 * min((phase - floor(phase)) * 50, 1)))), 0, 99), 0))
+        v_out = where(v_s > 0, v_s, -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000) - 1, 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+# ---------------- Main ----------------
+call round_init
+begin_frame
+end_frame
+
+while true then
+    v_t = v_t + 1
+    v_bn = 0
+    if v_mode == 0 then
+        call spawn_step
+        call grow_step
+        if v_gn == 0 and v_gap <= v_min_gap and (v_fail >= 400 or v_used >= v_N) then
+            v_mode = 1
+            v_hold = 30 * v_hold_secs
+        endif
+        if v_t > 30 * v_round_secs then
+            # time is up: finish the growing ones first
+            v_p0 = 0
+            v_gap = 100
+            if v_gn == 0 then
+                v_mode = 1
+                v_hold = 30 * v_hold_secs
+            endif
+        endif
+    else
+        if v_mode == 1 then
+            v_hold = v_hold - 1
+            if v_hold <= 0 then
+                call pop_start
+            endif
+        else
+            if v_mode == 2 then
+                call pop_step
+                if v_alive <= 0 then
+                    v_mode = 3
+                    v_hold = 25
+                endif
+            else
+                v_hold = v_hold - 1
+                if v_hold <= 0 then
+                    v_clear = 1
+                    call round_init
+                endif
+            endif
+        endif
+    endif
+    call build_sites
+
+    begin_frame(true)
+        set_layer(10)
+        if v_clear == 1 then
+            clear_layer(10)
+            v_clear = 0
+        endif
+        if v_sn > 0 then
+            if v_style == 0 then
+                field_render(stamp_0)
+            endif
+            if v_style == 1 then
+                field_render(stamp_1)
+            endif
+            if v_style == 2 then
+                field_render(stamp_2)
+            endif
+            if v_style == 3 then
+                field_render(stamp_3)
+            endif
+        endif
+        set_layer(20)
+        clear_layer(20)
+        if v_ln > 0 then
+            if v_style == 0 then
+                field_render(live_0)
+            endif
+            if v_style == 1 then
+                field_render(live_1)
+            endif
+            if v_style == 2 then
+                field_render(live_2)
+            endif
+            if v_style == 3 then
+                field_render(live_3)
+            endif
+        endif
+        set_layer(30)
+        if v_bn > 0 then
+            for v_a in (0, v_bn - 1, 1)
+                draw_circle(v_bx[v_a], v_by[v_a], v_br[v_a] + 1, v_bh[v_a], 70, false, 300, fade)
+            endfor v_a
+        endif
+    end_frame
+endwhile

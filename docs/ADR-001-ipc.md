@@ -49,6 +49,7 @@ Frame = `type:u8` + `length:u32 LE` + payload.
 | Control byte | Meaning |
 |---|---|
 | `D` | drain requested: swallow `C` frames until the `K` marker; interrupts `rest` |
+| `d` | clear drain request (producer sends after the `K` reply so a late `D` cannot stick) |
 | `Q` | queue sample (answered on the control path, not through the inbox) |
 | `X` | force shutdown: blackout immediately (interrupts `rest` and backlog) |
 

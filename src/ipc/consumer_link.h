@@ -65,6 +65,7 @@ public:
     // Waits until every previously sent command has been executed.
     void sync(int timeout_ms = 30000);
     // Fast drain: discard everything queued before this call. Returns count swallowed.
+    // Sends control D, data K, then control d so a late D cannot leave drain stuck.
     uint32_t drain(int timeout_ms = 5000);
     // Between-script reset (__SCRIPT_RESET__): reset_fps, end open frame, clear, dispose sprites.
     void script_reset(int timeout_ms = 5000);

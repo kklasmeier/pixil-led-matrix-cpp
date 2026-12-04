@@ -1,0 +1,757 @@
+# Paper Marbling — ink floated on water, dropped, combed and lifted onto paper
+#
+# Done the real way: every ink drop pushes all the ink already on the bath
+# outward (area is preserved, so rings squeeze into thin veins), and the
+# combs drag the ink sideways with tines, the stronger the nearer the tine.
+# Each print follows a traditional recipe:
+#
+#   STONE    — a scatter of drops, sometimes dropped into each other (rings)
+#   COMBING  — gel-git (back and forth), crossed combs, waves, or a swirl
+#   SPOTS    — a few more drops on top of the combed pattern
+#   FINISH   — a last fine comb or a wave
+#
+# When a print is done the paper is peeled off and a fresh bath begins.
+#   INKS     — EBRU, OCEAN, AUTUMN, PEACOCK, ROSE, MIDNIGHT
+#   SEED     — seeded from the clock, so no two prints are alike
+
+fps(30)
+throttle(0)
+
+# ================= SETTINGS =================
+v_drop_frames = 24     # frames for a drop to spread
+v_comb_frames = 80     # frames for one pass of the comb
+v_gap_frames = 6       # pause between steps
+v_hold_secs = 5        # admire the finished print this long
+v_peel_frames = 50     # frames to peel the paper off
+# =============================================
+
+v_M = 1048576
+
+# ---------------- Seed from the clock (show mode always seeds random() with 1) ----------------
+v_rs = get_datetime("ts") * 1000 + get_datetime("ms")
+v_rs = v_rs - floor(v_rs / v_M) * v_M
+v_rnd = 0
+
+def rand {
+    v_rs = v_rs * 1103515 + 12345
+    v_rs = v_rs - floor(v_rs / v_M) * v_M
+    v_rnd = v_rs / v_M
+}
+
+
+create_array(v_Dx, 11)
+create_array(v_Dy, 11)
+create_array(v_Dr, 11)
+create_array(v_DR, 11)
+create_array(v_Dh, 11)
+create_array(v_Db, 11)
+create_array(v_Cnx, 4)
+create_array(v_Cny, 4)
+create_array(v_Cmx, 4)
+create_array(v_Cmy, 4)
+create_array(v_Coff, 4)
+create_array(v_Csp, 4)
+create_array(v_Clam, 4)
+create_array(v_Cz, 4)
+create_array(v_CZ, 4)
+create_array(v_Cwa, 4)
+create_array(v_CWA, 4)
+create_array(v_Cwk, 4)
+create_array(v_Csw, 4)
+create_array(v_CSW, 4)
+
+# plan: kind 0 = drop, 1 = comb; slot number
+create_array(v_pk, 24)
+create_array(v_ps, 24)
+
+# ---------------- Inks ----------------
+create_array(v_ih, 24)
+create_array(v_ib, 24)
+create_array(v_bgh, 6)
+create_array(v_bgb, 6)
+
+# 0 EBRU
+v_ih[0] = 66
+v_ib[0] = 72
+v_ih[1] = 13
+v_ib[1] = 88
+v_ih[2] = 1
+v_ib[2] = 78
+v_ih[3] = 17
+v_ib[3] = 96
+v_bgh[0] = 62
+v_bgb[0] = 16
+# 1 OCEAN
+v_ih[4] = 55
+v_ib[4] = 82
+v_ih[5] = 63
+v_ib[5] = 70
+v_ih[6] = 47
+v_ib[6] = 92
+v_ih[7] = 72
+v_ib[7] = 58
+v_bgh[1] = 64
+v_bgb[1] = 14
+# 2 AUTUMN
+v_ih[8] = 5
+v_ib[8] = 82
+v_ih[9] = 11
+v_ib[9] = 92
+v_ih[10] = 1
+v_ib[10] = 64
+v_ih[11] = 28
+v_ib[11] = 60
+v_bgh[2] = 4
+v_bgb[2] = 14
+# 3 PEACOCK
+v_ih[12] = 40
+v_ib[12] = 76
+v_ih[13] = 56
+v_ib[13] = 82
+v_ih[14] = 78
+v_ib[14] = 70
+v_ih[15] = 14
+v_ib[15] = 92
+v_bgh[3] = 60
+v_bgb[3] = 13
+# 4 ROSE
+v_ih[16] = 91
+v_ib[16] = 82
+v_ih[17] = 96
+v_ib[17] = 68
+v_ih[18] = 85
+v_ib[18] = 58
+v_ih[19] = 13
+v_ib[19] = 88
+v_bgh[4] = 88
+v_bgb[4] = 14
+# 5 MIDNIGHT
+v_ih[20] = 70
+v_ib[20] = 62
+v_ih[21] = 80
+v_ib[21] = 78
+v_ih[22] = 58
+v_ib[22] = 92
+v_ih[23] = 15
+v_ib[23] = 96
+v_bgh[5] = 68
+v_bgb[5] = 10
+
+v_ink = 0
+v_last_ink = -1
+
+def clear_bath {
+    for v_k in (0, 10, 1)
+        v_Dr[v_k] = 0
+        v_DR[v_k] = 0
+        v_Dx[v_k] = -500
+        v_Dy[v_k] = -500
+    endfor v_k
+    for v_k in (0, 3, 1)
+        v_Cz[v_k] = 0
+        v_CZ[v_k] = 0
+        v_Cwa[v_k] = 0
+        v_CWA[v_k] = 0
+        v_Csw[v_k] = 0
+        v_CSW[v_k] = 0
+        v_Cnx[v_k] = 0
+        v_Cny[v_k] = 1
+        v_Cmx[v_k] = 1
+        v_Cmy[v_k] = 0
+        v_Csp[v_k] = 10
+        v_Clam[v_k] = 3
+        v_Coff[v_k] = 0
+        v_Cwk[v_k] = 0.3
+    endfor v_k
+}
+
+v_lastc = -1
+def plan_drop {
+    v_pk[v_pn] = 0
+    v_ps[v_pn] = v_slot
+    call rand
+    v_cx = 4 + 56 * v_rnd
+    call rand
+    v_cy = 4 + 56 * v_rnd
+    call rand
+    # sometimes drop right into the previous drop to make rings
+    if v_rnd < v_ring_p and v_slot > 0 and v_slot != 8 then
+        v_cx = v_Dx[v_slot - 1] + 31.5 + (v_rnd - 0.5) * 3
+        v_cy = v_Dy[v_slot - 1] + 31.5 + (v_rnd - 0.5) * 3
+    endif
+    v_Dx[v_slot] = v_cx - 31.5
+    v_Dy[v_slot] = v_cy - 31.5
+    call rand
+    v_DR[v_slot] = v_rmin + (v_rmax - v_rmin) * v_rnd
+    call rand
+    v_c = floor(v_rnd * 4)
+    if v_c == v_lastc then
+        v_c = (v_c + 1 + floor(v_rnd * 3)) % 4
+    endif
+    v_lastc = v_c
+    v_Dh[v_slot] = v_ih[v_ink * 4 + v_c]
+    v_Db[v_slot] = v_ib[v_ink * 4 + v_c]
+    v_pn = v_pn + 1
+}
+
+# comb styles: 0 straight comb, 1 wave, 2 swirl
+def plan_comb {
+    v_pk[v_pn] = 1
+    v_ps[v_pn] = v_slot
+    v_Cnx[v_slot] = cos(v_cang)
+    v_Cny[v_slot] = sin(v_cang)
+    v_Cmx[v_slot] = -sin(v_cang) * v_cdir
+    v_Cmy[v_slot] = cos(v_cang) * v_cdir
+    v_Csp[v_slot] = v_csp
+    v_Coff[v_slot] = v_coff
+    call rand
+    v_Clam[v_slot] = 2.5 + 2.5 * v_rnd
+    v_CZ[v_slot] = 0
+    v_CWA[v_slot] = 0
+    v_CSW[v_slot] = 0
+    if v_cstyle == 0 then
+        call rand
+        v_CZ[v_slot] = 3.5 + 5 * v_rnd
+    endif
+    if v_cstyle == 1 then
+        call rand
+        v_CWA[v_slot] = 2.5 + 4 * v_rnd
+        call rand
+        v_Cwk[v_slot] = 6.283 / (12 + 18 * v_rnd)
+    endif
+    if v_cstyle == 2 then
+        call rand
+        v_CSW[v_slot] = (2 + 3 * v_rnd) * v_cdir
+    endif
+    v_pn = v_pn + 1
+}
+
+def pick_next_ink {
+    call rand
+    v_next_ink = floor(v_rnd * 6)
+    if v_next_ink == v_last_ink then
+        v_next_ink = (v_next_ink + 1) % 6
+    endif
+    v_nbh = v_bgh[v_next_ink]
+    v_nbb = v_bgb[v_next_ink]
+}
+
+def new_print {
+    call clear_bath
+    v_ink = v_next_ink
+    v_last_ink = v_ink
+    v_bh = v_bgh[v_ink]
+    v_bb = v_bgb[v_ink]
+    v_pn = 0
+    call rand
+    v_ring_p = 0.15 + 0.4 * v_rnd
+    call rand
+    if v_rnd < 0.4 then
+        v_ring_p = 0.85
+    endif
+    # STONE
+    call rand
+    v_n1 = 6 + floor(v_rnd * 3)
+    v_rmin = 11
+    v_rmax = 21
+    for v_slot in (0, v_n1 - 1, 1)
+        call plan_drop
+    endfor v_slot
+    # the first drop is a big one that floods the bath
+    v_DR[0] = 24 + 6 * v_rnd
+    # COMBING
+    call rand
+    v_recipe = floor(v_rnd * 5)
+    call rand
+    v_cang = floor(v_rnd * 4) * 1.5708 + (v_rnd - 0.5) * 0.3
+    call rand
+    v_csp = 10 + 7 * v_rnd
+    v_coff = 0
+    v_cdir = 1
+    if v_recipe == 0 then
+        # gel-git: comb across, then back offset by half a tine
+        v_cstyle = 0
+        v_slot = 0
+        call plan_comb
+        v_cdir = -1
+        v_coff = v_csp / 2
+        v_slot = 1
+        call plan_comb
+    endif
+    if v_recipe == 1 then
+        # crossed combs
+        v_cstyle = 0
+        v_slot = 0
+        call plan_comb
+        v_cang = v_cang + 1.5708
+        v_slot = 1
+        call plan_comb
+    endif
+    if v_recipe == 2 then
+        # waves
+        v_cstyle = 1
+        v_slot = 0
+        call plan_comb
+        call rand
+        if v_rnd < 0.5 then
+            v_cang = v_cang + 1.5708
+            v_slot = 1
+            call plan_comb
+        endif
+    endif
+    if v_recipe == 3 then
+        # comb then swirl
+        v_cstyle = 0
+        v_slot = 0
+        call plan_comb
+        v_cstyle = 2
+        v_slot = 1
+        call plan_comb
+    endif
+    if v_recipe == 4 then
+        # three passes back and forth
+        v_cstyle = 0
+        for v_slot in (0, 2, 1)
+            call plan_comb
+            v_cdir = -v_cdir
+            v_coff = v_coff + v_csp / 3
+        endfor v_slot
+    endif
+    # SPOTS
+    call rand
+    v_n3 = floor(v_rnd * 4)
+    v_rmin = 4
+    v_rmax = 9
+    if v_n3 > 0 then
+        for v_slot in (8, 7 + v_n3, 1)
+            call plan_drop
+        endfor v_slot
+    endif
+    # FINISH
+    call rand
+    if v_rnd < 0.6 then
+        call rand
+        v_cstyle = floor(v_rnd * 2)
+        call rand
+        v_cang = v_rnd * 6.283
+        v_csp = 6 + 4 * v_rnd
+        v_cdir = 1
+        v_coff = 0
+        v_slot = 3
+        call plan_comb
+        if v_cstyle == 0 then
+            v_CZ[3] = v_CZ[3] * 0.5
+        endif
+    endif
+    v_op = 0
+    v_opt = 0
+    v_phase = 1
+}
+
+# ---------------- Running the plan ----------------
+v_phase = 0
+v_op = 0
+v_opt = 0
+v_hold = 0
+v_peel = 0
+v_pdx = 1
+v_pdy = 0
+def print_step {
+    if v_phase == 1 then
+        v_s = v_ps[v_op]
+        if v_pk[v_op] == 0 then
+            v_u = min(v_opt / v_drop_frames, 1)
+            v_u = 1 - (1 - v_u) * (1 - v_u)
+            v_Dr[v_s] = v_DR[v_s] * sqrt(v_u)
+            v_len = v_drop_frames
+        else
+            v_u = min(v_opt / v_comb_frames, 1)
+            v_u = v_u * v_u * (3 - 2 * v_u)
+            v_Cz[v_s] = v_CZ[v_s] * v_u
+            v_Cwa[v_s] = v_CWA[v_s] * v_u
+            v_Csw[v_s] = v_CSW[v_s] * v_u
+            v_len = v_comb_frames
+        endif
+        v_opt = v_opt + 1
+        if v_opt > v_len + v_gap_frames then
+            v_op = v_op + 1
+            v_opt = 0
+            if v_op >= v_pn then
+                v_phase = 2
+                v_hold = 30 * v_hold_secs
+            endif
+        endif
+    else
+        if v_phase == 2 then
+            v_hold = v_hold - 1
+            if v_hold <= 0 then
+                v_phase = 3
+                v_peel = 0
+                call rand
+                v_pa = v_rnd * 6.283
+                v_pdx = cos(v_pa)
+                v_pdy = sin(v_pa)
+                call pick_next_ink
+            endif
+        else
+            if v_phase == 3 then
+                v_peel = v_peel + 1
+                if v_peel > v_peel_frames then
+                    v_bh0 = v_bh
+                    call new_print
+                    v_peel = 0
+                endif
+            endif
+        endif
+    endif
+    # peel line: -50 (nothing peeled) to +50 (all peeled)
+    v_pl = -50 + 100 * v_peel / v_peel_frames
+    if v_phase != 3 then
+        v_pl = -60
+    endif
+
+    v_dx0 = v_Dx[0]
+    v_dy0 = v_Dy[0]
+    v_dr0 = v_Dr[0] * v_Dr[0]
+    v_dh0 = v_Dh[0]
+    v_db0 = v_Db[0]
+    v_dx1 = v_Dx[1]
+    v_dy1 = v_Dy[1]
+    v_dr1 = v_Dr[1] * v_Dr[1]
+    v_dh1 = v_Dh[1]
+    v_db1 = v_Db[1]
+    v_dx2 = v_Dx[2]
+    v_dy2 = v_Dy[2]
+    v_dr2 = v_Dr[2] * v_Dr[2]
+    v_dh2 = v_Dh[2]
+    v_db2 = v_Db[2]
+    v_dx3 = v_Dx[3]
+    v_dy3 = v_Dy[3]
+    v_dr3 = v_Dr[3] * v_Dr[3]
+    v_dh3 = v_Dh[3]
+    v_db3 = v_Db[3]
+    v_dx4 = v_Dx[4]
+    v_dy4 = v_Dy[4]
+    v_dr4 = v_Dr[4] * v_Dr[4]
+    v_dh4 = v_Dh[4]
+    v_db4 = v_Db[4]
+    v_dx5 = v_Dx[5]
+    v_dy5 = v_Dy[5]
+    v_dr5 = v_Dr[5] * v_Dr[5]
+    v_dh5 = v_Dh[5]
+    v_db5 = v_Db[5]
+    v_dx6 = v_Dx[6]
+    v_dy6 = v_Dy[6]
+    v_dr6 = v_Dr[6] * v_Dr[6]
+    v_dh6 = v_Dh[6]
+    v_db6 = v_Db[6]
+    v_dx7 = v_Dx[7]
+    v_dy7 = v_Dy[7]
+    v_dr7 = v_Dr[7] * v_Dr[7]
+    v_dh7 = v_Dh[7]
+    v_db7 = v_Db[7]
+    v_dx8 = v_Dx[8]
+    v_dy8 = v_Dy[8]
+    v_dr8 = v_Dr[8] * v_Dr[8]
+    v_dh8 = v_Dh[8]
+    v_db8 = v_Db[8]
+    v_dx9 = v_Dx[9]
+    v_dy9 = v_Dy[9]
+    v_dr9 = v_Dr[9] * v_Dr[9]
+    v_dh9 = v_Dh[9]
+    v_db9 = v_Db[9]
+    v_dx10 = v_Dx[10]
+    v_dy10 = v_Dy[10]
+    v_dr10 = v_Dr[10] * v_Dr[10]
+    v_dh10 = v_Dh[10]
+    v_db10 = v_Db[10]
+    v_nx0 = v_Cnx[0]
+    v_ny0 = v_Cny[0]
+    v_mx0 = v_Cmx[0]
+    v_my0 = v_Cmy[0]
+    v_of0 = v_Coff[0]
+    v_sp0 = v_Csp[0]
+    v_lm0 = v_Clam[0]
+    v_zz0 = v_Cz[0] * v_Clam[0]
+    v_wa0 = v_Cwa[0]
+    v_wk0 = v_Cwk[0]
+    v_sw0 = v_Csw[0]
+    v_nx1 = v_Cnx[1]
+    v_ny1 = v_Cny[1]
+    v_mx1 = v_Cmx[1]
+    v_my1 = v_Cmy[1]
+    v_of1 = v_Coff[1]
+    v_sp1 = v_Csp[1]
+    v_lm1 = v_Clam[1]
+    v_zz1 = v_Cz[1] * v_Clam[1]
+    v_wa1 = v_Cwa[1]
+    v_wk1 = v_Cwk[1]
+    v_sw1 = v_Csw[1]
+    v_nx2 = v_Cnx[2]
+    v_ny2 = v_Cny[2]
+    v_mx2 = v_Cmx[2]
+    v_my2 = v_Cmy[2]
+    v_of2 = v_Coff[2]
+    v_sp2 = v_Csp[2]
+    v_lm2 = v_Clam[2]
+    v_zz2 = v_Cz[2] * v_Clam[2]
+    v_wa2 = v_Cwa[2]
+    v_wk2 = v_Cwk[2]
+    v_sw2 = v_Csw[2]
+    v_nx3 = v_Cnx[3]
+    v_ny3 = v_Cny[3]
+    v_mx3 = v_Cmx[3]
+    v_my3 = v_Cmy[3]
+    v_of3 = v_Coff[3]
+    v_sp3 = v_Csp[3]
+    v_lm3 = v_Clam[3]
+    v_zz3 = v_Cz[3] * v_Clam[3]
+    v_wa3 = v_Cwa[3]
+    v_wk3 = v_Cwk[3]
+    v_sw3 = v_Csw[3]
+}
+
+v_fade = 0
+v_frame = 0
+v_bh = 62
+v_bb = 14
+create_array(v_dummy_x, 1)
+create_array(v_dummy_y, 1)
+v_dummy_x[0] = 32
+v_dummy_y[0] = 32
+
+field_program marble {
+    size 64
+    sites v_dummy_x, v_dummy_y
+    mode formula
+
+    value {
+        v_x = grid_x - 31.5
+        v_y = grid_y - 31.5
+        v_sx = v_x
+        v_sy = v_y
+        v_got = 0
+        v_hue = v_bh
+        v_bri = v_bb
+        v_ed = 9
+        # comb 3 (undo)
+        v_t = (v_x * v_nx3 + v_y * v_ny3 - v_of3) / v_sp3
+        v_dd = abs(v_t - floor(v_t + 0.5)) * v_sp3
+        v_pn = v_x * v_nx3 + v_y * v_ny3
+        v_sh = v_zz3 / (v_dd + v_lm3) + v_wa3 * sin(v_pn * v_wk3)
+        v_x = v_x - v_mx3 * v_sh
+        v_y = v_y - v_my3 * v_sh
+        v_rr = v_x * v_x + v_y * v_y
+        v_an = -v_sw3 / (1 + v_rr / 300)
+        v_ca = cos(v_an)
+        v_sa = sin(v_an)
+        v_t = v_x * v_ca - v_y * v_sa
+        v_y = v_x * v_sa + v_y * v_ca
+        v_x = v_t
+        # drop 10 (undo)
+        v_qx = v_x - v_dx10
+        v_qy = v_y - v_dy10
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr10) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh10, v_hue)
+        v_bri = where(v_in, v_db10, v_bri)
+        v_ed = where(v_in, sqrt(v_dr10) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr10 / v_q2, 0))
+        v_x = v_dx10 + v_qx * v_f
+        v_y = v_dy10 + v_qy * v_f
+        # drop 9 (undo)
+        v_qx = v_x - v_dx9
+        v_qy = v_y - v_dy9
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr9) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh9, v_hue)
+        v_bri = where(v_in, v_db9, v_bri)
+        v_ed = where(v_in, sqrt(v_dr9) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr9 / v_q2, 0))
+        v_x = v_dx9 + v_qx * v_f
+        v_y = v_dy9 + v_qy * v_f
+        # drop 8 (undo)
+        v_qx = v_x - v_dx8
+        v_qy = v_y - v_dy8
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr8) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh8, v_hue)
+        v_bri = where(v_in, v_db8, v_bri)
+        v_ed = where(v_in, sqrt(v_dr8) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr8 / v_q2, 0))
+        v_x = v_dx8 + v_qx * v_f
+        v_y = v_dy8 + v_qy * v_f
+        # comb 2 (undo)
+        v_t = (v_x * v_nx2 + v_y * v_ny2 - v_of2) / v_sp2
+        v_dd = abs(v_t - floor(v_t + 0.5)) * v_sp2
+        v_pn = v_x * v_nx2 + v_y * v_ny2
+        v_sh = v_zz2 / (v_dd + v_lm2) + v_wa2 * sin(v_pn * v_wk2)
+        v_x = v_x - v_mx2 * v_sh
+        v_y = v_y - v_my2 * v_sh
+        v_rr = v_x * v_x + v_y * v_y
+        v_an = -v_sw2 / (1 + v_rr / 300)
+        v_ca = cos(v_an)
+        v_sa = sin(v_an)
+        v_t = v_x * v_ca - v_y * v_sa
+        v_y = v_x * v_sa + v_y * v_ca
+        v_x = v_t
+        # comb 1 (undo)
+        v_t = (v_x * v_nx1 + v_y * v_ny1 - v_of1) / v_sp1
+        v_dd = abs(v_t - floor(v_t + 0.5)) * v_sp1
+        v_pn = v_x * v_nx1 + v_y * v_ny1
+        v_sh = v_zz1 / (v_dd + v_lm1) + v_wa1 * sin(v_pn * v_wk1)
+        v_x = v_x - v_mx1 * v_sh
+        v_y = v_y - v_my1 * v_sh
+        v_rr = v_x * v_x + v_y * v_y
+        v_an = -v_sw1 / (1 + v_rr / 300)
+        v_ca = cos(v_an)
+        v_sa = sin(v_an)
+        v_t = v_x * v_ca - v_y * v_sa
+        v_y = v_x * v_sa + v_y * v_ca
+        v_x = v_t
+        # comb 0 (undo)
+        v_t = (v_x * v_nx0 + v_y * v_ny0 - v_of0) / v_sp0
+        v_dd = abs(v_t - floor(v_t + 0.5)) * v_sp0
+        v_pn = v_x * v_nx0 + v_y * v_ny0
+        v_sh = v_zz0 / (v_dd + v_lm0) + v_wa0 * sin(v_pn * v_wk0)
+        v_x = v_x - v_mx0 * v_sh
+        v_y = v_y - v_my0 * v_sh
+        v_rr = v_x * v_x + v_y * v_y
+        v_an = -v_sw0 / (1 + v_rr / 300)
+        v_ca = cos(v_an)
+        v_sa = sin(v_an)
+        v_t = v_x * v_ca - v_y * v_sa
+        v_y = v_x * v_sa + v_y * v_ca
+        v_x = v_t
+        # drop 7 (undo)
+        v_qx = v_x - v_dx7
+        v_qy = v_y - v_dy7
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr7) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh7, v_hue)
+        v_bri = where(v_in, v_db7, v_bri)
+        v_ed = where(v_in, sqrt(v_dr7) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr7 / v_q2, 0))
+        v_x = v_dx7 + v_qx * v_f
+        v_y = v_dy7 + v_qy * v_f
+        # drop 6 (undo)
+        v_qx = v_x - v_dx6
+        v_qy = v_y - v_dy6
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr6) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh6, v_hue)
+        v_bri = where(v_in, v_db6, v_bri)
+        v_ed = where(v_in, sqrt(v_dr6) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr6 / v_q2, 0))
+        v_x = v_dx6 + v_qx * v_f
+        v_y = v_dy6 + v_qy * v_f
+        # drop 5 (undo)
+        v_qx = v_x - v_dx5
+        v_qy = v_y - v_dy5
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr5) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh5, v_hue)
+        v_bri = where(v_in, v_db5, v_bri)
+        v_ed = where(v_in, sqrt(v_dr5) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr5 / v_q2, 0))
+        v_x = v_dx5 + v_qx * v_f
+        v_y = v_dy5 + v_qy * v_f
+        # drop 4 (undo)
+        v_qx = v_x - v_dx4
+        v_qy = v_y - v_dy4
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr4) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh4, v_hue)
+        v_bri = where(v_in, v_db4, v_bri)
+        v_ed = where(v_in, sqrt(v_dr4) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr4 / v_q2, 0))
+        v_x = v_dx4 + v_qx * v_f
+        v_y = v_dy4 + v_qy * v_f
+        # drop 3 (undo)
+        v_qx = v_x - v_dx3
+        v_qy = v_y - v_dy3
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr3) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh3, v_hue)
+        v_bri = where(v_in, v_db3, v_bri)
+        v_ed = where(v_in, sqrt(v_dr3) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr3 / v_q2, 0))
+        v_x = v_dx3 + v_qx * v_f
+        v_y = v_dy3 + v_qy * v_f
+        # drop 2 (undo)
+        v_qx = v_x - v_dx2
+        v_qy = v_y - v_dy2
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr2) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh2, v_hue)
+        v_bri = where(v_in, v_db2, v_bri)
+        v_ed = where(v_in, sqrt(v_dr2) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr2 / v_q2, 0))
+        v_x = v_dx2 + v_qx * v_f
+        v_y = v_dy2 + v_qy * v_f
+        # drop 1 (undo)
+        v_qx = v_x - v_dx1
+        v_qy = v_y - v_dy1
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr1) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh1, v_hue)
+        v_bri = where(v_in, v_db1, v_bri)
+        v_ed = where(v_in, sqrt(v_dr1) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr1 / v_q2, 0))
+        v_x = v_dx1 + v_qx * v_f
+        v_y = v_dy1 + v_qy * v_f
+        # drop 0 (undo)
+        v_qx = v_x - v_dx0
+        v_qy = v_y - v_dy0
+        v_q2 = max(v_qx * v_qx + v_qy * v_qy, 0.000001)
+        v_in = (v_q2 < v_dr0) * (v_got < 0.5)
+        v_hue = where(v_in, v_dh0, v_hue)
+        v_bri = where(v_in, v_db0, v_bri)
+        v_ed = where(v_in, sqrt(v_dr0) - sqrt(v_q2), v_ed)
+        v_got = max(v_got, v_in)
+        v_f = sqrt(max(1 - v_dr0 / v_q2, 0))
+        v_x = v_dx0 + v_qx * v_f
+        v_y = v_dy0 + v_qy * v_f
+        # thin dark veins where inks meet, and grain that follows the flow
+        v_vein = 0.5 + 0.5 * clamp((v_ed - 0.3) / 1.2, 0, 1)
+        v_grain = 0.9 + 0.1 * sin(v_x * 1.9 + v_y * 0.7) * sin(v_y * 1.3 - v_x * 0.4)
+        v_bri = v_bri * where(v_got > 0.5, v_vein * v_grain, 1)
+        # peeling the paper off reveals a fresh bath
+        v_pp = v_sx * v_pdx + v_sy * v_pdy
+        v_bri = where(v_pp < v_pl, v_nbb, v_bri)
+        v_hue = where(v_pp < v_pl, v_nbh, v_hue)
+        v_bri = v_bri + where(abs(v_pp - v_pl) < 1.2, 40, 0)
+        v_bri = v_bri * v_fade
+        v_out = where(v_bri >= 1, floor(clamp(v_hue, 0, 99)) * 1000 + clamp(v_bri, 1, 99), -1)
+    }
+
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 99)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 0, 100)
+}
+
+# ---------------- Main ----------------
+v_nbh = 62
+v_nbb = 14
+call pick_next_ink
+call new_print
+
+while true then
+    call print_step
+    v_frame = v_frame + 1
+    v_fade = min(v_frame / 30, 1)
+
+    begin_frame
+        field_render(marble)
+    end_frame
+endwhile
