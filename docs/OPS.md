@@ -57,13 +57,15 @@ trails like `Sine_Wave_Color_Flow` expire correctly.
 Useful checks:
 
 ```text
-./build/release/pixil --headless --fingerprint --max-commands 800 main/bouncing_ball.pix
+./build/release/pixil --headless --seed 1 --fingerprint --max-commands 800 main/bouncing_ball.pix
 make c5-ops            # -q inbox sample + emergency-blackout path smoke
 ```
 
 `--fingerprint` prints `PIXIL_BUFFER_HASH=` after each script (drawing buffer
 only; see `DEVIATIONS.md` D-012).
 
-While a show is running, its status is `/dev/shm/pixil_native_status.json`.
-`./run next` and `./run jump` write `/dev/shm/pixil_native_control.json` for
-that process. Each script starts from `--seed` (default 1).
+While a show is running, its status is `/dev/shm/pixil_native_status.json`
+(includes the script's `seed`). `./run next` and `./run jump` write
+`/dev/shm/pixil_native_control.json` for that process. Each script start picks
+a fresh OS seed unless you pass `--seed N` (use that to reproduce a logged run;
+tests and tooling should pass `--seed 1` explicitly).

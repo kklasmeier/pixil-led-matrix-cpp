@@ -8,7 +8,7 @@ CONSUMER=${CONSUMER:-./build/release/pixil-consumer}
 
 echo "== -q queue monitor (headless, short) =="
 out=$(mktemp)
-timeout 30 "$PIXIL" --headless -q -t 0:03 \
+timeout 30 "$PIXIL" --headless --seed 1 -q -t 0:03 \
   main/bouncing_ball.pix >"$out" 2>&1 || true
 if grep -qE 'inbox=[0-9]+/5000' "$out"; then
   echo "OK  -q printed inbox fill"
@@ -21,7 +21,7 @@ fi
 
 echo "== emergency blackout (headless skip) =="
 timeout 25 bash -c '
-  '"$PIXIL"' --headless --max-commands 5000 main/bouncing_ball.pix &
+  '"$PIXIL"' --headless --seed 1 --max-commands 5000 main/bouncing_ball.pix &
   pid=$!
   sleep 1
   pkill -f "pixil-consumer" 2>/dev/null || true

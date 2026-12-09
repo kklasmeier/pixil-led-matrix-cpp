@@ -1,0 +1,289 @@
+# Chladni Plate — glowing sand finding the still lines of a vibrating plate
+#
+# A square metal plate is vibrating, and 1,000 grains of glowing sand sit on
+# it. Wherever the plate moves, grains are bounced about; along the lines
+# where it holds still (the nodal lines) they come to rest. So out of the
+# scatter, an intricate symmetric figure assembles itself: crosses, rings,
+# stars, lattices, nested diamonds.
+#
+# The frequency changes in two ways:
+#   JUMP   a new pattern at once: the sand ERUPTS, then migrates and
+#          tightens into the new figure over a few seconds
+#   SWEEP  the plate slides from one pattern into the next over several
+#          seconds; the figure melts and re-forms continuously
+#
+# Grains are coloured by how hard they are being shaken: hot while they
+# move, cooling to the palette colour once they settle on a line. A very
+# faint glow of the vibrating plate sits underneath. Palettes drift.
+#
+# Plate shape (square plate, n and m pick the pattern):
+#   A = cos(n*pi*x/64) * cos(m*pi*y/64) + s * cos(m*pi*x/64) * cos(n*pi*y/64)
+# Each frame every grain gets a random shake proportional to |A| at its
+# spot, plus a gentle slide toward the nearest still line (down the slope
+# of A^2). No grain-to-grain collisions, so hundreds of grains stay cheap.
+
+fps(30)
+throttle(0)
+
+v_size = 64
+v_n = v_size * v_size
+v_k = pi / 64                # plate wavenumber unit
+
+# ------------------------------------------------------------------ modes ----
+# mostly n+m even (rings, stars, lattices); a few odd (they always carry a
+# diagonal line) for variety. s = +1 or -1 flips between two related figures.
+v_modes = 18
+create_array(v_mn, v_modes)
+create_array(v_mm, v_modes)
+create_array(v_ms, v_modes)
+v_mn[0] = 1
+v_mm[0] = 3
+v_ms[0] = 1
+v_mn[1] = 2
+v_mm[1] = 4
+v_ms[1] = 1
+v_mn[2] = 1
+v_mm[2] = 5
+v_ms[2] = 1
+v_mn[3] = 3
+v_mm[3] = 5
+v_ms[3] = 1
+v_mn[4] = 2
+v_mm[4] = 6
+v_ms[4] = 1
+v_mn[5] = 3
+v_mm[5] = 7
+v_ms[5] = 1
+v_mn[6] = 1
+v_mm[6] = 7
+v_ms[6] = 1
+v_mn[7] = 4
+v_mm[7] = 6
+v_ms[7] = 1
+v_mn[8] = 5
+v_mm[8] = 7
+v_ms[8] = 1
+v_mn[9] = 2
+v_mm[9] = 4
+v_ms[9] = -1
+v_mn[10] = 3
+v_mm[10] = 5
+v_ms[10] = -1
+v_mn[11] = 1
+v_mm[11] = 3
+v_ms[11] = -1
+v_mn[12] = 1
+v_mm[12] = 2
+v_ms[12] = -1
+v_mn[13] = 2
+v_mm[13] = 3
+v_ms[13] = 1
+v_mn[14] = 3
+v_mm[14] = 4
+v_ms[14] = -1
+v_mn[15] = 2
+v_mm[15] = 5
+v_ms[15] = 1
+v_mn[16] = 4
+v_mm[16] = 8
+v_ms[16] = 1
+v_mn[17] = 1
+v_mm[17] = 4
+v_ms[17] = 1
+
+# current pattern (a) and the one being swept to (b); v_mix 0..1 blends them
+v_na = 1
+v_ma = 2
+v_sa = -1
+v_nb = 1
+v_mb = 2
+v_sb = -1
+v_mix = 0
+
+# -------------------------------------------------------------- display ----
+create_array(v_g, v_n)       # grain light 0..1
+create_array(v_hu, v_n)      # grain hue
+grid_fill(v_g, 0)
+grid_fill(v_hu, 0)
+v_trail = 0.45               # grain glow kept per frame (short soft trails)
+v_hue = random(0, 98, 0)     # palette: settled grains
+v_hot = 16                   # hue shift for grains being shaken
+v_plate_hue = 64
+v_plate_glow = 4             # faint vibrating-plate glow underneath
+
+grid_program plate {
+    size v_size
+    cell 1
+    fields v_g, v_hu
+    steps 1
+    boundary clamp
+
+    step v_g {
+        v_g_next = at(v_g) * v_trail
+    }
+
+    step v_hu {
+        v_hu_next = at(v_hu)
+    }
+
+    draw {
+        plot_if 1
+        color where(at(v_g) > 0.06, at(v_hu), v_plate_hue)
+        opacity where(at(v_g) > 0.06, clamp(pow(at(v_g), 0.7) * 100, 1, 100), clamp(v_plate_glow * abs((1 - v_mix) * (cos(v_na * v_k * grid_x) * cos(v_ma * v_k * grid_y) + v_sa * cos(v_ma * v_k * grid_x) * cos(v_na * v_k * grid_y)) + v_mix * (cos(v_nb * v_k * grid_x) * cos(v_mb * v_k * grid_y) + v_sb * cos(v_mb * v_k * grid_x) * cos(v_nb * v_k * grid_y))), 0, 100))
+    }
+}
+
+# ---------------------------------------------------------------- grains ----
+v_grains = 1000
+create_array(v_px, v_grains)
+create_array(v_py, v_grains)
+for v_i in (0, v_grains - 1, 1)
+    v_px[v_i] = random(0, 63.99, 2)
+    v_py[v_i] = random(0, 63.99, 2)
+endfor v_i
+
+v_shake = 0.85               # shake (px) at the plate's strongest motion
+v_shake_floor = 0.22         # a little shake everywhere: fuzzy, shimmering lines
+v_pull = 2.6                 # slide toward the still lines
+v_surge = 0                  # extra shake during an eruption, fades
+
+# plate value A and its slope (v_ax, v_ay) for one mode at (v_x, v_y)
+def mode_eval(v_mn_, v_mm_, v_ms_) {
+    v_cnx = cos(v_mn_ * v_k * v_x)
+    v_cmy = cos(v_mm_ * v_k * v_y)
+    v_cmx = cos(v_mm_ * v_k * v_x)
+    v_cny = cos(v_mn_ * v_k * v_y)
+    v_snx = sin(v_mn_ * v_k * v_x)
+    v_smy = sin(v_mm_ * v_k * v_y)
+    v_smx = sin(v_mm_ * v_k * v_x)
+    v_sny = sin(v_mn_ * v_k * v_y)
+    v_ev[0] = v_cnx * v_cmy + v_ms_ * v_cmx * v_cny
+    v_ev[1] = 0 - v_mn_ * v_k * v_snx * v_cmy - v_ms_ * v_mm_ * v_k * v_smx * v_cny
+    v_ev[2] = 0 - v_mm_ * v_k * v_cnx * v_smy - v_ms_ * v_mn_ * v_k * v_cmx * v_sny
+}
+create_array(v_ev, 3)
+
+def shake_grains {
+    for v_i in (0, v_grains - 1, 1)
+        v_x = v_px[v_i]
+        v_y = v_py[v_i]
+        call mode_eval(v_na, v_ma, v_sa)
+        v_a = v_ev[0]
+        v_ax = v_ev[1]
+        v_ay = v_ev[2]
+        if v_mix > 0 then
+            call mode_eval(v_nb, v_mb, v_sb)
+            v_a = v_a * (1 - v_mix) + v_ev[0] * v_mix
+            v_ax = v_ax * (1 - v_mix) + v_ev[1] * v_mix
+            v_ay = v_ay * (1 - v_mix) + v_ev[2] * v_mix
+        endif
+        v_amp = abs(v_a)
+        # bounced about where the plate moves, slide toward still lines
+        v_j = v_shake * v_amp * (1 + v_surge) + v_surge * 0.6 + v_shake_floor
+        v_x = v_x + random(-1, 1, 3) * v_j - v_pull * v_a * v_ax
+        v_y = v_y + random(-1, 1, 3) * v_j - v_pull * v_a * v_ay
+        if v_x < 0 then
+            v_x = 0 - v_x
+        elseif v_x >= 64 then
+            v_x = 127.98 - v_x
+        endif
+        if v_y < 0 then
+            v_y = 0 - v_y
+        elseif v_y >= 64 then
+            v_y = 127.98 - v_y
+        endif
+        v_x = max(0, min(63.99, v_x))
+        v_y = max(0, min(63.99, v_y))
+        v_px[v_i] = v_x
+        v_py[v_i] = v_y
+        # light: hot while shaken, palette colour once settled
+        v_c = int(v_y) * v_size + int(v_x)
+        v_heat = min(1, v_amp * 1.3 + v_surge * 0.5)
+        v_h = v_hue + v_hot * v_heat
+        if v_h >= 99 then
+            v_h = v_h - 99
+        endif
+        v_g[v_c] = 1
+        v_hu[v_c] = int(v_h)
+    endfor v_i
+}
+
+# ------------------------------------------------------------- the show ----
+#   HOLD   the figure holds and shimmers
+#   JUMP   new pattern at once + eruption
+#   SWEEP  slide into the next pattern over several seconds
+v_state = 0                  # 0 hold, 1 sweep
+v_sf = 0
+v_hold = random(240, 330, 0)
+v_sweep_len = 210
+v_cur = random(0, v_modes - 1, 0)
+v_na = v_mn[v_cur]
+v_ma = v_mm[v_cur]
+v_sa = v_ms[v_cur]
+
+def pick_next {
+    v_nxt = random(0, v_modes - 1, 0)
+    if v_nxt == v_cur then
+        v_nxt = (v_nxt + 1) % v_modes
+    endif
+    v_cur = v_nxt
+    v_nb = v_mn[v_cur]
+    v_mb = v_mm[v_cur]
+    v_sb = v_ms[v_cur]
+}
+
+while true then
+    if v_state == 0 then
+        if v_sf >= v_hold then
+            call pick_next
+            if random(0, 9, 0) < 6 then
+                # JUMP: switch now and erupt
+                v_na = v_nb
+                v_ma = v_mb
+                v_sa = v_sb
+                v_mix = 0
+                v_surge = 2.2
+                v_hue = v_hue + random(12, 40, 0)
+                if v_hue >= 99 then
+                    v_hue = v_hue - 99
+                endif
+                v_sf = 0
+                v_hold = random(240, 330, 0)
+            else
+                # SWEEP: blend into the next pattern
+                v_state = 1
+                v_sf = 0
+            endif
+        endif
+    else
+        v_u = v_sf / v_sweep_len
+        v_mix = v_u * v_u * (3 - 2 * v_u)
+        if v_sf >= v_sweep_len then
+            v_na = v_nb
+            v_ma = v_mb
+            v_sa = v_sb
+            v_mix = 0
+            v_state = 0
+            v_sf = 0
+            v_hold = random(200, 300, 0)
+        endif
+    endif
+
+    v_surge = v_surge * 0.93
+    v_hue = v_hue + 0.012
+    if v_hue >= 99 then
+        v_hue = v_hue - 99
+    endif
+    v_plate_hue = v_hue + 40
+    if v_plate_hue >= 99 then
+        v_plate_hue = v_plate_hue - 99
+    endif
+
+    call shake_grains
+
+    begin_frame
+        grid_step(plate)
+    end_frame
+
+    v_sf = v_sf + 1
+endwhile

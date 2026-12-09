@@ -1,0 +1,295 @@
+# Ising Critical Point — a 64x64 magnet melting, freezing and flipping
+#
+# Every pixel is a tiny magnet (a "spin") pointing UP (warm colour) or DOWN
+# (cool colour). Each spin wants to match its four neighbours; heat makes
+# it flip at random. This is the 2D Ising model, run with the Metropolis
+# rule on a checkerboard (half the board per substep, so neighbours never
+# update together).
+#
+# The show sweeps temperature through the critical point
+# Tc = 2 / ln(1 + sqrt 2) = 2.269, where the magnet cannot decide:
+# islands inside lakes inside islands at every size, shimmering forever.
+#
+#   MELT       — starts as one solid colour; heat shatters it into static
+#   COOL       — temperature slides down to Tc; clusters grow and merge
+#   CRITICAL   — hold at Tc: fractal domains at every scale
+#   QUENCH     — drop below Tc: domains coarsen, walls straighten and shrink
+#                until one colour wins
+#   AVALANCHE  — (slow motion) an outside field favours the losing colour;
+#                seed droplets of it are planted, grow, merge and swallow
+#                the board. T=1.3, h=0.2 is tuned so nothing nucleates on
+#                its own: only the seeds grow.
+#   REHEAT     — back to static, glide to a new palette, loop (~2.5 min)
+#
+# Rendering is drawn from a short time-average of the spins, so a single
+# spin flickering on and off barely shows. Settled domains glow softly,
+# domain walls are bright two-tone seams, and fresh flips flash briefly.
+# The thermometer on the right edge shows T; the white tick marks Tc.
+
+fps(30)
+throttle(0)
+
+# ---------------------------------------------------------------- grid ----
+v_size = 64
+v_n = v_size * v_size
+
+create_array(v_s, v_n)       # spins, -1 or +1
+create_array(v_par, v_n)     # checkerboard phase (uniform 0/1, flips each substep)
+create_array(v_prev, v_n)    # spins one substep ago (for flip detection)
+create_array(v_glow, v_n)    # flash after a flip, decays
+create_array(v_avg, v_n)     # short time-average of the spins (what we draw)
+create_array(v_sg, v_n)      # sign of the time-average (finds domain walls)
+grid_fill(v_s, 1)
+grid_fill(v_prev, 1)
+grid_fill(v_par, 0)
+grid_fill(v_glow, 0)
+grid_fill(v_avg, 1)
+grid_fill(v_sg, 1)
+
+# ------------------------------------------------------------- physics ----
+v_tc = 2.269
+v_temp = 0.8
+v_beta = 1 / v_temp
+v_h = 0                      # external field (+ favours UP)
+v_eul = 2.718281828
+v_sweeps = 1                 # full lattice sweeps per frame
+v_steps = 2 * v_sweeps       # two checkerboard halves per sweep
+v_decay = 0.78               # glow decay per substep
+v_keep = 0.80                # time-average memory per substep
+
+# ------------------------------------------------------------- palette ----
+# Spectral numbers 0..99 = hue 0..360.  UP hue, DOWN hue, flash shifts.
+create_array(v_pal_up, 5)
+create_array(v_pal_dn, 5)
+v_pal_up[0] = 6
+v_pal_dn[0] = 63     # ember orange  / deep blue
+v_pal_up[1] = 90
+v_pal_dn[1] = 47     # magenta       / teal
+v_pal_up[2] = 14
+v_pal_dn[2] = 75     # gold          / violet
+v_pal_up[3] = 1
+v_pal_dn[3] = 53     # red           / cyan
+v_pal_up[4] = 26
+v_pal_dn[4] = 80     # lime          / purple
+v_pal_count = 5
+v_pal = random(0, v_pal_count - 1, 0)
+v_hue_up = v_pal_up[v_pal]
+v_hue_dn = v_pal_dn[v_pal]
+v_tgt_up = v_hue_up
+v_tgt_dn = v_hue_dn
+v_flash_shift = 4            # hue shift toward the flash colour
+
+# brightness model
+v_dim_bright = 6             # undecided (time-average near zero)
+v_base_bright = 24           # extra for a settled domain
+v_wall_bright = 72           # extra on a domain wall
+v_glow_bright = 14           # extra right after a flip
+
+grid_program ising {
+    size v_size
+    cell 1
+    fields v_s, v_par, v_prev, v_glow, v_avg, v_sg
+    steps v_steps
+    boundary wrap
+
+    step v_s {
+        v_sum = lap(v_s) + 4 * at(v_s)
+        v_de = 2 * at(v_s) * (v_sum + v_h)
+        v_xy = grid_x + grid_y + at(v_par)
+        v_mine = (v_xy - 2 * floor(v_xy / 2)) == 0
+        v_ok = random_field(0, 1) < pow(v_eul, 0 - v_de * v_beta)
+        v_s_next = where(v_mine and v_ok, 0 - at(v_s), at(v_s))
+    }
+
+    step v_par {
+        v_par_next = 1 - at(v_par)
+    }
+
+    step v_prev {
+        v_prev_next = at(v_s)
+    }
+
+    step v_glow {
+        v_glow_next = max(abs(at(v_s) - at(v_prev)) * 0.5, at(v_glow) * v_decay)
+    }
+
+    step v_avg {
+        v_avg_next = at(v_avg) * v_keep + at(v_s) * (1 - v_keep)
+    }
+
+    step v_sg {
+        v_sg_next = where(at(v_avg) > 0, 1, -1)
+    }
+
+    # Drawn from the time-average, so one spin flickering on and off barely
+    # registers, while real domains and the walls between them glow.
+    draw {
+        plot_if 1
+        color where(at(v_avg) > 0, v_hue_up + at(v_glow) * v_flash_shift, v_hue_dn - at(v_glow) * v_flash_shift)
+        opacity clamp(v_dim_bright + abs(at(v_avg)) * v_base_bright + min(1, (4 - at(v_sg) * (lap(v_sg) + 4 * at(v_sg))) / 2) * min(1, (4 + at(v_sg) * (lap(v_sg) + 4 * at(v_sg))) / 2) * (0.35 + 0.65 * abs(at(v_avg))) * v_wall_bright + at(v_glow) * v_glow_bright, 1, 100)
+    }
+}
+
+# ------------------------------------------------------------- phases ----
+# lengths in frames (30 fps)
+v_ph_melt = 150
+v_ph_cool = 1200
+v_ph_crit = 1350
+v_ph_quench = 420
+v_ph_aval = 1800             # upper limit; ends early once the flip completes
+v_ph_reheat = 240
+
+v_phase = 0                  # 0 melt, 1 cool, 2 critical, 3 quench, 4 avalanche, 5 reheat
+v_pf = 0                     # frame within phase
+v_plen = v_ph_melt
+v_t0 = v_temp                # temperature at phase start
+v_t1 = 4.2                   # temperature at phase end
+v_hsign = 1
+v_aval_done = -1
+v_m = 0
+v_aval_field = 0.2            # tuned: seeds grow, nothing nucleates on its own
+v_seed_r = 5
+v_frame = 0
+
+v_show_thermo = 1
+v_thermo_x = 63
+v_thermo_max = 5.0
+
+# magnetisation estimate from 256 random spins: -1 all DOWN .. +1 all UP
+def sample_m {
+    v_m = 0
+    for v_k in (0, 255, 1)
+        v_m = v_m + v_s[random(0, v_n - 1, 0)]
+    endfor v_k
+    v_m = v_m / 256
+}
+
+# a round droplet of the field-favoured colour at a random spot
+def plant_seed {
+    v_cx = random(0, v_size - 1, 0)
+    v_cy = random(0, v_size - 1, 0)
+    for v_dy in (0 - v_seed_r, v_seed_r, 1)
+        for v_dx in (0 - v_seed_r, v_seed_r, 1)
+            if v_dx * v_dx + v_dy * v_dy <= v_seed_r * v_seed_r then
+                v_px = (v_cx + v_dx + v_size) % v_size
+                v_py = (v_cy + v_dy + v_size) % v_size
+                v_s[v_py * v_size + v_px] = v_hsign
+                v_glow[v_py * v_size + v_px] = 1
+            endif
+        endfor v_dx
+    endfor v_dy
+}
+
+def next_phase {
+    v_phase = v_phase + 1
+    if v_phase > 5 then
+        v_phase = 1
+    endif
+    v_pf = 0
+    v_t0 = v_temp
+    if v_phase == 1 then
+        v_plen = v_ph_cool
+        v_t1 = v_tc
+    elseif v_phase == 2 then
+        v_plen = v_ph_crit
+        v_t1 = v_tc
+    elseif v_phase == 3 then
+        v_plen = v_ph_quench
+        v_t1 = 1.6
+    elseif v_phase == 4 then
+        v_plen = v_ph_aval
+        v_t1 = 1.3
+        v_aval_done = -1
+        # push against whichever colour is winning
+        call sample_m
+        v_hsign = 1
+        if v_m > 0 then
+            v_hsign = -1
+        endif
+    else
+        v_plen = v_ph_reheat
+        v_t1 = 4.2
+        # choose the next palette; hues glide there while the board is static
+        v_pal = (v_pal + random(1, v_pal_count - 1, 0)) % v_pal_count
+        v_tgt_up = v_pal_up[v_pal]
+        v_tgt_dn = v_pal_dn[v_pal]
+    endif
+}
+
+# ----------------------------------------------------------------- main ----
+while true then
+    v_u = v_pf / v_plen
+    if v_u > 1 then
+        v_u = 1
+    endif
+    v_ease = v_u * v_u * (3 - 2 * v_u)
+
+    if v_phase == 2 then
+        # hover on Tc with a barely-there breath so it keeps shimmering
+        v_temp = v_tc + 0.03 * sin(v_pf * 0.01)
+    elseif v_phase == 1 then
+        # slow down as Tc approaches: ease-out curve
+        v_temp = v_t0 + (v_t1 - v_t0) * (1 - (1 - v_u) * (1 - v_u))
+    else
+        v_temp = v_t0 + (v_t1 - v_t0) * v_ease
+    endif
+
+    v_h = 0
+    if v_phase == 4 then
+        # an outside field favours the losing colour; plant seed droplets of
+        # it a beat apart and watch them grow, merge and swallow the board
+        v_h = v_hsign * v_aval_field
+        if v_pf == 0 or v_pf == 60 or v_pf == 130 or v_pf == 220 then
+            call plant_seed
+        endif
+        if v_pf % 10 == 0 and v_aval_done < 0 then
+            call sample_m
+            if v_m * v_hsign > 0.85 then
+                v_aval_done = v_pf
+            endif
+        endif
+        if v_aval_done >= 0 and v_pf > v_aval_done + 120 then
+            v_pf = v_plen
+        endif
+    endif
+
+    # glide palette toward its target (only moves during reheat)
+    v_hue_up = v_hue_up + (v_tgt_up - v_hue_up) * 0.03
+    v_hue_dn = v_hue_dn + (v_tgt_dn - v_hue_dn) * 0.03
+
+    v_beta = 1 / v_temp
+
+    # the avalanche plays in slow motion: half a sweep every other frame
+    v_sim = 1
+    v_steps = 2 * v_sweeps
+    if v_phase == 4 then
+        v_steps = 1
+        if v_frame % 2 == 1 then
+            v_sim = 0
+        endif
+    endif
+
+    if v_sim == 1 then
+        begin_frame
+        grid_step(ising)
+    else
+        begin_frame(true)
+    endif
+        if v_show_thermo == 1 then
+            v_ty = 63 - int(min(v_temp, v_thermo_max) / v_thermo_max * 60)
+            draw_line(v_thermo_x, 63, v_thermo_x, 3, dark_gray, 35)
+            if v_ty < 63 then
+                draw_line(v_thermo_x, 63, v_thermo_x, v_ty, white, 75)
+            endif
+            v_tcy = 63 - int(v_tc / v_thermo_max * 60)
+            plot(v_thermo_x - 1, v_tcy, white, 90)
+            plot(v_thermo_x, v_tcy, white, 100)
+        endif
+    end_frame
+
+    v_pf = v_pf + 1
+    v_frame = v_frame + 1
+    if v_pf >= v_plen then
+        call next_phase
+    endif
+endwhile

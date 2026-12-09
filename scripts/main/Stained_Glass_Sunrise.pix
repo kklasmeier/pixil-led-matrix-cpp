@@ -1,0 +1,250 @@
+# Stained Glass Sunrise — a rose window lit by a travelling sun
+#
+# A round cathedral rose window: a centre pane inside three rings of
+# coloured glass, held by dark lead lines. Behind it the sun rises at the
+# lower left, arcs over the window and sets at the right. Panes near the
+# sun blaze, the rest glow softly, and a warm halo shines through the glass
+# around the sun itself.
+#
+# The rings turn very slowly in opposite directions, so the lead lines
+# bend and the tracery rearranges itself over the day. After sunset the
+# window rests in the dark, and a new window (new ring counts, new glass
+# colours) is revealed at the next sunrise.
+#
+# How: the panes are a Voronoi pattern of sites on rings. field_program's
+# voronoi mode has one brightness for every pane, so this uses formula
+# mode: a sharply weighted sum over the sites (1 / distance^8) picks out
+# the nearest pane's hue and brightness, and how strongly one site
+# dominates tells pane interior from the lead line between two panes.
+
+fps(15)
+throttle(0)
+
+v_half = 31.5
+v_win_r = 31.2               # glass radius
+v_frame_w = 1.3              # dark lead/stone ring round the glass
+
+# ---------------------------------------------------------------- panes ----
+v_max_sites = 45
+create_array(v_sx, v_max_sites)
+create_array(v_sy, v_max_sites)
+create_array(v_bri, v_max_sites)     # pane brightness (site weight)
+create_array(v_hue, v_max_sites)     # pane hue (site phase)
+create_array(v_on, v_max_sites)      # active flag
+create_array(v_ring, v_max_sites)    # which ring a site belongs to
+create_array(v_slot, v_max_sites)    # index around its ring
+create_array(v_base_hue, v_max_sites)
+create_array(v_shim, v_max_sites)    # shimmer phase per pane
+
+# ring layout: count, radius, spin (radians per frame), start angle
+create_array(v_rcount, 4)
+create_array(v_rrad, 4)
+create_array(v_rspin, 4)
+create_array(v_rang, 4)
+v_rrad[0] = 0
+v_rrad[1] = 9
+v_rrad[2] = 18.5
+v_rrad[3] = 27.5
+
+# palettes: 4 rings x (hue A, hue B), alternating around each ring
+# spectral: 0 red, 8 orange, 14 gold, 28 green, 50 cyan, 64 blue, 75 violet, 88 magenta
+v_pal_count = 5
+create_array(v_pal, 40)
+# Chartres: gold heart, ruby ring, blue/indigo, blue/ruby
+v_pal[0] = 13
+v_pal[1] = 13
+v_pal[2] = 0
+v_pal[3] = 2
+v_pal[4] = 64
+v_pal[5] = 70
+v_pal[6] = 66
+v_pal[7] = 97
+# emerald: cyan heart, gold ring, greens, violet/green
+v_pal[8] = 50
+v_pal[9] = 50
+v_pal[10] = 14
+v_pal[11] = 12
+v_pal[12] = 30
+v_pal[13] = 38
+v_pal[14] = 72
+v_pal[15] = 31
+# sunset: gold heart, magenta ring, red/amber, violet/rose
+v_pal[16] = 14
+v_pal[17] = 14
+v_pal[18] = 88
+v_pal[19] = 90
+v_pal[20] = 3
+v_pal[21] = 11
+v_pal[22] = 75
+v_pal[23] = 92
+# sea: ruby heart, cyan ring, blues, indigo/teal
+v_pal[24] = 0
+v_pal[25] = 0
+v_pal[26] = 50
+v_pal[27] = 52
+v_pal[28] = 62
+v_pal[29] = 57
+v_pal[30] = 71
+v_pal[31] = 45
+# violet: amber heart, violet ring, magenta/blue, gold/violet
+v_pal[32] = 9
+v_pal[33] = 9
+v_pal[34] = 76
+v_pal[35] = 78
+v_pal[36] = 88
+v_pal[37] = 64
+v_pal[38] = 14
+v_pal[39] = 74
+v_pal_idx = random(0, v_pal_count - 1, 0)
+
+v_n_sites = 0
+
+# ------------------------------------------------------------ lighting ----
+v_sunx = -10
+v_suny = 60
+v_sun_r2 = 300               # halo size (radius ~17 px)
+v_sun_glow = 0
+v_ambient = 6
+v_sun_sigma2 = 2 * 21 * 21   # how far a pane feels the sun
+v_hue_shift = 0              # warm tint at dawn and dusk
+
+# edges: dominance of the nearest site, 0.5 on a lead line .. 1 mid-pane
+v_e0 = 0.60
+v_e1 = 0.80
+
+field_program rose {
+    size 64
+    sites v_sx, v_sy
+    weights v_bri
+    phases v_hue
+    active v_on
+    mode formula
+    value {
+        v_w = sum_sites(1 / ((dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3)))
+        v_w2 = sum_sites(1 / ((dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3)))
+        v_wh = sum_sites(phase / ((dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3)))
+        v_wb = sum_sites(weight / ((dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3) * (dist2 + 0.3)))
+        v_dom = v_w2 / (v_w * v_w)
+        v_lead = clamp((v_dom - v_e0) / (v_e1 - v_e0), 0, 1)
+        v_gx = grid_x - v_half
+        v_gy = grid_y - v_half
+        v_rad = sqrt(v_gx * v_gx + v_gy * v_gy)
+        v_sdx = grid_x - v_sunx
+        v_sdy = grid_y - v_suny
+        v_halo = v_sun_glow * max(0, 1 - (v_sdx * v_sdx + v_sdy * v_sdy) / v_sun_r2)
+        v_glass = clamp((v_wb / v_w + v_halo) * v_lead, 1, 99)
+        v_rim = clamp((v_win_r - v_rad) / v_frame_w, 0, 1)
+        v_hh = v_wh / v_w + v_hue_shift + 99
+        v_hh = floor(v_hh - floor(v_hh / 99) * 99)
+        v_out = where(v_rad < v_win_r, v_hh * 1000 + max(1, floor(v_glass * v_rim)), 8000 + 1 + floor(2 * max(0, 1 - (v_rad - v_win_r) / 12)))
+    }
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 98)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 1, 100)
+}
+
+# ------------------------------------------------------------- windows ----
+# build a new window: ring counts, palette, spin directions
+def build_window {
+    v_c1 = random(5, 8, 0)
+    v_rcount[0] = 1
+    v_rcount[1] = v_c1
+    v_rcount[2] = v_c1 * 2
+    v_rcount[3] = min(20, v_c1 * 2 + random(0, 4, 0))
+    v_dir = 1
+    if random(0, 1, 0) == 1 then
+        v_dir = -1
+    endif
+    v_rspin[0] = 0
+    v_rspin[1] = 0.006 * v_dir
+    v_rspin[2] = 0 - 0.0037 * v_dir
+    v_rspin[3] = 0.0021 * v_dir
+    v_rang[0] = 0
+    v_rang[1] = random(0, 6, 2)
+    v_rang[2] = v_rang[1] + pi / v_rcount[2]
+    v_rang[3] = random(0, 6, 2)
+    v_pal_idx = (v_pal_idx + random(1, v_pal_count - 1, 0)) % v_pal_count
+    v_n_sites = 0
+    for v_r in (0, 3, 1)
+        for v_k in (0, v_rcount[v_r] - 1, 1)
+            v_ring[v_n_sites] = v_r
+            v_slot[v_n_sites] = v_k
+            v_base_hue[v_n_sites] = v_pal[v_pal_idx * 8 + v_r * 2 + (v_k % 2)]
+            v_shim[v_n_sites] = random(0, 6, 2)
+            v_on[v_n_sites] = 1
+            v_n_sites = v_n_sites + 1
+        endfor v_k
+    endfor v_r
+    for v_i in (v_n_sites, v_max_sites - 1, 1)
+        v_on[v_i] = 0
+        v_sx[v_i] = -500
+        v_sy[v_i] = -500
+        v_bri[v_i] = 0
+        v_hue[v_i] = 0
+    endfor v_i
+}
+
+# move sites round their rings and light each pane by the sun
+def update_panes {
+    for v_r in (1, 3, 1)
+        v_rang[v_r] = v_rang[v_r] + v_rspin[v_r]
+    endfor v_r
+    for v_i in (0, v_n_sites - 1, 1)
+        v_r = v_ring[v_i]
+        v_a = v_rang[v_r] + v_slot[v_i] * tau / v_rcount[v_r]
+        v_x = v_half + cos(v_a) * v_rrad[v_r]
+        v_y = v_half + sin(v_a) * v_rrad[v_r]
+        v_sx[v_i] = v_x
+        v_sy[v_i] = v_y
+        v_ddx = v_x - v_sunx
+        v_ddy = v_y - v_suny
+        v_lit = v_sun_amt * exp(0 - (v_ddx * v_ddx + v_ddy * v_ddy) / v_sun_sigma2)
+        v_sh = 1 + 0.07 * sin(v_frame * 0.06 + v_shim[v_i])
+        v_bri[v_i] = (v_ambient + v_lit) * v_sh
+        v_hue[v_i] = v_base_hue[v_i]
+    endfor v_i
+}
+
+# ------------------------------------------------------------- the day ----
+v_day_len = 1200             # ~80 s sunrise to sunset
+v_night_len = 195            # ~13 s of dark between windows
+v_t = 0
+v_frame = 0
+v_sun_amt = 0
+call build_window
+
+while true then
+    if v_t < v_day_len then
+        # sun arc: rises below-left, peaks above the window, sets right
+        v_u = v_t / v_day_len
+        v_a = pi + 0.35 - v_u * (pi + 0.7)
+        v_sunx = v_half + cos(v_a) * 44
+        v_suny = 46 - sin(v_a) * 44
+        v_up = max(0, sin(v_a) + 0.25)
+        v_sun_amt = 72 * min(1, v_up * 1.6)
+        v_sun_glow = 42 * min(1, v_up * 1.4)
+        v_ambient = 6 + 26 * min(1, v_up)
+        v_hue_shift = 2.5 * (1 - min(1, v_up * 1.5))
+    else
+        # night: everything settles to a dim glow
+        v_n = (v_t - v_day_len) / v_night_len
+        v_sun_amt = 0
+        v_sun_glow = 0
+        v_ambient = max(3, 6 - v_n * 6)
+        if v_t == v_day_len + int(v_night_len / 2) then
+            call build_window
+        endif
+    endif
+
+    call update_panes
+
+    begin_frame
+        field_render(rose)
+    end_frame
+
+    v_t = v_t + 1
+    if v_t >= v_day_len + v_night_len then
+        v_t = 0
+    endif
+    v_frame = v_frame + 1
+endwhile

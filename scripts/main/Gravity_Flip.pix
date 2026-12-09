@@ -2,12 +2,23 @@ import particle
 # Gravity Flip
 # Tiny ball bearings drop and settle, then gravity snaps to a new wall every
 # few seconds. Palette reshuffles every few flips.
-# Physics stays in particle_* kernels; Pixil only owns spawn, flips, and draw.
+# Motion and wall bounces use the particle library. Bearing-to-bearing
+# collisions use a spatial grid (collide_grid below) instead of
+# particle.collide_circles: the library compares every pair (n^2), while
+# the grid only compares neighbours, so the cost grows in step with the
+# bearing count. Same collision response as the library.
+#
+# Settling: a bearing that is slow and supported (on the floor, or resting
+# on a sleeping bearing below it) for a few frames goes to sleep and
+# becomes a fixed obstacle, so the pile comes to a real stop instead of
+# jittering. When everything sleeps, the round ends early. Flips wake all.
+# Side flips start with some thrashing: varied speeds, sideways kicks and
+# a few fading random shoves, so the pile tumbles and splashes.
 
 throttle(0)
 fps(60)
 
-v_count = 120
+v_count = 400
 v_radius = 0.55
 v_gravity = 0.16
 v_air = 0.998
@@ -37,6 +48,23 @@ v_palette_id = 0
 # On 180° flips, stuck bearings peel off over this many frames.
 v_stick_max = 55
 
+# settling
+v_settle_speed = 0.30        # slower than this (|vx|+|vy|) counts as calm
+v_settle_frames = 5          # calm + supported this many frames -> sleep
+v_wedged_frames = 40         # calm but unsupported (wedged) -> sleep later
+v_support_gap = 0.45         # this close to the floor counts as supported
+v_awake = 0
+
+# side-flip thrashing
+v_thrash = 0                 # 1 right after a left/right flip, fades
+v_thrash_fade = 0.965
+v_thrash_kick = 0.22         # random sideways shove per frame at full thrash
+v_wall_bounce_base = 0.78
+
+# pause once the pile is at rest, before the next flip
+v_hold_frames = 15           # still frames shown after everything sleeps
+v_pause = 0.8                # extra seconds before the drop
+
 create_array(v_x, v_count, numeric)
 create_array(v_y, v_count, numeric)
 create_array(v_vx, v_count, numeric)
@@ -47,8 +75,215 @@ create_array(v_wall_hit, v_count, numeric)
 create_array(v_pair_hit, v_count, numeric)
 create_array(v_color, v_count, string)
 create_array(v_intensity, v_count, numeric)
+create_array(v_sleep, v_count, numeric)      # 1 = at rest (fixed obstacle)
+create_array(v_calm, v_count, numeric)       # calm + supported frame count
+create_array(v_sup, v_count, numeric)        # supported this frame
 
 create_array(v_pal, 4, string)
+
+# ------------------------------------------------------- spatial grid ----
+# Cells are one bearing diameter wide, so two touching bearings are always
+# in the same cell or adjacent cells. Each cell holds a linked list:
+# v_head[cell] = first bearing, v_next[bearing] = next one in that cell.
+v_cs = v_radius * 2
+v_gw = int(66 / v_cs) + 2
+create_array(v_head, v_gw * v_gw, numeric)
+create_array(v_next, v_count, numeric)
+create_array(v_cellx, v_count, numeric)
+create_array(v_celly, v_count, numeric)
+for v_i in (0, v_gw * v_gw - 1, 1)
+    v_head[v_i] = -1
+endfor v_i
+# the cell itself plus the "forward" half of its neighbours, so each pair
+# of cells (and so each pair of bearings) is visited once
+create_array(v_gox, 5, numeric)
+create_array(v_goy, 5, numeric)
+v_gox[0] = 0
+v_goy[0] = 0
+v_gox[1] = 1
+v_goy[1] = 0
+v_gox[2] = -1
+v_goy[2] = 1
+v_gox[3] = 0
+v_goy[3] = 1
+v_gox[4] = 1
+v_goy[4] = 1
+
+# push a touching pair (v_i, v_j) apart and bounce them; equal masses,
+# same response as particle.collide_circles
+def resolve_pair {
+    if v_dsq <= 0.000000000001 then
+        v_nx = 1
+        v_ny = 0
+        v_dist = 0
+    else
+        v_dist = sqrt(v_dsq)
+        v_nx = v_dx / v_dist
+        v_ny = v_dy / v_dist
+    endif
+    # a sleeping bearing is a fixed obstacle: the other one takes the whole
+    # correction and bounce, and counts as supported if the sleeper lies
+    # in the gravity direction from it
+    if v_sleep[v_j] == 1 or v_sleep[v_i] == 1 then
+        v_mv = v_i
+        v_sg = -1
+        if v_sleep[v_i] == 1 then
+            v_mv = v_j
+            v_sg = 1
+        endif
+        v_mnx = v_nx * v_sg
+        v_mny = v_ny * v_sg
+        v_ov = v_min - v_dist
+        v_x[v_mv] = v_x[v_mv] + v_mnx * v_ov
+        v_y[v_mv] = v_y[v_mv] + v_mny * v_ov
+        v_vn = v_vx[v_mv] * v_mnx + v_vy[v_mv] * v_mny
+        if v_vn < 0 then
+            v_vx[v_mv] = v_vx[v_mv] - (1 + v_pair_bounce * 0.5) * v_vn * v_mnx
+            v_vy[v_mv] = v_vy[v_mv] - (1 + v_pair_bounce * 0.5) * v_vn * v_mny
+        endif
+        if (0 - v_mnx) * v_gx + (0 - v_mny) * v_gy > 0.4 then
+            v_sup[v_mv] = 1
+        endif
+    else
+    v_corr = (v_min - v_dist) * 0.5
+    v_x[v_i] = v_x[v_i] - v_nx * v_corr
+    v_y[v_i] = v_y[v_i] - v_ny * v_corr
+    v_x[v_j] = v_x[v_j] + v_nx * v_corr
+    v_y[v_j] = v_y[v_j] + v_ny * v_corr
+    if abs(v_vx[v_i]) + abs(v_vy[v_i]) + abs(v_vx[v_j]) + abs(v_vy[v_j]) != 0 then
+        v_rel = (v_vx[v_j] - v_vx[v_i]) * v_nx + (v_vy[v_j] - v_vy[v_i]) * v_ny
+        if v_rel < 0 then
+            v_imp = 0 - (1 + v_pair_bounce) * v_rel * 0.5
+            v_vx[v_i] = v_vx[v_i] - v_imp * v_nx
+            v_vy[v_i] = v_vy[v_i] - v_imp * v_ny
+            v_vx[v_j] = v_vx[v_j] + v_imp * v_nx
+            v_vy[v_j] = v_vy[v_j] + v_imp * v_ny
+        endif
+    endif
+    endif
+}
+
+# unit gravity direction (for "is the support below me?")
+v_gx = 0
+v_gy = 1
+
+# put calm, supported bearings to sleep; count who is still moving
+def settle {
+    v_awake = 0
+    for v_i in (0, v_count - 1, 1)
+        if v_sleep[v_i] == 0 then
+            if v_active[v_i] != 0 then
+                # on the floor?
+                if v_dir == 0 and v_floor_limit - v_y[v_i] < v_support_gap then
+                    v_sup[v_i] = 1
+                elseif v_dir == 1 and v_y[v_i] - v_floor_limit < v_support_gap then
+                    v_sup[v_i] = 1
+                elseif v_dir == 2 and v_x[v_i] - v_floor_limit < v_support_gap then
+                    v_sup[v_i] = 1
+                elseif v_dir == 3 and v_floor_limit - v_x[v_i] < v_support_gap then
+                    v_sup[v_i] = 1
+                endif
+                # slow frames in a row; supported bearings sleep quickly,
+                # wedged ones (nothing below) only after staying slow longer
+                if abs(v_vx[v_i]) + abs(v_vy[v_i]) < v_settle_speed then
+                    v_calm[v_i] = v_calm[v_i] + 1
+                else
+                    v_calm[v_i] = 0
+                endif
+                v_need = v_wedged_frames
+                if v_sup[v_i] == 1 then
+                    v_need = v_settle_frames
+                endif
+                if v_calm[v_i] >= v_need and v_thrash < 0.15 then
+                    v_sleep[v_i] = 1
+                    v_active[v_i] = 0
+                    v_vx[v_i] = 0
+                    v_vy[v_i] = 0
+                else
+                    v_awake = v_awake + 1
+                endif
+            else
+                # still clinging after a 180 flip
+                v_awake = v_awake + 1
+            endif
+        endif
+        v_sup[v_i] = 0
+    endfor v_i
+}
+
+# fading random sideways shoves after a left/right flip
+def thrash {
+    if v_thrash > 0.02 then
+        for v_i in (0, v_count - 1, 1)
+            if v_active[v_i] != 0 then
+                v_kick = random(-1, 1, 3) * v_thrash_kick * v_thrash
+                v_vx[v_i] = v_vx[v_i] - v_gy * v_kick
+                v_vy[v_i] = v_vy[v_i] + v_gx * v_kick
+            endif
+        endfor v_i
+        v_thrash = v_thrash * v_thrash_fade
+    else
+        v_thrash = 0
+    endif
+    v_wall_bounce = v_wall_bounce_base + 0.14 * v_thrash
+}
+
+def collide_grid {
+    v_min = v_radius * 2
+    v_minsq = v_min * v_min
+    # 1. drop every active bearing into its cell
+    for v_i in (0, v_count - 1, 1)
+        v_cellx[v_i] = -1
+        if v_active[v_i] != 0 or v_sleep[v_i] == 1 then
+            v_cx = int((v_x[v_i] + 1) / v_cs)
+            v_cy = int((v_y[v_i] + 1) / v_cs)
+            v_cx = max(0, min(v_gw - 1, v_cx))
+            v_cy = max(0, min(v_gw - 1, v_cy))
+            v_cellx[v_i] = v_cx
+            v_celly[v_i] = v_cy
+            v_c = v_cy * v_gw + v_cx
+            v_next[v_i] = v_head[v_c]
+            v_head[v_c] = v_i
+        endif
+    endfor v_i
+    # 2. check each bearing against the rest of its cell + forward neighbours
+    for v_i in (0, v_count - 1, 1)
+        if v_cellx[v_i] >= 0 then
+            for v_s in (0, 4, 1)
+                v_j = -1
+                if v_s == 0 then
+                    v_j = v_next[v_i]
+                else
+                    v_nxc = v_cellx[v_i] + v_gox[v_s]
+                    v_nyc = v_celly[v_i] + v_goy[v_s]
+                    if v_nxc >= 0 and v_nxc < v_gw and v_nyc < v_gw then
+                        v_j = v_head[v_nyc * v_gw + v_nxc]
+                    endif
+                endif
+                while v_j >= 0 then
+                    v_dx = v_x[v_j] - v_x[v_i]
+                    v_dy = v_y[v_j] - v_y[v_i]
+                    if v_sleep[v_i] == 1 and v_sleep[v_j] == 1 then
+                        v_dx = 99
+                    endif
+                    if v_dx < v_min and v_dx > 0 - v_min and v_dy < v_min and v_dy > 0 - v_min then
+                        v_dsq = v_dx * v_dx + v_dy * v_dy
+                        if v_dsq < v_minsq then
+                            call resolve_pair
+                        endif
+                    endif
+                    v_j = v_next[v_j]
+                endwhile
+            endfor v_s
+        endif
+    endfor v_i
+    # 3. empty the cells we used
+    for v_i in (0, v_count - 1, 1)
+        if v_cellx[v_i] >= 0 then
+            v_head[v_celly[v_i] * v_gw + v_cellx[v_i]] = -1
+        endif
+    endfor v_i
+}
 
 def pick_palette {
     v_palette_id = random(0, 5, 0)
@@ -111,6 +346,17 @@ def apply_direction {
     # Radius insets every wall, so open sides are padded outward by v_radius
     # so centres can reach 0 and 63 (first/last pixel). Floor side stays inset.
     v_pad = v_radius
+    v_gx = 0
+    v_gy = 1
+    if v_dir == 1 then
+        v_gy = -1
+    elseif v_dir == 2 then
+        v_gx = -1
+        v_gy = 0
+    elseif v_dir == 3 then
+        v_gx = 1
+        v_gy = 0
+    endif
     if v_dir == 0 then
         v_ax = 0
         v_ay = v_gravity
@@ -187,6 +433,7 @@ def freeze_bearings {
         v_vy[v_i] = 0
         v_stick[v_i] = 0
         v_active[v_i] = 1
+        v_sleep[v_i] = 0
     endfor v_i
 }
 
@@ -231,6 +478,10 @@ def flip_gravity {
 
     v_dir = v_new
     call apply_direction
+    for v_i in (0, v_count - 1, 1)
+        v_sleep[v_i] = 0
+        v_calm[v_i] = 0
+    endfor v_i
 
     if v_is_180 == 1 then
         # Stagger the peel: some drop now, others cling then release.
@@ -247,11 +498,24 @@ def flip_gravity {
             endif
         endfor v_i
     else
+        v_side_flip = 0
+        if v_dir == 2 or v_dir == 3 then
+            v_side_flip = 1
+            v_thrash = 1
+        endif
         for v_i in (0, v_count - 1, 1)
             v_stick[v_i] = 0
             v_active[v_i] = 1
-            v_vx[v_i] = v_ax * 2.5 + random(-0.08, 0.08, 2)
-            v_vy[v_i] = v_ay * 2.5 + random(-0.08, 0.08, 2)
+            if v_side_flip == 1 then
+                # tumble: varied pace along gravity, random sideways kick
+                v_pace = random(1.2, 3.6, 2)
+                v_sk = random(-0.7, 0.7, 2)
+                v_vx[v_i] = v_ax * v_pace - v_gy * v_sk
+                v_vy[v_i] = v_ay * v_pace + v_gx * v_sk
+            else
+                v_vx[v_i] = v_ax * 2.5 + random(-0.08, 0.08, 2)
+                v_vy[v_i] = v_ay * 2.5 + random(-0.08, 0.08, 2)
+            endif
         endfor v_i
     endif
 
@@ -295,17 +559,23 @@ call apply_direction
 
 while 1 == 1 then
     call release_stuck
+    call thrash
 
     # Integrate carries ax/ay, damping, sleep, and max_speed (no Pixil clamp loop).
     # Stuck bearings stay inactive until release_stuck peels them off.
     call particle.integrate(v_x, v_y, v_vx, v_vy, v_active, v_ax, v_ay, v_air, v_sleep_speed, v_count, "post_move", v_max_speed, 1)
     call particle.collide_bounds(v_x, v_y, v_vx, v_vy, v_active, v_left, v_right, v_top, v_bottom, v_wall_bounce, v_radius, v_wall_hit, v_count)
-    call particle.collide_circles(v_x, v_y, v_vx, v_vy, v_active, v_radius, 1, v_pair_bounce, v_pair_hit, v_count)
+    call collide_grid
     # Circles can push bodies into the floor — resolve walls again, then hard clamp.
     call particle.collide_bounds(v_x, v_y, v_vx, v_vy, v_active, v_left, v_right, v_top, v_bottom, v_wall_bounce, v_radius, v_wall_hit, v_count)
     call contain_floor
+    call settle
 
     v_cycle = v_cycle + 1
+    # everything at rest: hold a moment, then end the round early
+    if v_awake == 0 and v_cycle > 30 and v_cycle < v_max_cycles - v_hold_frames then
+        v_cycle = v_max_cycles - v_hold_frames
+    endif
     if v_cycle >= v_max_cycles then
         call freeze_bearings
     endif
@@ -316,7 +586,7 @@ while 1 == 1 then
     end_frame
 
     if v_cycle >= v_max_cycles then
-        rest(3)
+        rest(v_pause)
         call flip_gravity
     endif
 endwhile

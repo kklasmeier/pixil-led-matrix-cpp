@@ -1,0 +1,195 @@
+# Domain Tides — slow blooms of colour rolling over each other
+#
+# Grown out of an Ising-magnet simulation, keeping only its calm side.
+# The board is two "territories". A gentle bias favours one of them, and
+# seeds of that territory are planted here and there: discs, rings and
+# bars. They bloom, their glowing edges roll outward, they merge, and
+# they take over the board. Then the tide turns: the bias flips and the
+# other territory blooms back. No noise, no static: the whole show is the
+# slow part.
+#
+# Colour is always moving:
+#   - both territory hues drift around the colour wheel
+#   - a soft colour wave slides diagonally across the board
+#   - newly won ground glows with a shifted hue that cools as it ages, so
+#     every bloom leaves faint growth rings behind its front
+#   - the rolling edges between territories glow brightest
+#
+# Physics under the hood: Metropolis spins on a checkerboard at a low
+# temperature (T=1.3) with a weak field (h=0.2). Tuned so nothing sprouts
+# by itself: only the planted seeds grow.
+
+fps(15)                      # pace: one calm simulation step per frame
+throttle(0)
+
+# ---------------------------------------------------------------- grid ----
+v_size = 64
+v_n = v_size * v_size
+
+create_array(v_s, v_n)       # spins, -1 or +1 (the two territories)
+create_array(v_par, v_n)     # checkerboard phase (uniform, flips each substep)
+create_array(v_avg, v_n)     # short time-average of the spins (what we draw)
+create_array(v_sg, v_n)      # sign of the time-average (finds the edges)
+create_array(v_fresh, v_n)   # 1 = just won, fades as the ground ages
+grid_fill(v_s, 1)
+grid_fill(v_par, 0)
+grid_fill(v_avg, 1)
+grid_fill(v_sg, 1)
+grid_fill(v_fresh, 0)
+
+# ------------------------------------------------------------- physics ----
+v_temp = 1.3
+v_beta = 1 / v_temp
+v_field = 0.2                # strength of the bias toward the blooming side
+v_h = 0
+v_eul = 2.718281828
+v_keep = 0.80                # time-average memory per substep
+v_age = 0.985                # freshness fade per substep (growth-ring length)
+
+# --------------------------------------------------------------- colour ----
+# Spectral 0..99 = hue 0..360 (wrapped inside the draw block).
+v_hue = random(0, 98, 0)     # territory A hue; drifts forever
+v_hue_drift = 0.06           # hue units per frame (~1 lap in 2 minutes)
+v_sep = 40                   # hue gap from A to B (breathes)
+v_wave_amp = 6               # colour wave across the board
+v_wave_t = 0
+v_fresh_shift = 14           # hue shift on newly won ground
+v_base_bright = 30           # settled ground
+v_wall_bright = 62           # extra on a rolling edge
+v_fresh_bright = 22          # extra on newly won ground
+
+grid_program tides {
+    size v_size
+    cell 1
+    fields v_s, v_par, v_avg, v_sg, v_fresh
+    steps 1
+    boundary wrap
+
+    step v_s {
+        v_sum = lap(v_s) + 4 * at(v_s)
+        v_de = 2 * at(v_s) * (v_sum + v_h)
+        v_xy = grid_x + grid_y + at(v_par)
+        v_mine = (v_xy - 2 * floor(v_xy / 2)) == 0
+        v_ok = random_field(0, 1) < pow(v_eul, 0 - v_de * v_beta)
+        v_s_next = where(v_mine and v_ok, 0 - at(v_s), at(v_s))
+    }
+
+    step v_par {
+        v_par_next = 1 - at(v_par)
+    }
+
+    step v_avg {
+        v_avg_next = at(v_avg) * v_keep + at(v_s) * (1 - v_keep)
+    }
+
+    step v_sg {
+        v_sg_next = where(at(v_avg) > 0, 1, -1)
+    }
+
+    # ground changes hands when the average crosses over: mark it fresh
+    step v_fresh {
+        v_fresh_next = where(at(v_sg) * at(v_avg) < 0, 1, at(v_fresh) * v_age)
+    }
+
+    draw {
+        plot_if 1
+        color (99 + where(at(v_avg) > 0, v_hue, v_hue + v_sep) + v_wave_amp * sin((grid_x + grid_y) * 0.07 + v_wave_t) + at(v_fresh) * v_fresh_shift) - 99 * floor((99 + where(at(v_avg) > 0, v_hue, v_hue + v_sep) + v_wave_amp * sin((grid_x + grid_y) * 0.07 + v_wave_t) + at(v_fresh) * v_fresh_shift) / 99)
+        opacity clamp((0.7 + 0.3 * abs(at(v_avg))) * v_base_bright + min(1, (4 - at(v_sg) * (lap(v_sg) + 4 * at(v_sg))) / 2) * min(1, (4 + at(v_sg) * (lap(v_sg) + 4 * at(v_sg))) / 2) * v_wall_bright + at(v_fresh) * v_fresh_bright, 1, 100)
+    }
+}
+
+# --------------------------------------------------------------- tides ----
+v_target = -1                # territory currently blooming (-1 = B, +1 = A)
+v_m = 1                      # board share estimate: -1 all B .. +1 all A
+v_turn_at = 0.7              # flip the tide once the bloomer holds this much
+v_next_seed = 0              # frame of the next planting
+v_frame = 0
+
+# board share estimate from 256 random spins
+def sample_m {
+    v_m = 0
+    for v_k in (0, 255, 1)
+        v_m = v_m + v_s[random(0, v_n - 1, 0)]
+    endfor v_k
+    v_m = v_m / 256
+}
+
+def set_cell(v_px, v_py) {
+    v_px = (v_px + v_size * 4) % v_size
+    v_py = (v_py + v_size * 4) % v_size
+    v_s[v_py * v_size + v_px] = v_target
+}
+
+# disc, ring or bar of the blooming territory at a random spot
+def plant_seed {
+    v_cx = random(0, v_size - 1, 0)
+    v_cy = random(0, v_size - 1, 0)
+    v_shape = random(0, 9, 0)
+    if v_shape < 5 then
+        # disc
+        v_r = random(5, 7, 0)
+        for v_dy in (0 - v_r, v_r, 1)
+            for v_dx in (0 - v_r, v_r, 1)
+                if v_dx * v_dx + v_dy * v_dy <= v_r * v_r then
+                    call set_cell(v_cx + v_dx, v_cy + v_dy)
+                endif
+            endfor v_dx
+        endfor v_dy
+    elseif v_shape < 8 then
+        # ring: blooms outward and fills its own middle
+        v_r = random(9, 12, 0)
+        v_r_in = v_r - 3
+        for v_dy in (0 - v_r, v_r, 1)
+            for v_dx in (0 - v_r, v_r, 1)
+                v_d2 = v_dx * v_dx + v_dy * v_dy
+                if v_d2 <= v_r * v_r and v_d2 > v_r_in * v_r_in then
+                    call set_cell(v_cx + v_dx, v_cy + v_dy)
+                endif
+            endfor v_dx
+        endfor v_dy
+    else
+        # bar: unrolls into a band
+        v_len = random(10, 16, 0)
+        v_vert = random(0, 1, 0)
+        for v_a in (0 - v_len, v_len, 1)
+            for v_b in (-2, 2, 1)
+                if v_vert == 1 then
+                    call set_cell(v_cx + v_b, v_cy + v_a)
+                else
+                    call set_cell(v_cx + v_a, v_cy + v_b)
+                endif
+            endfor v_b
+        endfor v_a
+    endif
+}
+
+# ----------------------------------------------------------------- main ----
+while true then
+    # tide: bias toward the blooming territory; turn when it is winning
+    v_h = v_target * v_field
+    if v_frame % 8 == 0 then
+        call sample_m
+        if v_m * v_target > v_turn_at then
+            v_target = 0 - v_target
+            v_next_seed = v_frame + random(10, 30, 0)
+        endif
+    endif
+    if v_frame >= v_next_seed then
+        call plant_seed
+        v_next_seed = v_frame + random(35, 75, 0)
+    endif
+
+    # colour drift
+    v_hue = v_hue + v_hue_drift
+    if v_hue >= 99 then
+        v_hue = v_hue - 99
+    endif
+    v_sep = 40 + 12 * sin(v_frame * 0.0042)
+    v_wave_t = v_frame * 0.07
+
+    begin_frame
+        grid_step(tides)
+    end_frame
+
+    v_frame = v_frame + 1
+endwhile

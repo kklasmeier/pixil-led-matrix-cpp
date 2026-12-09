@@ -1,0 +1,333 @@
+# Bioluminescent Bay — dark water that glows wherever it is disturbed
+#
+# A black bay at night, full of glowing plankton. Nothing lights up until
+# the water moves: fish gliding through leave glowing wakes, ripples
+# spread out from them, and when a light rain passes, every drop blooms
+# into a ring of blue-green light that fades away. Calm water stays dark.
+#
+# How it runs:
+#   - a wave equation on a grid_program carries the ripples (they reflect
+#     softly off the edges and die away)
+#   - wherever the water moves hard enough, the plankton field lights up
+#     and then slowly fades, with a little blur so the light looks soft
+#   - fish wander in Pixil, each pushing a small dip into the water and a
+#     touch of light where it swims. They come and go through the edges,
+#     so the number in the bay drifts; some are quicker, and any fish can
+#     dart for a moment before settling back to its cruising speed
+#   - rain comes in showers, with calm stretches between
+#   - the glow colour drifts slowly between teal, aqua and blue
+
+fps(20)
+throttle(0)
+
+v_size = 64
+v_n = v_size * v_size
+
+create_array(v_u, v_n)       # water height
+create_array(v_up, v_n)      # water height one step ago
+create_array(v_glow, v_n)    # plankton light 0..1
+grid_fill(v_u, 0)
+grid_fill(v_up, 0)
+grid_fill(v_glow, 0)
+
+# ---------------------------------------------------------------- water ----
+v_c2 = 0.22                  # wave speed squared (keep below 0.5)
+v_damp = 0.94                # ripple damping per step (ripples die out locally)
+v_settle = 0.006             # gentle pull back to calm, flat water
+v_excite = 2.5               # how strongly moving water lights up
+v_thresh = 0.25              # ripples weaker than this stay dark
+v_decay = 0.95               # light fade per step
+v_fade = 0.012               # steady fade so faint light reaches black
+v_blur = 0.02                # soft spread of the light
+
+# -------------------------------------------------------------- colour ----
+# spectral: 42 green-teal, 50 cyan, 58 azure, 64 blue
+v_hue_dim = 62               # faint light leans blue
+v_hue_hot = 47               # bright light leans green-teal
+v_hue_t = 0
+
+grid_program bay {
+    size v_size
+    cell 1
+    fields v_u, v_up, v_glow
+    steps 1
+    boundary clamp
+
+    step v_u {
+        v_u_next = (2 * at(v_u) - at(v_up) + v_c2 * lap(v_u)) * v_damp - v_settle * at(v_u)
+    }
+
+    step v_up {
+        v_up_next = at(v_u)
+    }
+
+    step v_glow {
+        # only moving water lights up, not water that merely sits high or low
+        v_lit = clamp(abs(at(v_u) - at(v_up)) * v_excite - v_thresh, 0, 1)
+        v_glow_next = clamp(max(at(v_glow) * v_decay + v_blur * lap(v_glow) - v_fade, v_lit), 0, 1)
+    }
+
+    draw {
+        plot_if at(v_glow) > 0.025
+        color v_hue_dim + (v_hue_hot - v_hue_dim) * clamp(at(v_glow) * 1.3, 0, 1)
+        opacity clamp(pow(at(v_glow), 0.85) * 100, 1, 100)
+    }
+}
+
+# ----------------------------------------------------------------- fish ----
+# A pool of fish slots. Fish swim in from the edges, cruise for a while,
+# then curve away off the screen; the number in the bay drifts over time.
+# Each fish has its own cruising speed (some are naturally quick), and any
+# fish can dart: a sudden burst with a startled turn that eases back.
+v_fmax = 10
+create_array(v_fx, v_fmax)
+create_array(v_fy, v_fmax)
+create_array(v_fa, v_fmax)   # heading (radians)
+create_array(v_fs, v_fmax)   # cruising speed (px per frame)
+create_array(v_fb, v_fmax)   # dart boost (0 = cruising)
+create_array(v_fw, v_fmax)   # wander phase
+create_array(v_fst, v_fmax)  # 0 = not in the bay, 1 = swimming, 2 = leaving
+create_array(v_flife, v_fmax)  # frames until it decides to leave
+create_array(v_fout, v_fmax)   # heading toward the edge it leaves by
+v_push = 0.35                # how hard a cruising fish disturbs the water
+v_dart_chance = 0.004        # chance per frame that a fish darts
+v_count = 0
+v_pop_phase = random(0, 6.28, 2)
+
+# cruising speed: most around the base speed, about one in five quick
+def new_speed(v_k) {
+    v_fs[v_k] = random(0.22, 0.45, 2)
+    if random(0, 1, 2) < 0.2 then
+        v_fs[v_k] = v_fs[v_k] * random(1.5, 1.9, 2)
+    endif
+    v_fb[v_k] = 0
+    v_fw[v_k] = random(0, 6.28, 2)
+    v_flife[v_k] = random(600, 2400, 0)
+}
+
+# a fish already in the bay (used at startup)
+def place_fish(v_k) {
+    call new_speed(v_k)
+    v_fx[v_k] = random(10, 53, 1)
+    v_fy[v_k] = random(10, 53, 1)
+    v_fa[v_k] = random(0, 6.28, 2)
+    v_fst[v_k] = 1
+}
+
+# a fish swimming in from just outside a random edge
+def enter_fish(v_k) {
+    call new_speed(v_k)
+    v_side = random(0, 3, 0)
+    v_along = random(8, 55, 1)
+    if v_side == 0 then
+        v_fx[v_k] = -2
+        v_fy[v_k] = v_along
+        v_fa[v_k] = 0
+    elseif v_side == 1 then
+        v_fx[v_k] = 65
+        v_fy[v_k] = v_along
+        v_fa[v_k] = pi
+    elseif v_side == 2 then
+        v_fx[v_k] = v_along
+        v_fy[v_k] = -2
+        v_fa[v_k] = pi / 2
+    else
+        v_fx[v_k] = v_along
+        v_fy[v_k] = 65
+        v_fa[v_k] = 0 - pi / 2
+    endif
+    v_fa[v_k] = v_fa[v_k] + random(-0.5, 0.5, 2)
+    v_fst[v_k] = 1
+}
+
+# turn toward the nearest edge and swim out
+def leave_fish(v_k) {
+    v_fst[v_k] = 2
+    v_fout[v_k] = pi
+    v_best = v_fx[v_k]
+    if 63 - v_fx[v_k] < v_best then
+        v_best = 63 - v_fx[v_k]
+        v_fout[v_k] = 0
+    endif
+    if v_fy[v_k] < v_best then
+        v_best = v_fy[v_k]
+        v_fout[v_k] = 0 - pi / 2
+    endif
+    if 63 - v_fy[v_k] < v_best then
+        v_fout[v_k] = pi / 2
+    endif
+}
+
+# light and a stir at one point of the path
+def wake(v_px, v_py, v_amt, v_ang) {
+    v_ix = int(v_px)
+    v_iy = int(v_py)
+    if v_ix >= 1 and v_ix <= 62 and v_iy >= 1 and v_iy <= 62 then
+        v_i = v_iy * v_size + v_ix
+        v_u[v_i] = v_u[v_i] - v_amt
+        v_bx = int(v_px - cos(v_ang) * 2)
+        v_by = int(v_py - sin(v_ang) * 2)
+        if v_bx >= 1 and v_bx <= 62 and v_by >= 1 and v_by <= 62 then
+            v_u[v_by * v_size + v_bx] = v_u[v_by * v_size + v_bx] + v_amt
+        endif
+        v_glow[v_i] = 1
+    endif
+}
+
+# population: the number of fish drifts between about 3 and 9
+def manage_fish {
+    v_target = 6 + 3 * sin(v_frame * 0.0021 + v_pop_phase)
+    if v_frame % 40 == 0 then
+        if v_count < v_target - 0.5 and random(0, 1, 2) < 0.6 then
+            v_free = -1
+            for v_k in (0, v_fmax - 1, 1)
+                if v_fst[v_k] == 0 then
+                    v_free = v_k
+                endif
+            endfor v_k
+            if v_free >= 0 then
+                call enter_fish(v_free)
+            endif
+        elseif v_count > v_target + 0.5 then
+            v_pick = random(0, v_fmax - 1, 0)
+            if v_fst[v_pick] == 1 then
+                call leave_fish(v_pick)
+            endif
+        endif
+    endif
+}
+
+def swim {
+    v_count = 0
+    for v_k in (0, v_fmax - 1, 1)
+        if v_fst[v_k] > 0 then
+            if v_fst[v_k] == 1 then
+                v_count = v_count + 1
+                v_flife[v_k] = v_flife[v_k] - 1
+                if v_flife[v_k] <= 0 then
+                    call leave_fish(v_k)
+                endif
+            endif
+            # gentle wandering turn
+            v_fw[v_k] = v_fw[v_k] + 0.03
+            v_turn = sin(v_fw[v_k] * 1.7 + v_k) * 0.035 + random(-0.02, 0.02, 3)
+            if v_fst[v_k] == 1 then
+                # steer back toward the middle near the edges
+                v_cx = 31.5 - v_fx[v_k]
+                v_cy = 31.5 - v_fy[v_k]
+                if abs(v_cx) > 22 or abs(v_cy) > 22 then
+                    v_want = atan2(v_cy, v_cx)
+                    v_diff = v_want - v_fa[v_k]
+                    v_diff = v_diff - tau * floor((v_diff + pi) / tau)
+                    v_turn = v_turn + v_diff * 0.04
+                endif
+            else
+                # leaving: curve toward the chosen edge
+                v_diff = v_fout[v_k] - v_fa[v_k]
+                v_diff = v_diff - tau * floor((v_diff + pi) / tau)
+                v_turn = v_turn * 0.5 + v_diff * 0.05
+            endif
+            # darting: a sudden burst and a startled turn, easing back
+            if v_fb[v_k] < 0.2 and random(0, 1, 3) < v_dart_chance then
+                v_fb[v_k] = random(1.2, 2.4, 2)
+                v_turn = v_turn + random(-0.6, 0.6, 2)
+            endif
+            v_fb[v_k] = v_fb[v_k] * 0.955
+            v_fa[v_k] = v_fa[v_k] + v_turn
+            v_sp = v_fs[v_k] * (1 + v_fb[v_k])
+            v_ox = v_fx[v_k]
+            v_oy = v_fy[v_k]
+            v_fx[v_k] = v_ox + cos(v_fa[v_k]) * v_sp
+            v_fy[v_k] = v_oy + sin(v_fa[v_k]) * v_sp
+            # a fast fish stirs a fresh spot every frame, which builds a bow
+            # wave; stir more gently while darting so it stays a streak
+            v_amt = v_push / (1 + v_fb[v_k] * 0.8) * min(1, 0.4 / v_sp + 0.3)
+            call wake(v_fx[v_k], v_fy[v_k], v_amt, v_fa[v_k])
+            if v_sp > 0.6 then
+                # fast: also light the midpoint so the trail stays solid
+                call wake((v_ox + v_fx[v_k]) / 2, (v_oy + v_fy[v_k]) / 2, 0, v_fa[v_k])
+            endif
+            # gone once well outside the bay
+            if v_fx[v_k] < -4 or v_fx[v_k] > 67 or v_fy[v_k] < -4 or v_fy[v_k] > 67 then
+                v_fst[v_k] = 0
+            endif
+        endif
+    endfor v_k
+}
+
+for v_k in (0, v_fmax - 1, 1)
+    v_fst[v_k] = 0
+endfor v_k
+for v_k in (0, 3, 1)
+    call place_fish(v_k)
+endfor v_k
+
+# ----------------------------------------------------------------- rain ----
+v_rain = 0                   # drops per frame (fractional = chance)
+v_drop_push = 1.8
+
+def rain {
+    v_r = v_rain
+    while v_r > 0 then
+        if random(0, 1, 3) < v_r then
+            v_ix = random(3, 60, 0)
+            v_iy = random(3, 60, 0)
+            v_i = v_iy * v_size + v_ix
+            # a soft round splash (keeps the rings rounder on the grid)
+            for v_dy in (-2, 2, 1)
+                for v_dx in (-2, 2, 1)
+                    v_d2 = v_dx * v_dx + v_dy * v_dy
+                    if v_d2 <= 5 then
+                        v_j = v_i + v_dy * v_size + v_dx
+                        v_u[v_j] = v_u[v_j] - v_drop_push * pow(0.55, v_d2)
+                    endif
+                endfor v_dx
+            endfor v_dy
+        endif
+        v_r = v_r - 1
+    endwhile
+}
+
+# ------------------------------------------------------------- weather ----
+# calm stretches and showers take turns
+v_frame = 0
+v_wx = 0                     # 0 calm, 1 shower
+v_wx_left = random(300, 600, 0)
+v_peak = 0.3
+v_wx_len = 1
+
+while true then
+    v_wx_left = v_wx_left - 1
+    if v_wx_left <= 0 then
+        if v_wx == 0 then
+            v_wx = 1
+            v_wx_left = random(400, 800, 0)
+            v_peak = random(0.08, 0.3, 2)
+            v_wx_len = v_wx_left
+        else
+            v_wx = 0
+            v_wx_left = random(500, 900, 0)
+        endif
+    endif
+    if v_wx == 1 then
+        # shower swells and eases off
+        v_rain = v_peak * sin(pi * (1 - v_wx_left / v_wx_len))
+    else
+        v_rain = 0
+    endif
+
+    call manage_fish
+    call swim
+    call rain
+
+    # glow colour drifts slowly: teal, aqua, blue
+    v_hue_t = v_hue_t + 0.0015
+    v_hue_hot = 48 + 5 * sin(v_hue_t)
+    v_hue_dim = 61 + 4 * sin(v_hue_t * 0.7 + 1)
+
+    begin_frame
+        grid_step(bay)
+    end_frame
+
+    v_frame = v_frame + 1
+endwhile

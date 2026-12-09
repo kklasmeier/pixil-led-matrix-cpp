@@ -1,0 +1,214 @@
+# Sync Field — 4096 colour clocks learning to keep time together
+#
+# Every pixel is a tiny oscillator: a colour that keeps cycling at its own
+# natural speed. Each one is pulled toward the timing of its four
+# neighbours (a 2D Kuramoto model). How strongly they pull, and how much
+# their natural speeds differ, decides what the board does:
+#
+#   SHATTER  — weak pull: thousands of independent flickers (fast)
+#   GATHER   — pull grows: patches lock and broad colour waves sweep (slow)
+#   SPIRALS  — where neighbours can't agree, vortices form and spin,
+#              drifting until pairs collide and vanish
+#   TARGETS  — a few pacemaker spots tick faster and send out rings
+#   SYNC     — everything locks: the whole panel pulses as one
+#   BURST    — a kick of noise shatters it again; new palette; repeat
+#
+# Brightness follows local agreement: organised regions glow, disorder
+# and vortex cores sink into shadow.
+#
+# Maths: theta += omega + K * sum(sin(theta_j - theta_i)) + noise
+#   with sum sin(theta_j - theta_i) = cos_i * lap(sin) - sin_i * lap(cos)
+#   Each frame is two substeps: refresh sin/cos, then move the phase.
+
+fps(20)
+throttle(0)
+
+v_size = 64
+v_n = v_size * v_size
+
+create_array(v_th, v_n)      # phase (radians)
+create_array(v_sn, v_n)      # sin(phase), one step behind
+create_array(v_cs, v_n)      # cos(phase), one step behind
+create_array(v_n0, v_n)      # each cell's fixed speed offset (-1..1)
+create_array(v_par, v_n)     # substep toggle (uniform 0/1)
+grid_fill(v_par, 0)
+for v_i in (0, v_n - 1, 1)
+    v_th[v_i] = random(0, 6.28, 3)
+    v_n0[v_i] = random(-1, 1, 3)
+    v_sn[v_i] = sin(v_th[v_i])
+    v_cs[v_i] = cos(v_th[v_i])
+endfor v_i
+
+# ------------------------------------------------------------- dynamics ----
+v_w0 = 0.14                  # base colour-cycle speed (radians per frame)
+v_spread = 0.05              # how much natural speeds differ
+v_k = 0.02                   # pull toward neighbours (keep <= 0.24)
+v_noise = 0.3                # random jitter
+v_pace = 0                   # pacemaker strength
+v_p1x = 20
+v_p1y = 22
+v_p2x = 44
+v_p2y = 40
+v_p3x = 30
+v_p3y = 50
+v_pace_r2 = 12               # pacemaker size
+
+# --------------------------------------------------------------- colour ----
+v_base = random(0, 98, 0)    # palette start hue
+v_span = 30                  # palette width (hue units)
+v_rainbow = 0                # 1 = full rainbow mode
+v_pulse = 0.15               # brightness pulse with phase
+
+grid_program sync {
+    size v_size
+    cell 1
+    fields v_th, v_sn, v_cs, v_n0, v_par
+    steps 2
+    boundary wrap
+
+    step v_th {
+        v_cpl = cos(at(v_th)) * lap(v_sn) - sin(at(v_th)) * lap(v_cs)
+        v_dx1 = grid_x - v_p1x
+        v_dy1 = grid_y - v_p1y
+        v_dx2 = grid_x - v_p2x
+        v_dy2 = grid_y - v_p2y
+        v_dx3 = grid_x - v_p3x
+        v_dy3 = grid_y - v_p3y
+        v_pm = v_pace_r2 / (v_pace_r2 + v_dx1 * v_dx1 + v_dy1 * v_dy1) + v_pace_r2 / (v_pace_r2 + v_dx2 * v_dx2 + v_dy2 * v_dy2) + v_pace_r2 / (v_pace_r2 + v_dx3 * v_dx3 + v_dy3 * v_dy3)
+        v_new = at(v_th) + v_w0 + v_spread * at(v_n0) + v_pace * v_pm + v_k * v_cpl + v_noise * random_field(-1, 1)
+        # odd substeps move the phase; even ones only refresh sin/cos, so
+        # the coupling always sees current values (a one-step lag goes
+        # unstable into a checkerboard)
+        v_th_next = where(at(v_par) > 0.5, v_new - 6.2831853 * floor(v_new / 6.2831853), at(v_th))
+    }
+
+    step v_sn {
+        v_sn_next = sin(at(v_th))
+    }
+
+    step v_cs {
+        v_cs_next = cos(at(v_th))
+    }
+
+    step v_n0 {
+        v_n0_next = at(v_n0)
+    }
+
+    step v_par {
+        v_par_next = 1 - at(v_par)
+    }
+
+    draw {
+        plot_if 1
+        color (v_base + 99 + where(v_rainbow > 0.5, at(v_th) * 15.756, v_span * (0.5 + 0.5 * sin(at(v_th))))) - 99 * floor((v_base + 99 + where(v_rainbow > 0.5, at(v_th) * 15.756, v_span * (0.5 + 0.5 * sin(at(v_th))))) / 99)
+        opacity clamp((14 + 80 * sqrt((lap(v_sn) + 4 * at(v_sn)) * (lap(v_sn) + 4 * at(v_sn)) + (lap(v_cs) + 4 * at(v_cs)) * (lap(v_cs) + 4 * at(v_cs))) / 4) * (1 - v_pulse + v_pulse * cos(at(v_th))), 1, 100)
+    }
+}
+
+# ---------------------------------------------------------------- moods ----
+# each mood eases its settings toward targets
+v_mood = 0                   # 0 shatter, 1 gather, 2 spirals, 3 targets, 4 sync, 5 burst
+v_mf = 0
+create_array(v_mlen, 6)
+v_mlen[0] = 260
+v_mlen[1] = 520
+v_mlen[2] = 620
+v_mlen[3] = 620
+v_mlen[4] = 420
+v_mlen[5] = 24
+v_tk = 0.02
+v_tspread = 0.05
+v_tnoise = 0.3
+v_tpace = 0
+v_tpulse = 0.15
+v_frame = 0
+
+def set_mood {
+    if v_mood == 0 then
+        v_tk = 0.02
+        v_tspread = 0.06
+        v_tnoise = 0.25
+        v_tpace = 0
+        v_tpulse = 0.1
+    elseif v_mood == 1 then
+        v_tk = 0.2
+        v_tspread = 0.045
+        v_tnoise = 0.015
+        v_tpace = 0
+        v_tpulse = 0.15
+    elseif v_mood == 2 then
+        v_tk = 0.22
+        v_tspread = 0.02
+        v_tnoise = 0
+        v_tpace = 0
+        v_tpulse = 0.15
+    elseif v_mood == 3 then
+        v_tk = 0.22
+        v_tspread = 0.01
+        v_tnoise = 0
+        v_tpace = 0.05
+        v_tpulse = 0.2
+        v_p1x = random(10, 54, 0)
+        v_p1y = random(10, 54, 0)
+        v_p2x = random(10, 54, 0)
+        v_p2y = random(10, 54, 0)
+        v_p3x = random(10, 54, 0)
+        v_p3y = random(10, 54, 0)
+    elseif v_mood == 4 then
+        v_tk = 0.24
+        v_tspread = 0
+        v_tnoise = 0
+        v_tpace = 0
+        v_tpulse = 0.45
+    else
+        # burst: a hard kick of noise, then a new palette
+        v_tk = 0
+        v_tnoise = 1.2
+        v_tpace = 0
+        v_tpulse = 0
+        v_noise = 1.2
+        v_base = v_base + random(20, 60, 0)
+        if v_base >= 99 then
+            v_base = v_base - 99
+        endif
+        v_span = random(22, 45, 0)
+        v_rainbow = 0
+        if random(0, 3, 0) == 0 then
+            v_rainbow = 1
+        endif
+    endif
+}
+
+call set_mood
+
+while true then
+    # ease toward the mood's settings
+    v_ease = 0.012
+    if v_mood == 0 or v_mood == 5 then
+        v_ease = 0.08
+    endif
+    v_k = v_k + (v_tk - v_k) * v_ease
+    v_spread = v_spread + (v_tspread - v_spread) * v_ease
+    v_noise = v_noise + (v_tnoise - v_noise) * v_ease
+    v_pace = v_pace + (v_tpace - v_pace) * v_ease
+    v_pulse = v_pulse + (v_tpulse - v_pulse) * v_ease
+    v_base = v_base + 0.01
+    if v_base >= 99 then
+        v_base = v_base - 99
+    endif
+
+    begin_frame
+        grid_step(sync)
+    end_frame
+
+    v_mf = v_mf + 1
+    if v_mf >= v_mlen[v_mood] then
+        v_mf = 0
+        v_mood = v_mood + 1
+        if v_mood > 5 then
+            v_mood = 0
+        endif
+        call set_mood
+    endif
+    v_frame = v_frame + 1
+endwhile

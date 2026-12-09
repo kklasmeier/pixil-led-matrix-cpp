@@ -1,0 +1,397 @@
+# ============================================================
+# VAPORWAVE DESERT
+# 64x64 drive across wireframe dunes under a pink-orange sky.
+#
+# Slow:  a huge pale moon drifts, far dunes pan, heat haze shimmers
+#        on the horizon, and every so often a glowing outline pyramid
+#        rises out of the distance, hums, then sinks again.
+# Fast:  wireframe dunes roll toward you, and cacti and obelisks loom
+#        up out of the distance and rush past.
+#
+# Layers (back -> front):
+#   0  sky gradient (drawn once)
+#   5  stars
+#  10  moon
+#  15  pyramid
+#  20  far dunes
+#  25  heat haze
+#  30  ground base
+#  40  wireframe dunes
+#  50  roadside objects
+# ============================================================
+
+fps(30)
+
+v_H = 38                  # horizon row
+v_t = 0
+
+# ---------------- Stars (high up only) ----------------
+v_nstars = 16
+create_array(v_stx, v_nstars, numeric)
+create_array(v_sty, v_nstars, numeric)
+create_array(v_stp, v_nstars, numeric)
+for v_i in (0, v_nstars - 1, 1)
+    v_stx[v_i] = random(0, 63, 0)
+    v_sty[v_i] = random(0, 9, 0)
+    v_stp[v_i] = random(0, 6.28, 2)
+endfor v_i
+
+# ---------------- Moon craters ----------------
+v_ncr = 5
+create_array(v_crx, v_ncr, numeric)
+create_array(v_cry, v_ncr, numeric)
+create_array(v_crr, v_ncr, numeric)
+for v_i in (0, v_ncr - 1, 1)
+    v_crx[v_i] = random(-6, 6, 0)
+    v_cry[v_i] = random(-7, 1, 0)
+    v_crr[v_i] = 1
+endfor v_i
+
+# ---------------- Dune mesh ----------------
+v_vp = v_H - 16
+v_F = 63 - v_vp
+v_zn = 1.0
+v_zf = v_F / (v_H + 1 - v_vp)
+v_zr = v_zf - v_zn
+v_R = 7
+v_C = 13
+v_colsp = 12
+create_array(v_mx, v_R * v_C, numeric)
+create_array(v_my, v_R * v_C, numeric)
+create_array(v_rowz, v_R, numeric)
+v_scroll = 0
+v_speed = 0.0045
+
+# ---------------- Pyramid ----------------
+v_pyr_state = 0           # 0 waiting, 1 rising, 2 glowing, 3 sinking
+v_pyr_timer = 150
+v_pyr_h = 0
+v_pyr_x = 20
+
+# ---------------- Roadside object ----------------
+v_obj_on = 0
+v_obj_kind = 0            # 0 cactus, 1 obelisk
+v_obj_xw = 0
+v_obj_z = 0               # depth in the same units as the dune mesh
+v_obj_zfar = 2.8          # spawn a little beyond the far edge of the dunes
+v_obj_side = 1
+v_obj_wait = 60
+
+# ============================================================
+# Procedures
+# ============================================================
+
+def draw_sky {
+    for v_y in (0, v_H - 1, 1)
+        v_f = v_y / v_H
+        # violet -> magenta -> pink -> orange at the horizon
+        v_hue = 78 + v_f * 30
+        if v_hue >= 100 then
+            v_hue = v_hue - 100
+        endif
+        draw_line(0, v_y, 63, v_y, floor(v_hue), 22 + v_f * v_f * 55)
+    endfor v_y
+}
+
+def draw_ground_base {
+    for v_y in (v_H + 1, 63, 1)
+        v_d = (v_y - v_H) / (63 - v_H)
+        draw_line(0, v_y, 63, v_y, 80, 5 + v_d * 10)
+    endfor v_y
+}
+
+def draw_stars {
+    for v_i in (0, v_nstars - 1, 1)
+        v_b = 25 + 20 * sin(v_t * 0.07 + v_stp[v_i])
+        if v_b >= 1 then
+            mplot(v_stx[v_i], v_sty[v_i], white, v_b)
+        endif
+    endfor v_i
+}
+
+def draw_moon {
+    v_mcx = 46 + floor(sin(v_t * 0.002) * 3)
+    v_mcy = 13 + floor(sin(v_t * 0.0031) * 1.5)
+    draw_circle(v_mcx, v_mcy, 11, 92, 30, false)
+    draw_circle(v_mcx, v_mcy, 10, peach, 75, true)
+    for v_i in (0, v_ncr - 1, 1)
+        plot(v_mcx + v_crx[v_i], v_mcy + v_cry[v_i], tan, 50)
+    endfor v_i
+}
+
+def draw_pyramid {
+    if v_pyr_state > 0 then
+        v_h = floor(v_pyr_h)
+        if v_h >= 1 then
+            v_ax = v_pyr_x
+            v_ay = v_H - v_h
+            v_lx = v_ax - floor(v_h * 1.1)
+            v_rx = v_ax + floor(v_h * 1.1)
+            v_mx2 = v_ax + floor(v_h * 0.35)
+            # dark faces
+            for v_y in (v_ay, v_H, 1)
+                v_f = (v_y - v_ay) / max(v_h, 1)
+                draw_line(int(v_ax - (v_ax - v_lx) * v_f), v_y, int(v_ax + (v_mx2 - v_ax) * v_f), v_y, 76, 14)
+                draw_line(int(v_ax + (v_mx2 - v_ax) * v_f) + 1, v_y, int(v_ax + (v_rx - v_ax) * v_f), v_y, 76, 8)
+            endfor v_y
+            # glowing edges, pulsing while it hovers at full height
+            v_gl = 70
+            if v_pyr_state == 2 then
+                v_gl = 70 + 30 * sin(v_t * 0.15)
+            endif
+            draw_line(v_ax, v_ay, v_lx, v_H, 50, v_gl)
+            draw_line(v_ax, v_ay, v_rx, v_H, 50, v_gl)
+            draw_line(v_ax, v_ay, v_mx2, v_H, 88, v_gl)
+            # tron-style bands across the faces
+            for v_k in (1, 3, 1)
+                v_f = v_k / 4
+                v_y = floor(v_ay + v_h * v_f)
+                draw_line(int(v_ax - (v_ax - v_lx) * v_f), v_y, int(v_ax + (v_rx - v_ax) * v_f), v_y, 88, v_gl * 0.45)
+            endfor v_k
+            # apex spark
+            plot(v_ax, v_ay - 1, white, v_gl)
+        endif
+    endif
+}
+
+def draw_far_dunes {
+    v_off = v_t * 0.05
+    for v_x in (0, 63, 1)
+        v_xx = v_x + v_off
+        v_top = v_H - 3 - 2.5 * sin(v_xx * 0.07) - 1.5 * sin(v_xx * 0.17 + 1.2)
+        draw_line(v_x, int(v_top), v_x, v_H, 84, 18)
+        plot(v_x, int(v_top), 92, 45)
+    endfor v_x
+}
+
+# shimmering streaks of light just above the horizon
+def draw_haze {
+    for v_k in (0, 5, 1)
+        v_y = v_H - 1 - (v_k % 3)
+        v_x = random(0, 60, 0)
+        v_len = random(2, 7, 0)
+        v_dx = floor(sin(v_t * 0.3 + v_k * 1.7) * 1.5)
+        draw_line(v_x + v_dx, v_y, v_x + v_dx + v_len, v_y, 6, random(15, 35, 0))
+    endfor v_k
+    # the horizon line itself wobbles in brightness
+    draw_line(0, v_H, 63, v_H, 4, 55 + 20 * sin(v_t * 0.21))
+}
+
+# terrain height at world position (v_qx, v_qz) -> v_qh  (globals)
+def dune_height {
+    v_qh = sin(v_qx * 0.055 + v_qz * 4.0) + 0.55 * sin(v_qx * 0.12 - v_qz * 7.0 + 1.3)
+}
+
+def build_mesh {
+    for v_r in (0, v_R - 1, 1)
+        v_z = fmod(v_r * v_zr / v_R - v_scroll, v_zr)
+        if v_z < 0 then
+            v_z = v_z + v_zr
+        endif
+        v_z = v_z + v_zn
+        v_rowz[v_r] = v_z
+        v_qz = v_z + v_scroll
+        v_k = 1 / v_z
+        v_yb = v_vp + v_F * v_k
+        v_amp = 6.0 * v_k * v_k
+        for v_c in (0, v_C - 1, 1)
+            v_qx = (v_c - (v_C - 1) / 2) * v_colsp
+            call dune_height
+            v_idx = v_r * v_C + v_c
+            v_mx[v_idx] = 32 + v_qx * v_k * 1.3
+            v_my[v_idx] = max(v_yb - v_qh * v_amp, v_H + 1)
+        endfor v_c
+    endfor v_r
+}
+
+def draw_mesh {
+    v_r0 = 0
+    for v_r in (1, v_R - 1, 1)
+        if v_rowz[v_r] > v_rowz[v_r0] then
+            v_r0 = v_r
+        endif
+    endfor v_r
+    v_prev = -1
+    for v_kk in (0, v_R - 1, 1)
+        v_r = (v_r0 - v_kk + v_R) % v_R
+        v_k = 1 / v_rowz[v_r]
+        v_d = (v_vp + v_F * v_k - v_H) / (63 - v_H)
+        v_ri = 14 + v_d * 85
+        v_ci = 6 + v_d * v_d * 55
+        v_base = v_r * v_C
+        for v_c in (0, v_C - 1, 1)
+            v_x1 = v_mx[v_base + v_c]
+            v_y1 = v_my[v_base + v_c]
+            if v_c < v_C - 1 then
+                draw_line(int(v_x1), int(v_y1), int(v_mx[v_base + v_c + 1]), int(v_my[v_base + v_c + 1]), 9, v_ri)
+            endif
+            if v_prev >= 0 then
+                draw_line(int(v_mx[v_prev + v_c]), int(v_my[v_prev + v_c]), int(v_x1), int(v_y1), 86, v_ci)
+            endif
+        endfor v_c
+        v_prev = v_base
+    endfor v_kk
+}
+
+def draw_object {
+    # Ground position uses the dune mesh's own perspective, so the object
+    # rides the sand at exactly the speed the dunes come toward you.
+    # Beyond the far dune row it waits on the horizon, growing.
+    v_oy = max(v_vp + v_F / v_obj_z, v_H)
+    # size grows faster than the ground perspective so it starts tiny
+    v_s = 1 / (v_obj_z * v_obj_z)
+    # sideways: starts at its spot on the horizon, drifts outward as it nears
+    v_p = min(max((1 / v_obj_z - 1 / v_obj_zfar) / (1 - 1 / v_obj_zfar), 0), 1)
+    v_ox = 32 + v_obj_xw * (1 + 1.5 * v_p) + v_obj_side * 6 * v_p
+    v_th = max(1, floor(3 * v_s))
+    if v_obj_kind == 0 then
+        # saguaro cactus: trunk + two arms, dark with a pink rim
+        v_ht = 26 * v_s
+        for v_j in (0, v_th - 1, 1)
+            draw_line(int(v_ox) + v_j, int(v_oy), int(v_ox) + v_j, int(v_oy - v_ht), black, 100)
+        endfor v_j
+        if v_th > 1 then
+            draw_line(int(v_ox) + v_th, int(v_oy), int(v_ox) + v_th, int(v_oy - v_ht), 92, 45)
+        endif
+        # left arm
+        v_ay = v_oy - 11 * v_s
+        v_ax = v_ox - 6 * v_s
+        draw_line(int(v_ox), int(v_ay), int(v_ax), int(v_ay), black, 100)
+        draw_line(int(v_ax), int(v_ay), int(v_ax), int(v_ay - 8 * v_s), black, 100)
+        if v_th > 1 then
+            draw_line(int(v_ox), int(v_ay) - 1, int(v_ax), int(v_ay) - 1, black, 100)
+            draw_line(int(v_ax) + 1, int(v_ay), int(v_ax) + 1, int(v_ay - 8 * v_s), black, 100)
+        endif
+        # right arm
+        v_ay = v_oy - 16 * v_s
+        v_ax = v_ox + v_th + 5 * v_s
+        draw_line(int(v_ox) + v_th, int(v_ay), int(v_ax), int(v_ay), black, 100)
+        draw_line(int(v_ax), int(v_ay), int(v_ax), int(v_ay - 6 * v_s), black, 100)
+        if v_th > 1 then
+            draw_line(int(v_ax) + 1, int(v_ay), int(v_ax) + 1, int(v_ay - 6 * v_s), 92, 40)
+            draw_line(int(v_ox) + v_th, int(v_ay) - 1, int(v_ax), int(v_ay) - 1, black, 100)
+        endif
+    else
+        # obelisk: tapered dark column with neon cyan outline
+        v_ht = 34 * v_s
+        v_bw = max(1, 3 * v_s)
+        v_tw = max(1, 2 * v_s)
+        v_tip = 4 * v_s
+        for v_y in (int(v_oy - v_ht), int(v_oy), 1)
+            v_f = (v_y - (v_oy - v_ht)) / v_ht
+            v_w = v_tw + (v_bw - v_tw) * v_f
+            draw_line(int(v_ox - v_w), v_y, int(v_ox + v_w), v_y, black, 100)
+        endfor v_y
+        draw_line(int(v_ox - v_bw), int(v_oy), int(v_ox - v_tw), int(v_oy - v_ht), 50, 80)
+        draw_line(int(v_ox + v_bw), int(v_oy), int(v_ox + v_tw), int(v_oy - v_ht), 50, 80)
+        draw_line(int(v_ox - v_tw), int(v_oy - v_ht), int(v_ox), int(v_oy - v_ht - v_tip), 50, 80)
+        draw_line(int(v_ox + v_tw), int(v_oy - v_ht), int(v_ox), int(v_oy - v_ht - v_tip), 50, 80)
+        plot(int(v_ox), int(v_oy - v_ht - v_tip), white, 90)
+    endif
+}
+
+# ============================================================
+# First frame: static sky and ground base
+# ============================================================
+begin_frame
+    call draw_sky
+    set_layer(30)
+    call draw_ground_base
+end_frame
+
+# ============================================================
+# Main loop
+# ============================================================
+while true then
+    begin_frame(true)
+
+        set_layer(5)
+        clear_layer(5)
+        call draw_stars
+
+        set_layer(10)
+        clear_layer(10)
+        call draw_moon
+
+        set_layer(15)
+        clear_layer(15)
+        call draw_pyramid
+
+        set_layer(20)
+        clear_layer(20)
+        call draw_far_dunes
+
+        set_layer(25)
+        clear_layer(25)
+        call draw_haze
+
+        set_layer(40)
+        clear_layer(40)
+        call build_mesh
+        call draw_mesh
+
+        set_layer(50)
+        clear_layer(50)
+        if v_obj_on == 1 then
+            call draw_object
+        endif
+
+    end_frame
+
+    # ---------------- advance ----------------
+    v_t = v_t + 1
+    # gentle surges in speed keep the drive from feeling mechanical
+    v_scroll = v_scroll + v_speed * (1 + 0.6 * sin(v_t * 0.004))
+
+    # pyramid cycle
+    v_pyr_timer = v_pyr_timer - 1
+    if v_pyr_state == 0 then
+        if v_pyr_timer <= 0 then
+            v_pyr_state = 1
+            v_pyr_h = 0
+            v_pyr_x = random(10, 54, 0)
+        endif
+    elseif v_pyr_state == 1 then
+        v_pyr_h = v_pyr_h + 0.12
+        if v_pyr_h >= 15 then
+            v_pyr_state = 2
+            v_pyr_timer = random(180, 300, 0)
+        endif
+    elseif v_pyr_state == 2 then
+        if v_pyr_timer <= 0 then
+            v_pyr_state = 3
+        endif
+    else
+        v_pyr_h = v_pyr_h - 0.12
+        if v_pyr_h <= 0 then
+            v_pyr_state = 0
+            v_pyr_timer = random(300, 600, 0)
+        endif
+    endif
+
+    # roadside objects
+    if v_obj_on == 1 then
+        # same speed as the dunes (see v_scroll below)
+        v_obj_z = v_obj_z - v_speed * (1 + 0.6 * sin(v_t * 0.004))
+        if v_obj_z < 0.75 then
+            v_obj_on = 0
+            v_obj_wait = random(20, 120, 0)
+        endif
+    else
+        v_obj_wait = v_obj_wait - 1
+        if v_obj_wait <= 0 then
+            v_obj_on = 1
+            v_obj_kind = random(0, 1, 0)
+            # anywhere along the horizon
+            v_obj_xw = random(-26, 26, 0)
+            v_obj_side = 1
+            if v_obj_xw < 0 then
+                v_obj_side = -1
+            endif
+            if v_obj_xw == 0 then
+                v_obj_xw = 1
+            endif
+            v_obj_z = v_obj_zfar
+        endif
+    endif
+endwhile

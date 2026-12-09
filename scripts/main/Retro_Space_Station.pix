@@ -1,0 +1,360 @@
+# ============================================================
+# RETRO SPACE STATION
+# 64x64 wireframe ring station turning slowly against a nebula.
+#
+# Slow:  the great ring rotates and gently tilts, a banded planet
+#        sits in the corner, the nebula glows behind everything.
+# Fast:  running lights chase around the rim, small ships fly in
+#        along curved approach paths (guide lights blink them home),
+#        dock at the hub, then later blast off again.
+#
+# Layers:
+#   0  nebula + static stars (drawn once)
+#   2  planet (drawn once)
+#   5  twinkling stars
+#  15  ring back half + rear spokes
+#  20  hub + spindle
+#  25  ring front half + front spokes + lights
+#  30  approach guide lights
+#  35  ships + engine trails
+# ============================================================
+
+fps(30)
+
+v_t = 0
+v_cx = 30
+v_cy = 27
+
+# ---------------- Ring ----------------
+v_nseg = 28
+v_Ro = 25                 # outer radius
+v_Ri = 21                 # inner radius
+v_theta = 0               # rotation angle
+create_array(v_rox, v_nseg, numeric)
+create_array(v_roy, v_nseg, numeric)
+create_array(v_rix, v_nseg, numeric)
+create_array(v_riy, v_nseg, numeric)
+create_array(v_rdep, v_nseg, numeric)    # >0 = front half
+v_nlights = 14
+
+# ---------------- Ships ----------------
+v_nsh = 3
+create_array(v_shst, v_nsh, numeric)     # 0 wait, 1 arriving, 2 docked, 3 departing
+create_array(v_shu, v_nsh, numeric)
+create_array(v_shw, v_nsh, numeric)
+create_array(v_sh0x, v_nsh, numeric)     # path start
+create_array(v_sh0y, v_nsh, numeric)
+create_array(v_sh1x, v_nsh, numeric)     # path control point
+create_array(v_sh1y, v_nsh, numeric)
+create_array(v_sh2x, v_nsh, numeric)     # path end
+create_array(v_sh2y, v_nsh, numeric)
+for v_i in (0, v_nsh - 1, 1)
+    v_shw[v_i] = 30 + v_i * 140
+endfor v_i
+
+# ---------------- Twinkling stars ----------------
+v_nstars = 24
+create_array(v_stx, v_nstars, numeric)
+create_array(v_sty, v_nstars, numeric)
+create_array(v_stp, v_nstars, numeric)
+for v_i in (0, v_nstars - 1, 1)
+    v_stx[v_i] = random(0, 63, 0)
+    v_sty[v_i] = random(0, 63, 0)
+    v_stp[v_i] = random(0, 6.28, 2)
+endfor v_i
+
+# ============================================================
+# Procedures
+# ============================================================
+
+def draw_nebula {
+    for v_y in (0, 63, 1)
+        for v_x in (0, 63, 1)
+            v_n = sin(v_x * 0.08 + sin(v_y * 0.05) * 2) * cos(v_y * 0.07 - v_x * 0.03) + 0.5 * sin((v_x + v_y) * 0.12)
+            v_m = sin(v_x * 0.05 - v_y * 0.09 + 1.3)
+            if v_n > 0 then
+                v_hue = 76 + v_m * 6
+                mplot(v_x, v_y, floor(v_hue), 4 + v_n * 30)
+            endif
+        endfor v_x
+    endfor v_y
+    for v_i in (1, 40, 1)
+        mplot(random(0, 63, 0), random(0, 63, 0), white, random(15, 45, 0))
+    endfor v_i
+}
+
+def draw_planet {
+    v_pcx = 58
+    v_pcy = 68
+    v_pr = 21
+    for v_y in (v_pcy - v_pr, 63, 1)
+        v_dy = v_y - v_pcy
+        v_hw = sqrt(max(v_pr * v_pr - v_dy * v_dy, 0))
+        if v_hw >= 1 then
+            # bands of colour
+            v_band = sin(v_y * 0.9) * 0.5 + sin(v_y * 0.37 + 1) * 0.5
+            v_hue = floor(7 + v_band * 4)
+            for v_x in (max(floor(v_pcx - v_hw), 0), min(floor(v_pcx + v_hw), 63), 1)
+                # lit from the upper left, darker toward the right limb
+                v_lx = (v_x - v_pcx) / v_pr
+                v_ly = v_dy / v_pr
+                v_lit = max(0.15, 0.75 - v_lx * 0.6 - v_ly * 0.5)
+                mplot(v_x, v_y, v_hue, min(10 + v_lit * 45, 70))
+            endfor v_x
+            # thin atmosphere rim on the lit edge
+            mplot(floor(v_pcx - v_hw), v_y, 50, 45)
+        endif
+    endfor v_y
+}
+
+def draw_stars {
+    for v_i in (0, v_nstars - 1, 1)
+        v_b = 30 + 28 * sin(v_t * 0.08 + v_stp[v_i])
+        if v_b >= 1 then
+            mplot(v_stx[v_i], v_sty[v_i], white, v_b)
+        endif
+    endfor v_i
+}
+
+def project_ring {
+    v_ty = 0.52 + 0.08 * sin(v_t * 0.0021)
+    for v_k in (0, v_nseg - 1, 1)
+        v_a = v_theta + v_k * tau / v_nseg
+        v_ca = cos(v_a)
+        v_sa = sin(v_a)
+        v_rox[v_k] = v_cx + v_Ro * v_ca
+        v_roy[v_k] = v_cy + v_Ro * v_sa * v_ty
+        v_rix[v_k] = v_cx + v_Ri * v_ca
+        v_riy[v_k] = v_cy + v_Ri * v_sa * v_ty
+        v_rdep[v_k] = v_sa
+    endfor v_k
+}
+
+# draw half of the ring: v_front = 1 front half, 0 back half
+def draw_ring_half {
+    for v_k in (0, v_nseg - 1, 1)
+        v_j = (v_k + 1) % v_nseg
+        v_dm = (v_rdep[v_k] + v_rdep[v_j]) / 2
+        v_isfront = 0
+        if v_dm > 0 then
+            v_isfront = 1
+        endif
+        if v_isfront == v_front then
+            if v_front == 1 then
+                v_ci = 75
+                v_fi = 10
+            else
+                v_ci = 30
+                v_fi = 5
+            endif
+            # dark hull between inner and outer edge
+            draw_line(int(v_rox[v_k]), int(v_roy[v_k]), int(v_rix[v_k]), int(v_riy[v_k]), 72, v_fi)
+            draw_line(int((v_rox[v_k] + v_rox[v_j]) / 2), int((v_roy[v_k] + v_roy[v_j]) / 2), int((v_rix[v_k] + v_rix[v_j]) / 2), int((v_riy[v_k] + v_riy[v_j]) / 2), 72, v_fi)
+            # wireframe edges
+            draw_line(int(v_rox[v_k]), int(v_roy[v_k]), int(v_rox[v_j]), int(v_roy[v_j]), 50, v_ci)
+            draw_line(int(v_rix[v_k]), int(v_riy[v_k]), int(v_rix[v_j]), int(v_riy[v_j]), 58, v_ci * 0.8)
+            if v_k % 4 == 0 then
+                draw_line(int(v_rox[v_k]), int(v_roy[v_k]), int(v_rix[v_k]), int(v_riy[v_k]), 58, v_ci * 0.6)
+            endif
+            # habitat modules on the rim
+            if v_k % 7 == 3 then
+                v_mx = (v_rox[v_k] + v_rox[v_j]) / 2
+                v_my = (v_roy[v_k] + v_roy[v_j]) / 2
+                v_ox = (v_mx - v_cx) / v_Ro * 3
+                v_oy = (v_my - v_cy) / v_Ro * 3
+                draw_line(int(v_rox[v_k]), int(v_roy[v_k]), int(v_rox[v_k] + v_ox), int(v_roy[v_k] + v_oy), 86, v_ci)
+                draw_line(int(v_rox[v_j]), int(v_roy[v_j]), int(v_rox[v_j] + v_ox), int(v_roy[v_j] + v_oy), 86, v_ci)
+                draw_line(int(v_rox[v_k] + v_ox), int(v_roy[v_k] + v_oy), int(v_rox[v_j] + v_ox), int(v_roy[v_j] + v_oy), 86, v_ci)
+                # lit windows
+                plot(int(v_mx + v_ox * 0.5), int(v_my + v_oy * 0.5), gold, v_ci)
+            endif
+        endif
+    endfor v_k
+    # spokes (4), from the inner ring to the hub
+    for v_s in (0, 3, 1)
+        v_k = v_s * 7
+        if v_rdep[v_k] > 0 then
+            v_isfront = 1
+        else
+            v_isfront = 0
+        endif
+        if v_isfront == v_front then
+            v_hx = v_cx + (v_rix[v_k] - v_cx) * 0.2
+            v_hy = v_cy + (v_riy[v_k] - v_cy) * 0.2
+            draw_line(int(v_rix[v_k]), int(v_riy[v_k]), int(v_hx), int(v_hy), 58, 35 + v_front * 30)
+        endif
+    endfor v_s
+    # running lights: a red pulse chases around the outer rim
+    if v_front == 1 then
+        v_chase = floor(v_t / 3) % v_nlights
+        for v_l in (0, v_nlights - 1, 1)
+            v_k = v_l * 2
+            if v_rdep[v_k] > 0 then
+                v_dd = (v_chase - v_l + v_nlights) % v_nlights
+                if v_dd == 0 then
+                    plot(int(v_rox[v_k]), int(v_roy[v_k]) + 1, red, 100)
+                    plot(int(v_rox[v_k]) + 1, int(v_roy[v_k]) + 1, red, 70)
+                elseif v_dd == 1 then
+                    plot(int(v_rox[v_k]), int(v_roy[v_k]) + 1, red, 45)
+                elseif v_l % 2 == 0 then
+                    plot(int(v_rox[v_k]), int(v_roy[v_k]) + 1, green, 25)
+                endif
+            endif
+        endfor v_l
+    endif
+}
+
+def draw_hub {
+    # spindle along the ring's axis, docking port at the top
+    draw_line(v_cx, v_cy - 11, v_cx, v_cy + 6, 58, 55)
+    draw_line(v_cx - 1, v_cy - 8, v_cx - 1, v_cy + 4, 72, 20)
+    draw_line(v_cx + 1, v_cy - 8, v_cx + 1, v_cy + 4, 72, 20)
+    draw_ellipse(v_cx, v_cy, 5, 2, 72, 18, true)
+    draw_ellipse(v_cx, v_cy, 5, 2, 50, 70, false)
+    # docking port beacon
+    v_pulse = 50 + 50 * sin(v_t * 0.2)
+    plot(v_cx, v_cy - 12, white, max(v_pulse, 5))
+    # core glow
+    plot(v_cx, v_cy, 86, 70 + 30 * sin(v_t * 0.07))
+}
+
+# point on ship v_i's path at parameter v_u -> v_bx, v_by
+def path_point {
+    v_u1 = 1 - v_u
+    v_bx = v_u1 * v_u1 * v_sh0x[v_i] + 2 * v_u1 * v_u * v_sh1x[v_i] + v_u * v_u * v_sh2x[v_i]
+    v_by = v_u1 * v_u1 * v_sh0y[v_i] + 2 * v_u1 * v_u * v_sh1y[v_i] + v_u * v_u * v_sh2y[v_i]
+}
+
+# pick a random point just off one screen edge -> v_ex, v_ey
+def edge_point {
+    v_side = random(0, 3, 0)
+    if v_side == 0 then
+        v_ex = -4
+        v_ey = random(0, 50, 0)
+    elseif v_side == 1 then
+        v_ex = 68
+        v_ey = random(0, 40, 0)
+    elseif v_side == 2 then
+        v_ex = random(0, 50, 0)
+        v_ey = -4
+    else
+        v_ex = random(0, 40, 0)
+        v_ey = 68
+    endif
+}
+
+def update_ships {
+    for v_i in (0, v_nsh - 1, 1)
+        v_st = v_shst[v_i]
+        if v_st == 0 then
+            v_shw[v_i] = v_shw[v_i] - 1
+            if v_shw[v_i] <= 0 then
+                # set up an approach from an edge to the docking port
+                call edge_point
+                v_sh0x[v_i] = v_ex
+                v_sh0y[v_i] = v_ey
+                v_sh2x[v_i] = v_cx
+                v_sh2y[v_i] = v_cy - 12
+                v_sh1x[v_i] = (v_ex + v_cx) / 2 + random(-25, 25, 0)
+                v_sh1y[v_i] = min(v_ey, v_cy - 12) - random(4, 16, 0)
+                v_shu[v_i] = 0
+                v_shst[v_i] = 1
+            endif
+        elseif v_st == 1 then
+            # slows down as it nears the port
+            v_shu[v_i] = v_shu[v_i] + 0.002 + 0.008 * (1 - v_shu[v_i])
+            if v_shu[v_i] >= 1 then
+                v_shst[v_i] = 2
+                v_shw[v_i] = random(90, 200, 0)
+            endif
+        elseif v_st == 2 then
+            v_shw[v_i] = v_shw[v_i] - 1
+            if v_shw[v_i] <= 0 then
+                call edge_point
+                v_sh0x[v_i] = v_cx
+                v_sh0y[v_i] = v_cy - 12
+                v_sh2x[v_i] = v_ex
+                v_sh2y[v_i] = v_ey
+                v_sh1x[v_i] = v_cx + random(-10, 10, 0)
+                v_sh1y[v_i] = v_cy - 12 - random(8, 18, 0)
+                v_shu[v_i] = 0
+                v_shst[v_i] = 3
+            endif
+        else
+            # speeds up as it leaves
+            v_shu[v_i] = v_shu[v_i] + 0.002 + 0.02 * v_shu[v_i]
+            if v_shu[v_i] >= 1 then
+                v_shst[v_i] = 0
+                v_shw[v_i] = random(60, 260, 0)
+            endif
+        endif
+
+        v_st = v_shst[v_i]
+        if v_st == 1 or v_st == 3 then
+            v_u = v_shu[v_i]
+            call path_point
+            v_hx = v_bx
+            v_hy = v_by
+            set_layer(35)
+            if v_st == 1 then
+                plot(int(v_hx), int(v_hy), cyan, 70, 500, fade)
+                plot(int(v_hx), int(v_hy), white, 100, 60, fade)
+            else
+                plot(int(v_hx), int(v_hy), orange, 85, 400, fade)
+                plot(int(v_hx), int(v_hy), white, 100, 60, fade)
+            endif
+            # guide lights along the rest of the approach, chasing inward
+            if v_st == 1 then
+                set_layer(30)
+                for v_g in (1, 6, 1)
+                    v_u = v_shu[v_i] + (1 - v_shu[v_i]) * v_g / 7
+                    call path_point
+                    v_gph = floor(v_t / 4) - v_g
+                    if v_gph % 3 == 0 then
+                        plot(int(v_bx), int(v_by), gold, 55, 120, fade)
+                    endif
+                endfor v_g
+            endif
+        endif
+    endfor v_i
+}
+
+# ============================================================
+# Setup: static backdrop
+# ============================================================
+begin_frame
+    call draw_nebula
+    set_layer(2)
+    call draw_planet
+end_frame
+
+# ============================================================
+# Main loop
+# ============================================================
+while true then
+    call project_ring
+    begin_frame(true)
+        set_layer(5)
+        clear_layer(5)
+        call draw_stars
+
+        set_layer(15)
+        clear_layer(15)
+        v_front = 0
+        call draw_ring_half
+
+        set_layer(20)
+        clear_layer(20)
+        call draw_hub
+
+        set_layer(25)
+        clear_layer(25)
+        v_front = 1
+        call draw_ring_half
+
+        call update_ships
+    end_frame
+
+    v_t = v_t + 1
+    v_theta = v_theta + 0.006
+endwhile

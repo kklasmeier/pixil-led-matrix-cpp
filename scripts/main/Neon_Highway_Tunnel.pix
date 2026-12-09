@@ -1,0 +1,394 @@
+# ============================================================
+# NEON HIGHWAY TUNNEL
+# 64x64 night drive through a chain of neon tunnels.
+#
+# Fast:  glowing arches (alternating cyan / magenta) rush past, the
+#        ceiling lights chase along the tunnel, lane dashes stream
+#        under you.
+# Slow:  the tunnel bends gently left and right and rolls over slight
+#        hills now and then; between tunnels you burst
+#        out into short stretches of open night (stars, moon, city glow)
+#        before the next tunnel mouth swallows you again.
+#
+# How the tunnel is drawn: the screen starts as open sky + road. A dark
+# "interior" mask is painted row by row: every tunnel mouth or exit
+# ahead is an arch outline, and each one flips the view between
+# "inside" (dark walls) and "outside" (sky). Arches, road and lights
+# go on top.
+#
+# Layers:
+#   0  sky + ground (redrawn when the hills move the horizon)
+#   5  stars, moon, city glow
+#  10  tunnel interior mask
+#  15  road
+#  20  arches + lights
+# ============================================================
+
+fps(30)
+
+v_t = 0
+v_cx0 = 32                # screen centre
+v_cy0 = 30
+v_f = 30                  # focal length
+v_zmax = 66               # draw distance
+
+# arch shape in world units (camera at 0,0; +y is down)
+v_aw = 14                 # half width
+v_atop = -12              # ceiling
+v_abot = 8                # floor (road level)
+v_abev = 5                # corner bevel
+
+v_asp = 6                 # spacing between arches
+v_cam = 0
+v_speed = 1.0
+
+# ---------------- Hills ----------------
+# like the bends, but up and down: mostly flat, now and then a gentle
+# rise or dip ahead
+v_hill = 0
+v_hill_target = 0
+v_hill_timer = 150
+
+# ---------------- Bends ----------------
+v_curv = 0
+v_curv_target = 0
+v_curv_timer = 90
+
+# ---------------- Tunnel layout: 3 upcoming tunnels ----------------
+create_array(v_ts, 3, numeric)
+create_array(v_te, 3, numeric)
+v_ts[0] = -20
+v_te[0] = 200
+v_ts[1] = 290
+v_te[1] = 470
+v_ts[2] = 560
+v_te[2] = 780
+
+# boundaries (tunnel mouths/exits) visible ahead this frame
+create_array(v_bz, 6, numeric)
+create_array(v_bsc, 6, numeric)
+create_array(v_bcx, 6, numeric)
+create_array(v_bcy, 6, numeric)
+v_nb = 0
+v_inside = 1
+create_array(v_il, 7, numeric)
+create_array(v_ir, 7, numeric)
+create_array(v_ie, 7, numeric)
+
+# ---------------- Stars ----------------
+v_nstars = 30
+create_array(v_stx, v_nstars, numeric)
+create_array(v_sty, v_nstars, numeric)
+create_array(v_stp, v_nstars, numeric)
+for v_i in (0, v_nstars - 1, 1)
+    v_stx[v_i] = random(0, 63, 0)
+    v_sty[v_i] = random(0, 24, 0)
+    v_stp[v_i] = random(0, 6.28, 2)
+endfor v_i
+
+# ============================================================
+# Procedures
+# ============================================================
+
+# The horizon sits where the far end of the road is, so on hills the
+# whole backdrop (sky, stars, moon, city) rises and sinks with it.
+# v_hz is that horizon row; v_hoff is how far it has moved.
+def horizon {
+    v_hoff = v_hill * v_zmax * v_f
+    v_hz = v_cy0 + v_hoff
+}
+
+def draw_backdrop {
+    for v_y in (0, 63, 1)
+        if v_y <= v_hz then
+            v_g = max(v_y / v_hz, 0)
+            draw_line(0, v_y, 63, v_y, floor(70 + v_g * 16), 8 + v_g * v_g * 32)
+        else
+            v_g = (v_y - v_hz) / (63 - v_hz)
+            draw_line(0, v_y, 63, v_y, 74, 4 + v_g * 8)
+        endif
+    endfor v_y
+}
+
+def draw_sky_bits {
+    for v_i in (0, v_nstars - 1, 1)
+        v_b = 30 + 25 * sin(v_t * 0.09 + v_stp[v_i])
+        if v_b >= 1 then
+            v_sy = floor(v_sty[v_i] + v_hoff)
+            if v_sy < v_hz - 1 then
+                mplot(v_stx[v_i], v_sy, white, v_b)
+            endif
+        endif
+    endfor v_i
+    # moon drifts against the bends and rides with the hills
+    v_mx = 46 - v_curv * 1500
+    v_my = floor(9 + v_hoff)
+    draw_circle(v_mx, v_my, 4, peach, 80, true)
+    draw_circle(v_mx + 2, v_my - 1, 4, 72, 14, true)
+    # distant city glow on the horizon
+    for v_x in (0, 63, 2)
+        v_h = 2 + floor(3 * abs(sin(v_x * 0.37 + 1.1)) + 2 * abs(sin(v_x * 0.11)))
+        v_hb = floor(v_hz) + 1
+        draw_line(v_x, v_hb - v_h, v_x, v_hb, 74, 16)
+        if (v_x * 7) % 5 == 0 then
+            plot(v_x, v_hb + 1 - v_h, gold, 45)
+        endif
+    endfor v_x
+}
+
+# projection of world depth v_pz (relative to camera) -> v_psc, v_pcx, v_pcy
+def proj {
+    v_psc = v_f / v_pz
+    v_pcx = v_cx0 + v_curv * v_pz * v_pz * v_psc
+    # hills: the road ahead rises (negative) or drops (positive) with distance
+    v_pcy = v_cy0 + v_hill * v_pz * v_pz * v_psc
+}
+
+# is world z v_qz inside a tunnel? -> v_qin
+def in_tunnel {
+    v_qin = 0
+    for v_k in (0, 2, 1)
+        if v_qz >= v_ts[v_k] and v_qz < v_te[v_k] then
+            v_qin = 1
+        endif
+    endfor v_k
+}
+
+def find_boundaries {
+    v_qz = v_cam
+    call in_tunnel
+    v_inside = v_qin
+    v_nb = 0
+    for v_k in (0, 2, 1)
+        v_z = v_ts[v_k]
+        if v_z > v_cam + 1.2 and v_z < v_cam + v_zmax and v_nb < 6 then
+            v_bz[v_nb] = v_z
+            v_nb = v_nb + 1
+        endif
+        v_z = v_te[v_k]
+        if v_z > v_cam + 1.2 and v_z < v_cam + v_zmax and v_nb < 6 then
+            v_bz[v_nb] = v_z
+            v_nb = v_nb + 1
+        endif
+    endfor v_k
+    for v_k in (0, v_nb - 1, 1)
+        v_pz = v_bz[v_k] - v_cam
+        call proj
+        v_bsc[v_k] = v_psc
+        v_bcx[v_k] = v_pcx
+        v_bcy[v_k] = v_pcy
+    endfor v_k
+}
+
+# dark interior, row by row. Interval 0 is the whole row; interval k
+# is the inside of boundary arch k. The ring between interval k and
+# k+1 is "inside a tunnel" when v_inside flipped k times is 1.
+def draw_mask {
+    for v_y in (0, 63, 1)
+        v_il[0] = 0
+        v_ir[0] = 63
+        v_ie[0] = 0
+        for v_k in (0, v_nb - 1, 1)
+            v_sc = v_bsc[v_k]
+            v_top = v_bcy[v_k] + v_atop * v_sc
+            v_bot = v_bcy[v_k] + v_abot * v_sc
+            v_ie[v_k + 1] = 1
+            if v_y >= v_top and v_y <= v_bot then
+                v_sh = max(0, v_abev * v_sc - (v_y - v_top))
+                v_il[v_k + 1] = max(v_bcx[v_k] - v_aw * v_sc + v_sh, v_il[v_k])
+                v_ir[v_k + 1] = min(v_bcx[v_k] + v_aw * v_sc - v_sh, v_ir[v_k])
+                if v_il[v_k + 1] <= v_ir[v_k + 1] and v_ie[v_k] == 0 then
+                    v_ie[v_k + 1] = 0
+                endif
+            endif
+        endfor v_k
+        v_ie[v_nb + 1] = 1
+        for v_k in (0, v_nb, 1)
+            v_st = (v_inside + v_k) % 2
+            if v_st == 1 and v_ie[v_k] == 0 then
+                if v_ie[v_k + 1] == 1 then
+                    draw_line(int(v_il[v_k]), v_y, int(v_ir[v_k]), v_y, 72, 5)
+                else
+                    if v_il[v_k + 1] - 1 >= v_il[v_k] then
+                        draw_line(int(v_il[v_k]), v_y, int(v_il[v_k + 1]) - 1, v_y, 72, 5)
+                    endif
+                    if v_ir[v_k + 1] + 1 <= v_ir[v_k] then
+                        draw_line(int(v_ir[v_k + 1]) + 1, v_y, int(v_ir[v_k]), v_y, 72, 5)
+                    endif
+                endif
+            endif
+        endfor v_k
+    endfor v_y
+}
+
+def draw_road {
+    v_pz = 1.3
+    call proj
+    v_pl = v_pcx - 10 * v_psc
+    v_pr = v_pcx + 10 * v_psc
+    v_pm = v_pcx
+    v_py = v_pcy + v_abot * v_psc
+    v_wz = v_cam + 1.3
+    for v_s in (1, 24, 1)
+        v_pz = 1.3 + v_s * v_s * 0.11
+        call proj
+        v_nl = v_pcx - 10 * v_psc
+        v_nr = v_pcx + 10 * v_psc
+        v_nm = v_pcx
+        v_ny = v_pcy + v_abot * v_psc
+        v_fd = 1 - v_pz / v_zmax
+        v_ri = 12 + 70 * max(v_fd, 0)
+        draw_line(int(v_pl), int(v_py), int(v_nl), int(v_ny), 86, v_ri)
+        draw_line(int(v_pr), int(v_py), int(v_nr), int(v_ny), 86, v_ri)
+        # centre dashes, fixed to the road so they stream past
+        v_wz2 = v_cam + v_pz
+        if floor(v_wz2 / 3) % 2 == 0 then
+            draw_line(int(v_pm), int(v_py), int(v_nm), int(v_ny), gold, v_ri)
+        endif
+        v_pl = v_nl
+        v_pr = v_nr
+        v_pm = v_nm
+        v_py = v_ny
+    endfor v_s
+}
+
+def draw_arches {
+    v_n0 = floor(v_cam / v_asp) + 1
+    v_n1 = floor((v_cam + v_zmax) / v_asp)
+    v_havep = 0
+    # far to near
+    for v_n in (v_n1, v_n0, -1)
+        v_wz = v_n * v_asp
+        v_qz = v_wz
+        call in_tunnel
+        if v_qin == 1 then
+            v_pz = v_wz - v_cam
+            call proj
+            v_sc = v_psc
+            v_cx = v_pcx
+            v_x1 = v_cx - v_aw * v_sc
+            v_x2 = v_cx + v_aw * v_sc
+            v_yt = v_pcy + v_atop * v_sc
+            v_yb = v_pcy + v_abot * v_sc
+            v_yv = v_yt + v_abev * v_sc
+            v_xb1 = v_x1 + v_abev * v_sc
+            v_xb2 = v_x2 - v_abev * v_sc
+            v_fd = max(1 - v_pz / v_zmax, 0)
+            v_in = 10 + 90 * pow(v_fd, 1.3)
+            v_c = 50
+            if v_n % 2 == 0 then
+                v_c = 86
+            endif
+            # connect to the previous (farther) arch along the walls
+            if v_havep == 1 then
+                draw_line(int(v_x1), int(v_yb), int(v_px1), int(v_pyb), 74, v_in * 0.35)
+                draw_line(int(v_x2), int(v_yb), int(v_px2), int(v_pyb), 74, v_in * 0.35)
+                draw_line(int(v_x1), int(v_yv), int(v_px1), int(v_pyv), 74, v_in * 0.35)
+                draw_line(int(v_x2), int(v_yv), int(v_px2), int(v_pyv), 74, v_in * 0.35)
+            endif
+            # the arch outline
+            draw_line(int(v_x1), int(v_yb), int(v_x1), int(v_yv), v_c, v_in)
+            draw_line(int(v_x1), int(v_yv), int(v_xb1), int(v_yt), v_c, v_in)
+            draw_line(int(v_xb1), int(v_yt), int(v_xb2), int(v_yt), v_c, v_in)
+            draw_line(int(v_xb2), int(v_yt), int(v_x2), int(v_yv), v_c, v_in)
+            draw_line(int(v_x2), int(v_yv), int(v_x2), int(v_yb), v_c, v_in)
+            # ceiling light; a bright pulse chases along the tunnel
+            v_lit = 35
+            if (v_n + floor(v_t / 2)) % 5 == 0 then
+                v_lit = 100
+            endif
+            draw_line(int(v_cx - 2 * v_sc), int(v_yt) + 1, int(v_cx + 2 * v_sc), int(v_yt) + 1, gold, v_lit * (0.3 + 0.7 * v_fd))
+            v_px1 = v_x1
+            v_px2 = v_x2
+            v_pyb = v_yb
+            v_pyv = v_yv
+            v_havep = 1
+        else
+            v_havep = 0
+        endif
+    endfor v_n
+}
+
+def advance_tunnels {
+    if v_cam > v_te[0] + 5 then
+        v_ts[0] = v_ts[1]
+        v_te[0] = v_te[1]
+        v_ts[1] = v_ts[2]
+        v_te[1] = v_te[2]
+        v_ts[2] = v_te[1] + random(50, 110, 0)
+        v_te[2] = v_ts[2] + random(130, 280, 0)
+    endif
+}
+
+# ============================================================
+# Setup
+# ============================================================
+v_hoff = 0
+v_hz = v_cy0
+v_last_hz = -99
+
+# ============================================================
+# Main loop
+# ============================================================
+while true then
+    call find_boundaries
+    call horizon
+    begin_frame(true)
+        # sky only needs redrawing when the horizon has moved a pixel
+        if floor(v_hz) != v_last_hz then
+            set_layer(0)
+            clear_layer(0)
+            call draw_backdrop
+            v_last_hz = floor(v_hz)
+        endif
+
+        set_layer(5)
+        clear_layer(5)
+        call draw_sky_bits
+
+        set_layer(10)
+        clear_layer(10)
+        call draw_mask
+
+        set_layer(15)
+        clear_layer(15)
+        call draw_road
+
+        set_layer(20)
+        clear_layer(20)
+        call draw_arches
+
+    end_frame
+
+    v_cam = v_cam + v_speed * (1 + 0.35 * sin(v_t * 0.006))
+
+    v_t = v_t + 1
+    call advance_tunnels
+
+    # bends
+    v_curv_timer = v_curv_timer - 1
+    if v_curv_timer <= 0 then
+        v_curv_target = random(-6, 6, 0) / 1000
+        if random(0, 3, 0) == 0 then
+            v_curv_target = 0
+        endif
+        v_curv_timer = random(90, 200, 0)
+    endif
+    v_curv = v_curv + (v_curv_target - v_curv) * 0.02
+
+    # hills
+    v_hill_timer = v_hill_timer - 1
+    if v_hill_timer <= 0 then
+        if v_hill_target == 0 and random(0, 2, 0) > 0 then
+            v_hill_target = random(20, 35, 0) / 10000
+            if random(0, 1, 0) == 0 then
+                v_hill_target = 0 - v_hill_target
+            endif
+            v_hill_timer = random(70, 140, 0)
+        else
+            v_hill_target = 0
+            v_hill_timer = random(120, 260, 0)
+        endif
+    endif
+    v_hill = v_hill + (v_hill_target - v_hill) * 0.02
+endwhile

@@ -1,0 +1,673 @@
+# Shatter & Reform — a shape of light that explodes and swirls into the next
+#
+# A few hundred glowing points hold an abstract shape that keeps moving.
+# 22 shapes: rose, Lissajous knot 3:2, breathing flower, spiral galaxy,
+# star, nested rings, beating heart, infinity loop, DNA double helix,
+# spirograph, trefoil knot, astroid, travelling waves, counter-spinning
+# squares, unwinding spiral, atom, rippling ring, sunburst, deltoid,
+# Lissajous 5:4, nested triangles, breathing hexagon. After a
+# calm spell the shape SHATTERS: every point is flung outward, streaking
+# and bouncing off the walls. A vortex gathers the debris into a swirl,
+# then the points are reeled in, and the swirl tightens into the next
+# shape. Calm holds, violent bursts.
+#
+# Each break is one of six, picked at random: BLAST outward, IMPLODE to a
+# point then burst, SWEEP away on a gust (leading edge first), SPIN-OFF
+# (whirls faster until it flings apart), SHARDS (cracks into flying
+# wedges) or COLLAPSE (drops under gravity and bounces).
+# Some holds also shed afterglow sparks: a few twinkling points that drift
+# off the shape and fade.
+#
+# Colour runs along each shape as a gradient that drifts round the wheel.
+# Points leave light trails: short while a shape holds (crisp lines),
+# long during the burst (streaks). The trails live in a grid_program that
+# fades them; Pixil moves the points and stamps their light into it.
+
+fps(25)
+throttle(0)
+
+v_size = 64
+v_n = v_size * v_size
+# positions are continuous on 0..64; pixel = floor(position), so the
+# middle of the panel is 32 and the walls sit at 0 and 64
+v_half = 32
+
+# ---------------------------------------------------------------- trails ----
+create_array(v_g, v_n)       # light 0..1
+create_array(v_hu, v_n)      # hue of the light
+grid_fill(v_g, 0)
+grid_fill(v_hu, 0)
+v_trail = 0.55               # how much light survives each frame
+
+grid_program trails {
+    size v_size
+    cell 1
+    fields v_g, v_hu
+    steps 1
+    boundary clamp
+
+    step v_g {
+        v_g_next = at(v_g) * v_trail
+    }
+
+    step v_hu {
+        v_hu_next = at(v_hu)
+    }
+
+    draw {
+        plot_if at(v_g) > 0.03
+        color at(v_hu)
+        opacity clamp(pow(at(v_g), 0.8) * 100, 1, 100)
+    }
+}
+
+# --------------------------------------------------------------- points ----
+v_pts = 420
+create_array(v_px, v_pts)
+create_array(v_py, v_pts)
+create_array(v_vx, v_pts)
+create_array(v_vy, v_pts)
+create_array(v_tx, v_pts)    # target on the current shape
+create_array(v_ty, v_pts)
+
+# ---------------------------------------------------------------- shapes ----
+v_shape = 0
+v_shapes = 22
+v_t = 0                      # shape animation time
+v_rot = 0
+
+# target point (v_x, v_y) for index fraction v_u on shape v_shape.
+# No parameters on purpose: a procedure with parameters restores every
+# scalar it assigns on return, which would throw the result away.
+def shape_point {
+    v_a = v_u * tau
+    if v_shape == 0 then
+        # rose curve, 5 petals, turning (odd petal count closes over half a turn)
+        v_ha = v_u * pi
+        v_r = 25 * cos(5 * v_ha)
+        v_x = v_r * cos(v_ha + v_rot)
+        v_y = v_r * sin(v_ha + v_rot)
+    elseif v_shape == 1 then
+        # Lissajous knot 3:2, phase sliding
+        v_x = 25 * sin(3 * v_a + v_t * 0.02)
+        v_y = 25 * sin(2 * v_a)
+    elseif v_shape == 2 then
+        # breathing flower
+        v_r = 17 + 8 * sin(6 * v_a + v_t * 0.05) * (0.6 + 0.4 * sin(v_t * 0.03))
+        v_x = v_r * cos(v_a + v_rot * 0.5)
+        v_y = v_r * sin(v_a + v_rot * 0.5)
+    elseif v_shape == 3 then
+        # two-armed spiral galaxy, turning
+        v_arm = 0
+        v_w = v_u * 2
+        if v_w >= 1 then
+            v_arm = pi
+            v_w = v_w - 1
+        endif
+        v_r = 3 + 25 * v_w
+        v_aa = v_w * 4.2 + v_arm + v_rot
+        v_x = v_r * cos(v_aa)
+        v_y = v_r * sin(v_aa)
+    elseif v_shape == 4 then
+        # five-pointed star outline, spinning slowly
+        v_seg = floor(v_u * 10)
+        v_f = v_u * 10 - v_seg
+        v_r1 = 26
+        if v_seg % 2 == 1 then
+            v_r1 = 11
+        endif
+        v_r2 = 11
+        if v_seg % 2 == 1 then
+            v_r2 = 26
+        endif
+        v_a1 = v_seg * tau / 10 + v_rot - pi / 2
+        v_a2 = (v_seg + 1) * tau / 10 + v_rot - pi / 2
+        v_x = (v_r1 * cos(v_a1)) * (1 - v_f) + (v_r2 * cos(v_a2)) * v_f
+        v_y = (v_r1 * sin(v_a1)) * (1 - v_f) + (v_r2 * sin(v_a2)) * v_f
+    elseif v_shape == 5 then
+        # three nested rings, alternating spin
+        v_ring = floor(v_u * 3)
+        v_w = v_u * 3 - v_ring
+        v_r = 9 + v_ring * 8
+        v_dir = 1
+        if v_ring == 1 then
+            v_dir = -1
+        endif
+        v_aa = v_w * tau + v_rot * v_dir * (1 + v_ring * 0.3)
+        v_x = v_r * cos(v_aa)
+        v_y = v_r * sin(v_aa)
+    elseif v_shape == 6 then
+        # beating heart
+        v_beat = 1 + 0.07 * pow(max(0, sin(v_t * 0.12)), 6)
+        v_s3 = sin(v_a)
+        v_x = 1.55 * v_beat * 16 * v_s3 * v_s3 * v_s3
+        v_y = 2 - 1.55 * v_beat * (13 * cos(v_a) - 5 * cos(2 * v_a) - 2 * cos(3 * v_a) - cos(4 * v_a))
+    elseif v_shape == 7 then
+        # infinity loop (lemniscate), turning
+        v_den = 1 + sin(v_a) * sin(v_a)
+        v_lx = 28 * cos(v_a) / v_den
+        v_ly = 28 * sin(v_a) * cos(v_a) / v_den
+        v_x = v_lx * cos(v_rot) - v_ly * sin(v_rot)
+        v_y = v_lx * sin(v_rot) + v_ly * cos(v_rot)
+    elseif v_shape == 8 then
+        # DNA double helix, twisting, with rungs
+        if v_u < 0.8 then
+            v_w = v_u / 0.4
+            v_side = 1
+            if v_w >= 1 then
+                v_w = v_w - 1
+                v_side = -1
+            endif
+            v_y = -28 + 56 * v_w
+            v_x = v_side * 12 * sin(v_y * 0.2 + v_t * 0.05)
+        else
+            v_w = (v_u - 0.8) / 0.2 * 10
+            v_k = floor(v_w)
+            v_f = v_w - v_k
+            v_y = -24.75 + v_k * 5.5
+            v_sw = 12 * sin(v_y * 0.2 + v_t * 0.05)
+            v_x = 0 - v_sw + 2 * v_sw * v_f
+        endif
+    elseif v_shape == 9 then
+        # spirograph (hypotrochoid R=5 r=3 d=5), turning
+        v_tt = v_u * 3 * tau
+        v_lx = 3.7 * (2 * cos(v_tt) + 5 * cos(2 * v_tt / 3))
+        v_ly = 3.7 * (2 * sin(v_tt) - 5 * sin(2 * v_tt / 3))
+        v_x = v_lx * cos(v_rot) - v_ly * sin(v_rot)
+        v_y = v_lx * sin(v_rot) + v_ly * cos(v_rot)
+    elseif v_shape == 10 then
+        # trefoil knot, turning
+        v_lx = 8.6 * (sin(v_a) + 2 * sin(2 * v_a))
+        v_ly = 8.6 * (cos(v_a) - 2 * cos(2 * v_a))
+        v_x = v_lx * cos(v_rot) - v_ly * sin(v_rot)
+        v_y = v_lx * sin(v_rot) + v_ly * cos(v_rot)
+    elseif v_shape == 11 then
+        # astroid, breathing and turning
+        v_br = 25 + 3 * sin(v_t * 0.04)
+        v_c = cos(v_a)
+        v_s = sin(v_a)
+        v_lx = v_br * v_c * v_c * v_c
+        v_ly = v_br * v_s * v_s * v_s
+        v_x = v_lx * cos(v_rot) - v_ly * sin(v_rot)
+        v_y = v_lx * sin(v_rot) + v_ly * cos(v_rot)
+    elseif v_shape == 12 then
+        # three travelling waves
+        v_band = floor(v_u * 3)
+        v_f = v_u * 3 - v_band
+        v_x = -28 + 56 * v_f
+        v_y = (v_band - 1) * 15 + 5 * sin(v_f * tau * 2 + v_t * 0.08 + v_band * 2)
+    elseif v_shape == 13 then
+        # two squares spinning opposite ways
+        v_sides = 4
+        if v_u < 0.6 then
+            v_w = v_u / 0.6
+            v_prad = 27
+            v_pang = v_rot
+        else
+            v_w = (v_u - 0.6) / 0.4
+            v_prad = 14
+            v_pang = 0 - v_rot * 1.6
+        endif
+        call poly_point
+    elseif v_shape == 14 then
+        # single spiral arm, unwinding
+        v_r = 2 + 25 * v_u
+        v_aa = v_u * 3 * tau + v_rot * 2
+        v_x = v_r * cos(v_aa)
+        v_y = v_r * sin(v_aa)
+    elseif v_shape == 15 then
+        # atom: three orbits round a nucleus
+        if v_u < 0.9 then
+            v_e = floor(v_u / 0.3)
+            v_w = v_u / 0.3 - v_e
+            v_oa = v_w * tau + v_t * 0.03 * (v_e + 1)
+            v_lx = 27 * cos(v_oa)
+            v_ly = 9 * sin(v_oa)
+            v_ta = v_e * pi / 3 + v_rot * 0.5
+            v_x = v_lx * cos(v_ta) - v_ly * sin(v_ta)
+            v_y = v_lx * sin(v_ta) + v_ly * cos(v_ta)
+        else
+            v_na = (v_u - 0.9) / 0.1 * tau
+            v_x = 3 * cos(v_na)
+            v_y = 3 * sin(v_na)
+        endif
+    elseif v_shape == 16 then
+        # ring with a ripple running round it
+        v_r = 21 + 4 * sin(8 * v_a - v_t * 0.1)
+        v_x = v_r * cos(v_a)
+        v_y = v_r * sin(v_a)
+    elseif v_shape == 17 then
+        # sunburst rays, turning
+        v_ray = floor(v_u * 12)
+        v_f = v_u * 12 - v_ray
+        v_r = 6 + 22 * v_f
+        v_aa = v_ray * tau / 12 + v_rot * 1.5
+        v_x = v_r * cos(v_aa)
+        v_y = v_r * sin(v_aa)
+    elseif v_shape == 18 then
+        # deltoid (three-cusped curve), turning
+        v_lx = 9 * (2 * cos(v_a) + cos(2 * v_a))
+        v_ly = 9 * (2 * sin(v_a) - sin(2 * v_a))
+        v_x = v_lx * cos(v_rot) - v_ly * sin(v_rot)
+        v_y = v_lx * sin(v_rot) + v_ly * cos(v_rot)
+    elseif v_shape == 19 then
+        # Lissajous 5:4, phase sliding
+        v_x = 25 * sin(5 * v_a + v_t * 0.015)
+        v_y = 25 * sin(4 * v_a)
+    elseif v_shape == 20 then
+        # triangle inside a triangle, counter-turning
+        v_sides = 3
+        if v_u < 0.65 then
+            v_w = v_u / 0.65
+            v_prad = 28
+            v_pang = v_rot - pi / 2
+        else
+            v_w = (v_u - 0.65) / 0.35
+            v_prad = 13
+            v_pang = pi / 2 - v_rot * 1.4
+        endif
+        call poly_point
+    else
+        # hexagon, breathing and turning
+        v_sides = 6
+        v_w = v_u
+        v_prad = 25 + 2.5 * sin(v_t * 0.05)
+        v_pang = v_rot
+        call poly_point
+    endif
+}
+
+# point at fraction v_w round a regular polygon (v_sides, radius v_prad,
+# turned by v_pang); sets v_x, v_y
+def poly_point {
+    v_seg = floor(v_w * v_sides)
+    v_f = v_w * v_sides - v_seg
+    v_a1 = v_seg * tau / v_sides + v_pang
+    v_a2 = (v_seg + 1) * tau / v_sides + v_pang
+    v_x = v_prad * (cos(v_a1) * (1 - v_f) + cos(v_a2) * v_f)
+    v_y = v_prad * (sin(v_a1) * (1 - v_f) + sin(v_a2) * v_f)
+}
+
+# shuffled deck: every shape shows once, in random order, before any repeats
+create_array(v_deck, v_shapes)
+v_deck_pos = v_shapes
+
+def next_shape {
+    if v_deck_pos >= v_shapes then
+        for v_k in (0, v_shapes - 1, 1)
+            v_deck[v_k] = v_k
+        endfor v_k
+        for v_k in (v_shapes - 1, 1, -1)
+            v_j = random(0, v_k, 0)
+            v_tmp = v_deck[v_k]
+            v_deck[v_k] = v_deck[v_j]
+            v_deck[v_j] = v_tmp
+        endfor v_k
+        # don't start the new deck with the shape just shown
+        if v_deck[0] == v_shape then
+            v_tmp = v_deck[0]
+            v_deck[0] = v_deck[v_shapes - 1]
+            v_deck[v_shapes - 1] = v_tmp
+        endif
+        v_deck_pos = 0
+    endif
+    v_shape = v_deck[v_deck_pos]
+    v_deck_pos = v_deck_pos + 1
+}
+
+def compute_targets {
+    for v_i in (0, v_pts - 1, 1)
+        v_u = v_i / v_pts
+        call shape_point
+        v_tx[v_i] = v_half + v_x
+        v_ty[v_i] = v_half + v_y
+    endfor v_i
+}
+
+# --------------------------------------------------------------- colour ----
+v_hue = random(0, 98, 0)
+v_span = 40
+
+# ---------------------------------------------------------------- phases ----
+#   0 HOLD     springs hold the moving shape (calm)
+#   1 SHATTER  outward blast, bounce off the walls (fast)
+#   2 SWIRL    a vortex gathers the debris
+#   3 REFORM   springs reel the points into the next shape
+v_phase = 0
+v_pf = 0
+v_hold_len = random(220, 320, 0)
+v_spring = 0.08
+v_dampv = 0.80
+v_vortex = 0
+v_frame = 0
+
+# start already in shape (first card of the deck)
+call next_shape
+call compute_targets
+for v_i in (0, v_pts - 1, 1)
+    v_px[v_i] = v_tx[v_i]
+    v_py[v_i] = v_ty[v_i]
+    v_vx[v_i] = 0
+    v_vy[v_i] = 0
+endfor v_i
+
+def blast {
+    v_bx = v_half + random(-6, 6, 1)
+    v_by = v_half + random(-6, 6, 1)
+    v_spin = random(-0.6, 0.6, 2)
+    for v_i in (0, v_pts - 1, 1)
+        v_dx = v_px[v_i] - v_bx
+        v_dy = v_py[v_i] - v_by
+        v_d = sqrt(v_dx * v_dx + v_dy * v_dy) + 0.5
+        v_kick = random(1.2, 3.2, 2)
+        v_vx[v_i] = v_vx[v_i] + v_dx / v_d * v_kick - v_dy / v_d * v_spin
+        v_vy[v_i] = v_vy[v_i] + v_dy / v_d * v_kick + v_dx / v_d * v_spin
+    endfor v_i
+}
+
+# ------------------------------------------------------- ways to break ----
+#   0 BLAST     outward explosion from near the middle
+#   1 IMPLODE   everything collapses to a point, then bursts
+#   2 SWEEP     torn away by wind, leading edge first
+#   3 SPIN-OFF  the shape whirls faster and faster, then flings apart
+#   4 SHARDS    cracks into wedges that fly apart in chunks
+#   5 COLLAPSE  points drop under gravity, staggered, and bounce
+v_styles = 6
+v_style = 0
+v_slen = 32                  # frames the break lasts
+create_array(v_rel, v_pts)   # per-point release frame (sweep, collapse)
+create_array(v_shvx, 8)      # shard velocities
+create_array(v_shvy, 8)
+v_wx = 1
+v_wy = 0
+v_sdir = 1
+
+def start_break {
+    v_style = random(0, v_styles - 1, 0)
+    if v_style == 0 then
+        v_slen = 32
+        call blast
+    elseif v_style == 1 then
+        v_slen = 46
+    elseif v_style == 2 then
+        v_slen = 52
+        v_wa = random(0, 6.28, 2)
+        v_wx = cos(v_wa)
+        v_wy = sin(v_wa)
+        for v_i in (0, v_pts - 1, 1)
+            v_proj = (v_px[v_i] - v_half) * v_wx + (v_py[v_i] - v_half) * v_wy
+            v_rel[v_i] = int((30 - v_proj) / 60 * 26)
+        endfor v_i
+    elseif v_style == 3 then
+        v_slen = 42
+        v_sdir = 1
+        if random(0, 1, 0) == 1 then
+            v_sdir = -1
+        endif
+    elseif v_style == 4 then
+        v_slen = 36
+        v_ns = random(5, 8, 0)
+        v_off = random(0, 6.28, 2)
+        for v_k in (0, v_ns - 1, 1)
+            v_mid = v_off + (v_k + 0.5) * tau / v_ns + random(-0.3, 0.3, 2)
+            v_spd = random(1.1, 2.3, 2)
+            v_shvx[v_k] = cos(v_mid) * v_spd
+            v_shvy[v_k] = sin(v_mid) * v_spd
+        endfor v_k
+        for v_i in (0, v_pts - 1, 1)
+            v_ang = atan2(v_py[v_i] - v_half, v_px[v_i] - v_half) - v_off
+            v_ang = v_ang - tau * floor(v_ang / tau)
+            v_k = min(v_ns - 1, floor(v_ang / tau * v_ns))
+            v_vx[v_i] = v_shvx[v_k] + random(-0.12, 0.12, 2)
+            v_vy[v_i] = v_shvy[v_k] + random(-0.12, 0.12, 2)
+        endfor v_i
+    else
+        v_slen = 58
+        for v_i in (0, v_pts - 1, 1)
+            v_rel[v_i] = random(0, 16, 0)
+        endfor v_i
+    endif
+}
+
+# burst outward from the exact middle (end of an implosion)
+def burst_center {
+    for v_i in (0, v_pts - 1, 1)
+        v_dx = v_px[v_i] - v_half + random(-0.5, 0.5, 2)
+        v_dy = v_py[v_i] - v_half + random(-0.5, 0.5, 2)
+        v_d = sqrt(v_dx * v_dx + v_dy * v_dy) + 0.3
+        v_kick = random(1.8, 3.8, 2)
+        v_vx[v_i] = v_dx / v_d * v_kick
+        v_vy[v_i] = v_dy / v_d * v_kick
+    endfor v_i
+}
+
+# ------------------------------------------------------ afterglow sparks ----
+# Some holds shed a few twinkling sparks that drift outward and fade.
+# They come from their own small pool, so the shape stays whole.
+v_sparks = 40
+create_array(v_kx, v_sparks)
+create_array(v_ky, v_sparks)
+create_array(v_kvx, v_sparks)
+create_array(v_kvy, v_sparks)
+create_array(v_kl, v_sparks)     # life left (frames); 0 = free
+create_array(v_km, v_sparks)     # starting life
+create_array(v_kh, v_sparks)     # hue
+v_spark_rate = 0             # chance per frame of a new spark (this hold)
+
+def emit_spark {
+    v_free = -1
+    for v_k in (0, v_sparks - 1, 1)
+        if v_kl[v_k] <= 0 then
+            v_free = v_k
+        endif
+    endfor v_k
+    if v_free >= 0 then
+        v_i = random(0, v_pts - 1, 0)
+        v_dx = v_px[v_i] - v_half
+        v_dy = v_py[v_i] - v_half
+        v_d = sqrt(v_dx * v_dx + v_dy * v_dy) + 1
+        v_kx[v_free] = v_px[v_i]
+        v_ky[v_free] = v_py[v_i]
+        v_kvx[v_free] = v_dx / v_d * random(0.05, 0.22, 2) + random(-0.08, 0.08, 2)
+        v_kvy[v_free] = v_dy / v_d * random(0.05, 0.22, 2) + random(-0.08, 0.08, 2)
+        v_km[v_free] = random(45, 110, 0)
+        v_kl[v_free] = v_km[v_free]
+        v_h = v_hue + v_span * v_i / v_pts + 4
+        if v_h >= 99 then
+            v_h = v_h - 99
+        endif
+        v_kh[v_free] = int(v_h)
+    endif
+}
+
+def update_sparks {
+    for v_k in (0, v_sparks - 1, 1)
+        if v_kl[v_k] > 0 then
+            v_kvx[v_k] = v_kvx[v_k] * 0.985 + random(-0.015, 0.015, 3)
+            v_kvy[v_k] = v_kvy[v_k] * 0.985 + random(-0.015, 0.015, 3)
+            v_kx[v_k] = v_kx[v_k] + v_kvx[v_k]
+            v_ky[v_k] = v_ky[v_k] + v_kvy[v_k]
+            v_kl[v_k] = v_kl[v_k] - 1
+            if v_kx[v_k] < 0 or v_kx[v_k] >= 64 or v_ky[v_k] < 0 or v_ky[v_k] >= 64 then
+                v_kl[v_k] = 0
+            else
+                # fade over its life, with a twinkle
+                v_b = v_kl[v_k] / v_km[v_k] * (0.45 + 0.55 * abs(sin(v_kl[v_k] * 0.37 + v_k)))
+                v_c = int(v_ky[v_k]) * v_size + int(v_kx[v_k])
+                if v_b > v_g[v_c] then
+                    v_g[v_c] = v_b
+                    v_hu[v_c] = v_kh[v_k]
+                endif
+            endif
+        endif
+    endfor v_k
+}
+
+def choose_sparkle {
+    v_spark_rate = 0
+    if random(0, 1, 2) < 0.6 then
+        v_spark_rate = random(0.08, 0.5, 2)
+    endif
+}
+
+call choose_sparkle
+
+while true then
+    # phase control
+    if v_phase == 0 then
+        v_spring = 0.08
+        v_dampv = 0.80
+        v_vortex = 0
+        v_trail = 0.55
+        if v_spark_rate > 0 and v_pf > 20 and random(0, 1, 3) < v_spark_rate then
+            call emit_spark
+        endif
+        if v_pf >= v_hold_len then
+            v_phase = 1
+            v_pf = 0
+            call start_break
+        endif
+    elseif v_phase == 1 then
+        v_spring = 0
+        v_dampv = 0.975
+        v_trail = 0.82
+        if v_style == 1 then
+            if v_pf < 14 then
+                v_dampv = 0.82
+                v_trail = 0.7
+            endif
+            if v_pf == 14 then
+                call burst_center
+            endif
+        elseif v_style == 3 then
+            v_dampv = 0.988
+        elseif v_style == 5 then
+            v_dampv = 0.992
+        endif
+        if v_pf >= v_slen then
+            v_phase = 2
+            v_pf = 0
+        endif
+    elseif v_phase == 2 then
+        v_spring = 0
+        v_dampv = 0.96
+        v_vortex = min(1, v_pf / 30)
+        v_trail = 0.8
+        if v_pf >= 80 then
+            v_phase = 3
+            v_pf = 0
+            call next_shape
+            v_hue = v_hue + random(15, 45, 0)
+            if v_hue >= 99 then
+                v_hue = v_hue - 99
+            endif
+            v_span = random(25, 60, 0)
+        endif
+    else
+        # reel in: springs grow, vortex fades, damping firms up
+        v_e = min(1, v_pf / 75)
+        v_spring = 0.004 + 0.076 * v_e * v_e
+        v_dampv = 0.95 - 0.15 * v_e
+        v_vortex = 1 - v_e
+        v_trail = 0.8 - 0.25 * v_e
+        if v_pf >= 90 then
+            v_phase = 0
+            v_pf = 0
+            v_hold_len = random(220, 320, 0)
+            call choose_sparkle
+        endif
+    endif
+
+    # the shape keeps moving
+    v_t = v_t + 1
+    v_rot = v_rot + 0.008
+    call compute_targets
+    v_hue = v_hue + 0.02
+    if v_hue >= 99 then
+        v_hue = v_hue - 99
+    endif
+
+    # move the points and stamp their light
+    for v_i in (0, v_pts - 1, 1)
+        v_ax = (v_tx[v_i] - v_px[v_i]) * v_spring
+        v_ay = (v_ty[v_i] - v_py[v_i]) * v_spring
+        if v_phase == 1 then
+            if v_style == 1 and v_pf < 14 then
+                # implode: pulled hard into the middle
+                v_ax = (v_half - v_px[v_i]) * 0.06
+                v_ay = (v_half - v_py[v_i]) * 0.06
+            elseif v_style == 2 then
+                # sweep: each point lets go as the wind front reaches it
+                if v_pf == v_rel[v_i] then
+                    v_gust = random(1.4, 2.8, 2)
+                    v_side = random(-0.5, 0.5, 2)
+                    v_vx[v_i] = v_wx * v_gust - v_wy * v_side
+                    v_vy[v_i] = v_wy * v_gust + v_wx * v_side
+                endif
+            elseif v_style == 3 then
+                # spin-off: whirl harder and harder, a little outward
+                if v_pf < 26 then
+                    v_dx = v_px[v_i] - v_half
+                    v_dy = v_py[v_i] - v_half
+                    v_d = sqrt(v_dx * v_dx + v_dy * v_dy) + 1
+                    v_ax = (0 - v_dy / v_d * v_sdir) * 0.16 + v_dx / v_d * 0.015
+                    v_ay = (v_dx / v_d * v_sdir) * 0.16 + v_dy / v_d * 0.015
+                endif
+            elseif v_style == 5 then
+                # collapse: fall once released, bounce on the floor
+                if v_pf >= v_rel[v_i] then
+                    v_ay = 0.12
+                endif
+            endif
+        endif
+        if v_vortex > 0 then
+            v_dx = v_px[v_i] - v_half
+            v_dy = v_py[v_i] - v_half
+            v_d = sqrt(v_dx * v_dx + v_dy * v_dy) + 1
+            # swirl round the middle, with enough inward pull that the
+            # debris gathers into a disc instead of piling on the walls
+            v_in = 0.05 + 0.006 * v_d
+            v_ax = v_ax + (0 - v_dy / v_d * 0.2 - v_dx / v_d * v_in) * v_vortex
+            v_ay = v_ay + (v_dx / v_d * 0.2 - v_dy / v_d * v_in) * v_vortex
+        endif
+        v_vx[v_i] = (v_vx[v_i] + v_ax) * v_dampv
+        v_vy[v_i] = (v_vy[v_i] + v_ay) * v_dampv
+        v_x = v_px[v_i] + v_vx[v_i]
+        v_y = v_py[v_i] + v_vy[v_i]
+        # bounce off the walls (0 and 64, so rows/columns 0..63 all get used)
+        if v_x < 0 then
+            v_x = 0 - v_x
+            v_vx[v_i] = 0 - v_vx[v_i] * 0.6
+        elseif v_x >= 64 then
+            v_x = 127.98 - v_x
+            v_vx[v_i] = 0 - v_vx[v_i] * 0.6
+        endif
+        if v_y < 0 then
+            v_y = 0 - v_y
+            v_vy[v_i] = 0 - v_vy[v_i] * 0.6
+        elseif v_y >= 64 then
+            v_y = 127.98 - v_y
+            v_vy[v_i] = 0 - v_vy[v_i] * 0.6
+        endif
+        v_px[v_i] = v_x
+        v_py[v_i] = v_y
+        v_k = int(v_y) * v_size + int(v_x)
+        if v_k >= 0 and v_k < v_n then
+            v_g[v_k] = 1
+            v_h = v_hue + v_span * v_i / v_pts
+            if v_h >= 99 then
+                v_h = v_h - 99
+            endif
+            v_hu[v_k] = int(v_h)
+        endif
+    endfor v_i
+
+    call update_sparks
+
+    begin_frame
+        grid_step(trails)
+    end_frame
+
+    v_pf = v_pf + 1
+    v_frame = v_frame + 1
+endwhile

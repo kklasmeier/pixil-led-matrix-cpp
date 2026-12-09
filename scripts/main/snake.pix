@@ -41,11 +41,11 @@ def set_colors {
     elseif v_mode == 2 then
         v_snake_color = "green"  # Mode 2: Green snake
         v_head_color = "red"
-        v_border_color = "dark_green"
+        v_border_color = "forest_green"
     else
         v_snake_color = "purple" # Mode 3: Purple snake
         v_head_color = "red"
-        v_border_color = "dark_purple"
+        v_border_color = "indigo"
     endif
 }
 

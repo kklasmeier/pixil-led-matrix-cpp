@@ -387,7 +387,7 @@ Burnout should continue to work with the existing cell / pixel engine without a 
 
 Do **not** use `--dry-run` for visual parity (it never runs the consumer).
 
-Today `--fingerprint` only hashes the drawing buffer (no sprites/backgrounds). Layers need a **composited** per-present hash (headless), then baseline ~248 `scripts/main` scripts with `--max-frames` / `--seed`, including preserve, background, and burnout scripts. Confirm no fps regression on layer-0-only shows.
+Today `--fingerprint` only hashes the drawing buffer (no sprites/backgrounds). Layers need a **composited** per-present hash (headless), then baseline ~248 `scripts/main` scripts with `--max-frames` / `--seed 1`, including preserve, background, and burnout scripts. Confirm no fps regression on layer-0-only shows.
 
 ---
 

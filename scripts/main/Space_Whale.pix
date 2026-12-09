@@ -1,0 +1,323 @@
+# ============================================================
+# SPACE WHALE
+# 64x64 wireframe whale gliding through a starfield.
+#
+# Slow:  the whale swims with long body waves and slow tail beats,
+#        rising and falling gently; a glow pulse runs down its body;
+#        the nebula hangs behind.
+# Fast:  three layers of stars stream past (parallax), small glowing
+#        fish dart alongside, and every so often the whale calls:
+#        rings ripple out from its head through the stars.
+#
+# The body is a spine of points; each point has a thickness. The
+# whale faces left. Body waves grow toward the tail.
+#
+# Layers:
+#   0  nebula (drawn once)
+#   5  stars
+#  10  call hoops: back half + glow (behind the whale)
+#  20  whale body fill
+#  25  whale wireframe
+#  27  call hoops: front half (in front of the whale)
+#  28  fish trails (burnout, never cleared)
+#  30  fish
+# ============================================================
+
+fps(30)
+
+v_t = 0
+
+# ---------------- Whale spine ----------------
+v_ns = 16
+v_len = 44
+create_array(v_thk, v_ns, numeric)     # half thickness at each spine point
+create_array(v_spx, v_ns, numeric)
+create_array(v_spy, v_ns, numeric)
+create_array(v_tpy, v_ns, numeric)     # top outline
+create_array(v_bpy, v_ns, numeric)     # bottom outline
+for v_i in (0, v_ns - 1, 1)
+    v_u = v_i / (v_ns - 1)
+    # rounded head, thickest a fifth of the way back, long gentle taper
+    v_thk[v_i] = 1 + 6.8 * (1 - pow(v_u, 1.7)) * min(1, 0.55 + v_u * 2.2)
+endfor v_i
+
+# ---------------- Stars: 3 depths ----------------
+v_nst = 54
+create_array(v_stx, v_nst, numeric)
+create_array(v_sty, v_nst, numeric)
+create_array(v_std, v_nst, numeric)
+for v_i in (0, v_nst - 1, 1)
+    v_stx[v_i] = random(0, 63, 0)
+    v_sty[v_i] = random(0, 63, 0)
+    v_std[v_i] = v_i % 3
+endfor v_i
+
+# ---------------- Fish ----------------
+v_nf = 8
+create_array(v_fph, v_nf, numeric)
+create_array(v_fox, v_nf, numeric)
+create_array(v_foy, v_nf, numeric)
+create_array(v_fsp, v_nf, numeric)
+create_array(v_fc, v_nf, numeric)
+for v_i in (0, v_nf - 1, 1)
+    v_fph[v_i] = random(0, 6.28, 2)
+    v_fox[v_i] = random(-26, 26, 0)
+    v_foy[v_i] = random(-16, 16, 0)
+    v_fsp[v_i] = random(0.03, 0.07, 3)
+    v_fc[v_i] = 16
+    if v_i % 3 == 1 then
+        v_fc[v_i] = 90
+    elseif v_i % 3 == 2 then
+        v_fc[v_i] = 50
+    endif
+endfor v_i
+
+# ---------------- Calls ----------------
+v_call_wait = 150
+v_call_n = 0
+v_call_gap = 0
+# rings travel outward as flattened ellipses (a ripple in a plane seen at
+# an angle), so they read as 3D rather than flat circles
+v_nring = 8
+create_array(v_rgx, v_nring, numeric)
+create_array(v_rgy, v_nring, numeric)
+create_array(v_rgr, v_nring, numeric)
+create_array(v_rgl, v_nring, numeric)
+v_rnext = 0
+
+# ============================================================
+# Procedures
+# ============================================================
+
+def draw_nebula {
+    for v_y in (0, 63, 1)
+        for v_x in (0, 63, 1)
+            v_n = sin(v_x * 0.07 + sin(v_y * 0.06) * 2.2) * cos(v_y * 0.08 - v_x * 0.025) + 0.6 * sin((v_x - v_y) * 0.09 + 1)
+            if v_n > 0.15 then
+                v_m = sin(v_x * 0.04 + v_y * 0.05)
+                mplot(v_x, v_y, floor(70 + v_m * 10), 3 + (v_n - 0.15) * 22)
+            endif
+        endfor v_x
+    endfor v_y
+}
+
+def draw_stars {
+    for v_i in (0, v_nst - 1, 1)
+        v_d = v_std[v_i]
+        v_stx[v_i] = v_stx[v_i] + 0.08 + v_d * 0.18
+        if v_stx[v_i] > 64 then
+            v_stx[v_i] = v_stx[v_i] - 65
+            v_sty[v_i] = random(0, 63, 0)
+        endif
+        mplot(int(v_stx[v_i]), int(v_sty[v_i]), white, 20 + v_d * 30)
+        if v_d == 2 then
+            mplot(int(v_stx[v_i]) - 1, int(v_sty[v_i]), white, 15)
+        endif
+    endfor v_i
+}
+
+def build_whale {
+    # slow swing: drifts right until the tail slips off screen, then back
+    v_hx = 18 + 14 * sin(v_t * 0.0035)
+    v_hy = 30 + 5 * sin(v_t * 0.007)
+    v_pitch = 0.08 * cos(v_t * 0.007)
+    for v_i in (0, v_ns - 1, 1)
+        v_u = v_i / (v_ns - 1)
+        v_x = v_hx + v_u * v_len
+        # body wave grows toward the tail
+        v_wave = 3.2 * pow(v_u, 1.8) * sin(v_t * 0.06 - v_u * 3.2)
+        v_y = v_hy + v_pitch * v_u * v_len + v_wave
+        v_spx[v_i] = v_x
+        v_spy[v_i] = v_y
+        v_tpy[v_i] = v_y - v_thk[v_i]
+        v_bpy[v_i] = v_y + v_thk[v_i] * 0.85
+    endfor v_i
+}
+
+def draw_body_fill {
+    for v_i in (0, v_ns - 2, 1)
+        v_xa = v_spx[v_i]
+        v_xb = v_spx[v_i + 1]
+        for v_x in (ceil(v_xa), floor(v_xb), 1)
+            if v_x >= 0 and v_x <= 63 then
+                v_u = (v_x - v_xa) / (v_xb - v_xa)
+                v_t1 = v_tpy[v_i] + (v_tpy[v_i + 1] - v_tpy[v_i]) * v_u
+                v_b1 = v_bpy[v_i] + (v_bpy[v_i + 1] - v_bpy[v_i]) * v_u
+                draw_line(v_x, int(v_t1) + 1, v_x, int(v_b1) - 1, 68, 8)
+            endif
+        endfor v_x
+    endfor v_i
+}
+
+def draw_whale_wire {
+    # a glow pulse travels from head to tail
+    v_pulse = fmod(v_t * 0.25, v_ns + 10)
+    for v_i in (0, v_ns - 2, 1)
+        v_g = max(0, 1 - abs(v_i - v_pulse) / 2.5)
+        v_oc = 50
+        v_oi = 70 + v_g * 30
+        draw_line(int(v_spx[v_i]), int(v_tpy[v_i]), int(v_spx[v_i + 1]), int(v_tpy[v_i + 1]), v_oc, v_oi)
+        draw_line(int(v_spx[v_i]), int(v_bpy[v_i]), int(v_spx[v_i + 1]), int(v_bpy[v_i + 1]), v_oc, v_oi * 0.8)
+        # ribs
+        if v_i % 2 == 0 and v_i > 0 then
+            draw_line(int(v_spx[v_i]), int(v_tpy[v_i]), int(v_spx[v_i]), int(v_bpy[v_i]), 62, 25 + v_g * 60)
+        endif
+        # mid-flank line
+        v_ma = v_spy[v_i] - v_thk[v_i] * 0.25
+        v_mb = v_spy[v_i + 1] - v_thk[v_i + 1] * 0.25
+        draw_line(int(v_spx[v_i]), int(v_ma), int(v_spx[v_i + 1]), int(v_mb), 64, 22 + v_g * 40)
+        # throat pleats on the front half of the belly
+        if v_i >= 1 and v_i <= 6 then
+            v_pa = v_spy[v_i] + v_thk[v_i] * 0.55
+            v_pb = v_spy[v_i + 1] + v_thk[v_i + 1] * 0.55
+            draw_line(int(v_spx[v_i]), int(v_pa), int(v_spx[v_i + 1]), int(v_pb), 82, 35)
+        endif
+    endfor v_i
+    # rounded snout
+    v_nx = v_spx[0] - 3
+    draw_line(int(v_spx[0]), int(v_tpy[0]), int(v_nx) + 1, int(v_spy[0]) - 2, 50, 80)
+    draw_line(int(v_nx) + 1, int(v_spy[0]) - 2, int(v_nx), int(v_spy[0]), 50, 80)
+    draw_line(int(v_nx), int(v_spy[0]), int(v_nx) + 1, int(v_spy[0]) + 2, 50, 80)
+    draw_line(int(v_nx) + 1, int(v_spy[0]) + 2, int(v_spx[0]), int(v_bpy[0]), 50, 80)
+    for v_yy in (int(v_spy[0]) - 1, int(v_spy[0]) + 1, 1)
+        draw_line(int(v_nx) + 1, v_yy, int(v_spx[0]), v_yy, 68, 8)
+    endfor v_yy
+    # mouth line and eye
+    draw_line(int(v_spx[0]), int(v_spy[0]) + 1, int(v_spx[4]), int(v_spy[4]) + 2, 82, 55)
+    plot(int(v_spx[3]), int(v_spy[3]) - 1, white, 90)
+    # pectoral fin, flapping slowly
+    v_fa = 0.6 + 0.35 * sin(v_t * 0.05)
+    v_fx = v_spx[5]
+    v_fy = v_bpy[5]
+    draw_line(int(v_fx), int(v_fy), int(v_fx + 6 * cos(v_fa)), int(v_fy + 6 * sin(v_fa)), 50, 70)
+    draw_line(int(v_fx + 6 * cos(v_fa)), int(v_fy + 6 * sin(v_fa)), int(v_spx[7]), int(v_bpy[7]), 50, 45)
+    # tail flukes beat up and down
+    v_e = v_ns - 1
+    v_tx = v_spx[v_e]
+    v_ty = v_spy[v_e]
+    v_beat = 4 * sin(v_t * 0.06 - 3.4)
+    draw_line(int(v_tx), int(v_ty), int(v_tx + 6), int(v_ty - 5 + v_beat), 50, 85)
+    draw_line(int(v_tx), int(v_ty), int(v_tx + 6), int(v_ty + 5 + v_beat), 50, 85)
+    draw_line(int(v_tx + 6), int(v_ty - 5 + v_beat), int(v_tx + 4), int(v_ty + v_beat * 0.5), 50, 60)
+    draw_line(int(v_tx + 6), int(v_ty + 5 + v_beat), int(v_tx + 4), int(v_ty + v_beat * 0.5), 50, 60)
+}
+
+def draw_fish {
+    for v_i in (0, v_nf - 1, 1)
+        v_fph[v_i] = v_fph[v_i] + v_fsp[v_i]
+        v_cx = v_spx[7] + v_fox[v_i] + 9 * sin(v_fph[v_i])
+        v_cy = v_spy[7] + v_foy[v_i] + 5 * sin(v_fph[v_i] * 1.7 + v_i)
+        # keep them off the body
+        if abs(v_cy - v_spy[7]) < 9 then
+            if v_cy < v_spy[7] then
+                v_cy = v_cy - 9
+            else
+                v_cy = v_cy + 9
+            endif
+        endif
+        set_layer(28)
+        plot(int(v_cx), int(v_cy), v_fc[v_i], 70, 350, fade)
+        set_layer(30)
+        plot(int(v_cx), int(v_cy), v_fc[v_i], 100)
+        plot(int(v_cx) + 1, int(v_cy), white, 40)
+    endfor v_i
+}
+
+# One hoop: an upright ring around the whale's swim line, seen a little
+# from the side, so it shows as a tall ellipse. The half nearer the tail
+# is drawn in front of the whale, the other half behind it.
+def draw_hoop {
+    v_cx = v_rgx[v_i]
+    v_cy = v_rgy[v_i]
+    v_ry = v_rgr[v_i]
+    v_rx = max(v_ry * 0.32, 1)
+    v_tl = 0.14
+    v_ct = cos(v_tl)
+    v_stl = sin(v_tl)
+    # soft outer glow, all behind
+    set_layer(10)
+    draw_ellipse(int(v_cx), int(v_cy), int(v_rx) + 1, int(v_ry) + 2, 50, v_ri * 0.35, false, 8)
+    for v_a in (0, 47, 1)
+        v_th = v_a * 0.1309
+        v_ex = v_rx * cos(v_th)
+        v_ey = v_ry * sin(v_th)
+        v_x = v_cx + v_ex * v_ct - v_ey * v_stl
+        v_y = v_cy + v_ex * v_stl + v_ey * v_ct
+        if v_ex >= 0 then
+            set_layer(27)
+            mplot(int(v_x + 0.5), int(v_y + 0.5), 86, v_ri)
+        else
+            set_layer(10)
+            mplot(int(v_x + 0.5), int(v_y + 0.5), 86, v_ri * 0.7)
+        endif
+    endfor v_a
+}
+
+# ============================================================
+# Setup
+# ============================================================
+begin_frame
+    call draw_nebula
+end_frame
+
+# ============================================================
+# Main loop
+# ============================================================
+while true then
+    call build_whale
+    begin_frame(true)
+        set_layer(5)
+        clear_layer(5)
+        call draw_stars
+
+        set_layer(20)
+        clear_layer(20)
+        call draw_body_fill
+
+        set_layer(25)
+        clear_layer(25)
+        call draw_whale_wire
+
+        set_layer(30)
+        clear_layer(30)
+        call draw_fish
+
+        # the call: hoops form just ahead of the head, swell open, and drift
+        # back along the body - the whale swims through them
+        if v_call_n > 0 then
+            v_call_gap = v_call_gap - 1
+            if v_call_gap <= 0 then
+                v_rgx[v_rnext] = v_spx[0] - 7
+                v_rgy[v_rnext] = v_spy[1]
+                v_rgr[v_rnext] = 2
+                v_rgl[v_rnext] = 1
+                v_rnext = (v_rnext + 1) % v_nring
+                v_call_n = v_call_n - 1
+                v_call_gap = 22
+            endif
+        endif
+        set_layer(10)
+        clear_layer(10)
+        set_layer(27)
+        clear_layer(27)
+        for v_i in (0, v_nring - 1, 1)
+            if v_rgl[v_i] > 0 then
+                v_rgr[v_i] = v_rgr[v_i] + (14 - v_rgr[v_i]) * 0.08
+                v_rgx[v_i] = v_rgx[v_i] + 0.45
+                v_rgl[v_i] = v_rgl[v_i] - 0.007
+                v_ri = 85 * v_rgl[v_i]
+                if v_ri >= 2 then
+                    call draw_hoop
+                endif
+            endif
+        endfor v_i
+    end_frame
+
+    v_t = v_t + 1
+    v_call_wait = v_call_wait - 1
+    if v_call_wait <= 0 then
+        v_call_n = 5
+        v_call_gap = 0
+        v_call_wait = random(240, 450, 0)
+    endif
+endwhile

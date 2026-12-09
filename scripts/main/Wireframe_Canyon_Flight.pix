@@ -1,0 +1,285 @@
+# ============================================================
+# WIREFRAME CANYON FLIGHT
+# 64x64 synthwave flight down a winding wireframe canyon.
+#
+# Slow:  the canyon winds left and right ahead of you, the moon
+#        glows at the far end, the speed swells and eases.
+# Fast:  wall panels and floor lines rush past, and every few seconds
+#        an energy pulse races away from you down the canyon, lighting
+#        each section of wall as it passes.
+#
+# The canyon is a row of cross-sections ("slices") fixed in the world.
+# Each frame the slices in view are projected and drawn far to near,
+# so nearer walls cover farther ones.
+#
+# Layers:
+#   0  sky + floor glow (drawn once)
+#   5  stars + moon
+#  20  canyon
+# ============================================================
+
+fps(60)
+
+v_t = 0
+v_cx0 = 32                # screen centre
+v_cy0 = 34
+v_f = 30                  # focal length
+
+# ---------------- Canyon shape ----------------
+v_W = 15                  # base half width (the canyon widens and narrows around it)
+v_nfp = 7                 # floor points across each slice (for dimples and divots)
+v_floor = 9               # floor height (screen-down is +)
+v_dz = 4                  # spacing between slices
+v_nsl = 13                # slices drawn
+v_zn = 1.5                # nearest slice depth drawn
+
+# per-slice projected values (index 0 = farthest)
+create_array(v_slx1, v_nsl, numeric)    # left wall screen x
+create_array(v_slx2, v_nsl, numeric)    # right wall screen x
+create_array(v_slyt1, v_nsl, numeric)   # left rim y
+create_array(v_slyt2, v_nsl, numeric)   # right rim y
+create_array(v_slym, v_nsl, numeric)    # mid-wall band y
+create_array(v_slyb, v_nsl, numeric)    # floor y
+create_array(v_slsc, v_nsl, numeric)    # scale f/z
+create_array(v_slcx, v_nsl, numeric)    # canyon centre screen x
+create_array(v_slint, v_nsl, numeric)   # brightness
+create_array(v_slpul, v_nsl, numeric)   # pulse glow 0..1
+create_array(v_fx, v_nsl * 7, numeric)  # floor points across each slice: screen x
+create_array(v_fy, v_nsl * 7, numeric)  #                                 screen y
+
+v_camz = 0
+v_speed = 0.32
+v_pulse_z = 100000
+v_pulse_wait = 60
+
+# ---------------- Stars ----------------
+v_nstars = 40
+create_array(v_stx, v_nstars, numeric)
+create_array(v_sty, v_nstars, numeric)
+create_array(v_stp, v_nstars, numeric)
+for v_i in (0, v_nstars - 1, 1)
+    v_stx[v_i] = random(0, 63, 0)
+    v_sty[v_i] = random(0, 26, 0)
+    v_stp[v_i] = random(0, 6.28, 2)
+endfor v_i
+
+# ============================================================
+# Procedures
+# ============================================================
+
+# canyon centre line at world depth v_pz -> v_px (global)
+def path_x {
+    v_px = 11 * sin(v_pz * 0.04) + 5 * sin(v_pz * 0.095 + 1.7)
+}
+
+def draw_backdrop {
+    for v_y in (0, 63, 1)
+        if v_y < v_cy0 then
+            v_g = v_y / v_cy0
+            draw_line(0, v_y, 63, v_y, floor(68 + v_g * 16), 8 + v_g * v_g * 30)
+        else
+            v_g = (v_y - v_cy0) / (63 - v_cy0)
+            draw_line(0, v_y, 63, v_y, 72, 4 + v_g * 8)
+        endif
+    endfor v_y
+}
+
+def draw_sky_bits {
+    for v_i in (0, v_nstars - 1, 1)
+        v_b = 30 + 25 * sin(v_t * 0.09 + v_stp[v_i])
+        if v_b >= 1 then
+            mplot(v_stx[v_i], v_sty[v_i], white, v_b)
+        endif
+    endfor v_i
+    # moon hanging at the far end of the canyon
+    v_pz = v_camz + 60
+    call path_x
+    v_mx = v_cx0 + (v_px - v_camx) * 0.35
+    draw_circle(v_mx, 20, 7, 92, 30, true)
+    draw_circle(v_mx, 20, 6, peach, 85, true)
+}
+
+def project_slices {
+    v_first = floor(v_camz / v_dz) + 1
+    for v_k in (0, v_nsl - 1, 1)
+        # index 0 is the farthest slice
+        v_wz = (v_first + v_nsl - 1 - v_k) * v_dz
+        v_z = v_wz - v_camz
+        if v_z < v_zn then
+            v_z = v_zn
+        endif
+        v_pz = v_wz
+        call path_x
+        v_sc = v_f / v_z
+        v_rel = v_px - v_camx
+        v_slsc[v_k] = v_sc
+        v_slcx[v_k] = v_cx0 + v_rel * v_sc
+        # the canyon widens and narrows as you fly
+        v_w = max(v_W + 7 * sin(v_wz * 0.021) + 3 * sin(v_wz * 0.067 + 2.1), 7)
+        v_slx1[v_k] = v_cx0 + (v_rel - v_w) * v_sc
+        v_slx2[v_k] = v_cx0 + (v_rel + v_w) * v_sc
+        # floor: gentle dimples everywhere, plus a deeper divot or a small
+        # mound on some slices
+        v_n = round(v_wz / v_dz)
+        v_pit = -1
+        v_pitd = 0
+        if v_n % 5 == 2 then
+            v_pit = 1 + (v_n * 3) % 5
+            v_pitd = 3.6
+        elseif v_n % 7 == 4 then
+            v_pit = 1 + (v_n * 2) % 5
+            v_pitd = -2.4
+        endif
+        for v_j in (0, v_nfp - 1, 1)
+            v_X = -v_w + v_j * v_w / 3
+            v_bump = 0
+            if v_j > 0 and v_j < v_nfp - 1 then
+                v_bump = 0.9 * sin(v_X * 0.5 + v_wz * 0.8) * sin(v_wz * 0.27 + v_X * 0.13)
+                if v_j == v_pit then
+                    v_bump = v_bump + v_pitd
+                endif
+                if abs(v_j - v_pit) == 1 then
+                    v_bump = v_bump + v_pitd * 0.3
+                endif
+            endif
+            v_fx[v_k * 7 + v_j] = v_cx0 + (v_rel + v_X) * v_sc
+            v_fy[v_k * 7 + v_j] = v_cy0 + (v_floor + v_bump - v_camy) * v_sc
+        endfor v_j
+        # jagged rims, different on each side
+        v_rim1 = -22 - 7 * abs(sin(v_wz * 0.19))
+        v_rim2 = -22 - 7 * abs(sin(v_wz * 0.23 + 1.9))
+        v_slyt1[v_k] = v_cy0 + (v_rim1 - v_camy) * v_sc
+        v_slyt2[v_k] = v_cy0 + (v_rim2 - v_camy) * v_sc
+        v_slym[v_k] = v_cy0 + (-6 - v_camy) * v_sc
+        v_slyb[v_k] = v_cy0 + (v_floor - v_camy) * v_sc
+        v_fd = (v_z - v_zn) / (v_nsl * v_dz)
+        v_slint[v_k] = 12 + 88 * pow(max(1 - v_fd, 0), 1.6)
+        v_pd = abs(v_wz - v_pulse_z)
+        v_slpul[v_k] = max(0, 1 - v_pd / 7)
+    endfor v_k
+}
+
+# dark fill of one wall between slices a (far) and b (near), by columns
+# reads v_xa, v_xb, v_ta, v_tb, v_ba, v_bb (globals)
+def fill_wall {
+    v_lo = min(v_xa, v_xb)
+    v_hi = max(v_xa, v_xb)
+    if v_hi - v_lo >= 0.5 then
+        v_c0 = max(ceil(v_lo), 0)
+        v_c1 = min(floor(v_hi), 63)
+        if v_c0 <= v_c1 then
+            for v_x in (v_c0, v_c1, 1)
+                v_u = (v_x - v_xa) / (v_xb - v_xa)
+                v_yt = v_ta + (v_tb - v_ta) * v_u
+                v_yb2 = v_ba + (v_bb - v_ba) * v_u
+                draw_line(v_x, int(max(v_yt, -1)), v_x, int(min(v_yb2, 64)), 74, 7)
+            endfor v_x
+        endif
+    endif
+}
+
+def draw_canyon {
+    for v_k in (0, v_nsl - 2, 1)
+        v_a = v_k
+        v_b = v_k + 1
+        v_in = v_slint[v_b]
+        v_pg = max(v_slpul[v_a], v_slpul[v_b])
+        v_wc = 82
+        v_wi = v_in * 0.7
+        if v_pg > 0.05 then
+            v_wc = 88
+            v_wi = min(v_wi + v_pg * 80, 100)
+        endif
+        v_fi = v_in * 0.55 + v_pg * 40
+        # ---------- floor between the walls (follows the dimples) ----------
+        v_ia = v_a * 7
+        v_ib = v_b * 7
+        for v_j in (0, v_nfp - 2, 1)
+            draw_line(int(v_fx[v_ib + v_j]), int(v_fy[v_ib + v_j]), int(v_fx[v_ib + v_j + 1]), int(v_fy[v_ib + v_j + 1]), 50, v_fi)
+        endfor v_j
+        for v_j in (1, v_nfp - 2, 1)
+            v_li = v_fi * 0.7
+            if v_j == 3 then
+                v_li = v_fi
+            endif
+            draw_line(int(v_fx[v_ia + v_j]), int(v_fy[v_ia + v_j]), int(v_fx[v_ib + v_j]), int(v_fy[v_ib + v_j]), 50, v_li)
+        endfor v_j
+        # ---------- left wall ----------
+        v_xa = v_slx1[v_a]
+        v_xb = v_slx1[v_b]
+        v_ta = v_slyt1[v_a]
+        v_tb = v_slyt1[v_b]
+        v_ba = v_fy[v_ia]
+        v_bb = v_fy[v_ib]
+        call fill_wall
+        draw_line(int(v_xa), int(v_ta), int(v_xb), int(v_tb), 8, min(v_in + v_pg * 40, 100))
+        draw_line(int(v_xa), int(v_slym[v_a]), int(v_xb), int(v_slym[v_b]), v_wc, v_wi)
+        draw_line(int(v_xa), int(v_ba), int(v_xb), int(v_bb), v_wc, v_wi)
+        draw_line(int(v_xa), int(v_ta), int(v_xb), int(v_slym[v_b]), v_wc, v_wi * 0.6)
+        draw_line(int(v_xa), int(v_slym[v_a]), int(v_xb), int(v_bb), v_wc, v_wi * 0.6)
+        draw_line(int(v_xb), int(v_tb), int(v_xb), int(v_bb), v_wc, v_wi)
+        # ---------- right wall ----------
+        v_xa = v_slx2[v_a]
+        v_xb = v_slx2[v_b]
+        v_ta = v_slyt2[v_a]
+        v_tb = v_slyt2[v_b]
+        v_ba = v_fy[v_ia + 6]
+        v_bb = v_fy[v_ib + 6]
+        call fill_wall
+        draw_line(int(v_xa), int(v_ta), int(v_xb), int(v_tb), 8, min(v_in + v_pg * 40, 100))
+        draw_line(int(v_xa), int(v_slym[v_a]), int(v_xb), int(v_slym[v_b]), v_wc, v_wi)
+        draw_line(int(v_xa), int(v_ba), int(v_xb), int(v_bb), v_wc, v_wi)
+        draw_line(int(v_xa), int(v_ta), int(v_xb), int(v_slym[v_b]), v_wc, v_wi * 0.6)
+        draw_line(int(v_xa), int(v_slym[v_a]), int(v_xb), int(v_bb), v_wc, v_wi * 0.6)
+        draw_line(int(v_xb), int(v_tb), int(v_xb), int(v_bb), v_wc, v_wi)
+    endfor v_k
+}
+
+# ============================================================
+# Setup
+# ============================================================
+v_pz = 0
+call path_x
+v_camx = v_px
+v_camy = 0
+
+begin_frame
+    call draw_backdrop
+end_frame
+
+# ============================================================
+# Main loop
+# ============================================================
+while true then
+    # camera follows the canyon centre a little ahead, smoothed, so it
+    # banks into the bends instead of snapping
+    v_pz = v_camz + 4
+    call path_x
+    v_camx = v_camx + (v_px - v_camx) * 0.15
+    v_camy = sin(v_t * 0.013) * 2
+
+    begin_frame(true)
+        set_layer(5)
+        clear_layer(5)
+        call draw_sky_bits
+
+        set_layer(20)
+        clear_layer(20)
+        call project_slices
+        call draw_canyon
+    end_frame
+
+    v_t = v_t + 1
+    v_camz = v_camz + v_speed * (1 + 0.5 * sin(v_t * 0.005))
+
+    # energy pulse races away down the canyon
+    if v_pulse_z > v_camz + v_nsl * v_dz + 10 then
+        v_pulse_wait = v_pulse_wait - 1
+        if v_pulse_wait <= 0 then
+            v_pulse_z = v_camz + 2
+            v_pulse_wait = random(60, 160, 0)
+        endif
+    else
+        v_pulse_z = v_pulse_z + 1.4
+    endif
+endwhile

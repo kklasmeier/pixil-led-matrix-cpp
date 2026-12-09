@@ -1,0 +1,636 @@
+# Three-Body Choreographies — three stars dancing the rare stable orbits
+#
+# Three equal stars pulling on each other by gravity almost always end in
+# chaos. But a few starting conditions make them dance a closed loop
+# forever: the famous figure-eight (Chenciner & Montgomery) and the
+# butterflies, moths, bumblebee, dragonfly, goggles, yarn and yin-yangs
+# found by Suvakov & Dmitrasinovic in 2013.
+#
+# Each dance traces its figure in glowing trails, one colour per star.
+# Then one star gets a tiny nudge and the dance frays into chaos. How the
+# chaos ends is picked at random each time:
+#   EJECTION  one star is slingshot away trailing a comet tail; the view
+#             drifts to follow the two left behind, now locked as a binary
+#   MERGER    two stars pass close enough to fuse into one bigger, brighter
+#             star (with a burst), which keeps orbiting the other
+#   CHAOS     the stars simply whirl and slingshot until the scene fades
+#
+# The whole view turns (its own speed and direction each cycle) and
+# breathes in and out, so the figure never sits still. Trails are kept as
+# a history of positions and re-projected every frame, so the entire
+# figure turns and pulses as one object.
+#
+# Also random per cycle:
+#   - speed-coloured trails: hotter and brighter where a star moves fast
+#   - close-pass flares: stars flash and throw off a ring of light when
+#     they swing past each other
+#
+# Physics: Newtonian gravity (G = 1), leapfrog integration with time steps
+# that shrink during close passes (slingshots stay accurate and play out
+# in a natural slow motion). Mergers conserve mass and momentum.
+
+fps(30)
+throttle(0)
+
+v_size = 64
+v_n = v_size * v_size
+
+# ------------------------------------------------------------- orbits ----
+# Zero-angular-momentum family: stars start at (-1,0), (1,0), (0,0) with
+# velocities (p1,p2), (p1,p2), (-2p1,-2p2). Period T. Scale = px per unit,
+# set from each orbit's furthest reach from the centre so it never clips
+# while the view rotates.
+# (each checked to return to its start within ~0.01 after one period)
+v_orbits = 13
+create_array(v_op1, v_orbits)
+create_array(v_op2, v_orbits)
+create_array(v_oT, v_orbits)
+create_array(v_osc, v_orbits)
+def set_orbit(v_k, v_a, v_b, v_t, v_s) {
+    v_op1[v_k] = v_a
+    v_op2[v_k] = v_b
+    v_oT[v_k] = v_t
+    v_osc[v_k] = v_s
+}
+call set_orbit(0, 0.34711, 0.53273, 6.3250, 26.8)     # figure-eight
+call set_orbit(1, 0.30689, 0.12551, 6.2356, 27.8)     # butterfly I
+call set_orbit(2, 0.39295, 0.09758, 7.0039, 27.0)     # butterfly II
+call set_orbit(3, 0.18428, 0.58719, 63.5345, 24.9)    # bumblebee
+call set_orbit(4, 0.46444, 0.39606, 14.8939, 23.3)    # moth I
+call set_orbit(5, 0.43917, 0.45297, 28.6703, 23.2)    # moth II
+call set_orbit(6, 0.40592, 0.23016, 13.8658, 26.5)    # butterfly III
+call set_orbit(7, 0.38344, 0.37736, 25.8406, 26.6)    # moth III
+call set_orbit(8, 0.08330, 0.12789, 10.4668, 25.4)    # goggles
+call set_orbit(9, 0.08058, 0.58884, 21.2710, 27.5)    # dragonfly
+call set_orbit(10, 0.55906, 0.34919, 55.5018, 19.0)   # yarn
+call set_orbit(11, 0.51394, 0.30474, 17.3284, 20.6)   # yin-yang Ia
+call set_orbit(12, 0.28270, 0.32721, 10.9626, 27.9)   # yin-yang Ib
+
+# --------------------------------------------------------------- stars ----
+create_array(v_bx, 3)
+create_array(v_by, 3)
+create_array(v_bvx, 3)
+create_array(v_bvy, 3)
+create_array(v_bax, 3)
+create_array(v_bay, 3)
+create_array(v_bm, 3)        # mass
+create_array(v_bon, 3)       # 1 = exists (0 after it merged into another)
+create_array(v_bh, 3)        # hue
+create_array(v_bfl, 3)       # flash 0..1
+v_scale = 27
+v_camx = 0                   # view centre (sim units); follows the binary
+v_camy = 0
+v_rot = 0                    # view rotation (radians)
+v_rot_speed = 1.4          # per frame (set per cycle, either direction)
+v_zoom = 1                   # breathing zoom (<= 1, so nothing clips)
+v_breath = 0              # how far it breathes out - 0.18
+v_eta = 0.004                # step size factor (smaller = more accurate)
+v_dt_max = 0.01
+v_max_sub = 320              # cap on substeps per frame (slow motion on close passes)
+v_soft = 0.000001
+
+# ---------------------------------------------------------------- trails ----
+create_array(v_g, v_n)
+create_array(v_hu, v_n)
+grid_fill(v_g, 0)
+grid_fill(v_hu, 0)
+v_keep = 1                   # the field is rebuilt every frame (no decay here)
+v_fade = 1
+
+# Trail history in the stars' own space, re-projected through the rotating,
+# breathing view every frame, so the whole figure turns as one object.
+v_tl = 700                   # history points kept per star
+create_array(v_hx, 3 * v_tl)
+create_array(v_hy, 3 * v_tl)
+create_array(v_hh, 3 * v_tl) # hue at that point
+create_array(v_hl, 3 * v_tl) # brightness at that point (speed colouring)
+create_array(v_ht, 3 * v_tl) # frame it was laid down
+create_array(v_hhead, 3)     # next write slot per star
+create_array(v_hcnt, 3)      # points stored per star
+create_array(v_hlx, 3)       # last stored position per star
+create_array(v_hly, 3)
+v_now = 0                    # frame counter for trail ages
+v_tstep2 = 0.001
+v_fpT = 300                  # frames per orbit period (trail lifetime scale)
+
+grid_program sky {
+    size v_size
+    cell 1
+    fields v_g, v_hu
+    steps 1
+    boundary clamp
+
+    step v_g {
+        v_g_next = at(v_g) * v_keep
+    }
+
+    step v_hu {
+        v_hu_next = at(v_hu)
+    }
+
+    draw {
+        plot_if at(v_g) > 0.03
+        color at(v_hu)
+        opacity clamp(pow(at(v_g), 0.75) * 70 * v_fade, 1, 100)
+    }
+}
+
+# ----------------------------------------------------------- per-cycle fx ----
+v_fx_speed = 0               # speed-coloured trails
+v_fx_flare = 0               # close-pass flares
+v_end = 0                    # 0 chaos, 1 ejection, 2 merger
+v_heat_shift = 14            # hue shift for fast trail segments
+v_flare_px = 4.5             # stars closer than this (px) flare
+v_flare_cool = 0
+v_merge_r = 0.07             # sim distance at which stars fuse (merger runs)
+
+# light rings
+v_rmax = 6
+create_array(v_rx, v_rmax)
+create_array(v_ry, v_rmax)
+create_array(v_rr, v_rmax)
+create_array(v_rl, v_rmax)   # life 0..1
+create_array(v_rs, v_rmax)   # growth per frame
+create_array(v_rh, v_rmax)
+
+def add_ring(v_ax_, v_ay_, v_hh, v_big) {
+    v_slot = 0
+    for v_k in (0, v_rmax - 1, 1)
+        if v_rl[v_k] < v_rl[v_slot] then
+            v_slot = v_k
+        endif
+    endfor v_k
+    v_rx[v_slot] = v_ax_
+    v_ry[v_slot] = v_ay_
+    v_rr[v_slot] = 1
+    v_rl[v_slot] = 1
+    v_rs[v_slot] = 0.7 + 0.6 * v_big
+    v_rh[v_slot] = v_hh
+}
+
+def draw_rings {
+    for v_k in (0, v_rmax - 1, 1)
+        if v_rl[v_k] > 0.03 then
+            v_pts_n = int(6.28 * v_rr[v_k]) + 8
+            for v_q in (0, v_pts_n - 1, 1)
+                v_qa = v_q * 6.2831853 / v_pts_n
+                v_qx = int(v_rx[v_k] + cos(v_qa) * v_rr[v_k])
+                v_qy = int(v_ry[v_k] + sin(v_qa) * v_rr[v_k])
+                if v_qx >= 0 and v_qx < 64 and v_qy >= 0 and v_qy < 64 then
+                    mplot(v_qx, v_qy, v_rh[v_k], int(85 * v_rl[v_k] * v_fade))
+                endif
+            endfor v_q
+            v_rr[v_k] = v_rr[v_k] + v_rs[v_k]
+            v_rl[v_k] = v_rl[v_k] * 0.9 - 0.012
+        endif
+    endfor v_k
+}
+
+# sim position (v_wx, v_wy) -> screen (v_px_, v_py_) through the slowly
+# rotating, breathing view
+def to_screen {
+    v_rx_ = v_wx - v_camx
+    v_ry_ = v_wy - v_camy
+    v_k_ = v_scale * v_zoom
+    v_px_ = 32 + (v_rx_ * v_vc - v_ry_ * v_vs) * v_k_
+    v_py_ = 32 - (v_rx_ * v_vs + v_ry_ * v_vc) * v_k_
+}
+v_vc = 1
+v_vs = 0
+
+# gravity on every star from the others
+def accel {
+    for v_i in (0, 2, 1)
+        v_bax[v_i] = 0
+        v_bay[v_i] = 0
+    endfor v_i
+    for v_i in (0, 1, 1)
+        for v_j in (v_i + 1, 2, 1)
+            if v_bon[v_i] == 1 and v_bon[v_j] == 1 then
+                v_dx = v_bx[v_j] - v_bx[v_i]
+                v_dy = v_by[v_j] - v_by[v_i]
+                v_r2 = v_dx * v_dx + v_dy * v_dy + v_soft
+                v_inv3 = 1 / (v_r2 * sqrt(v_r2))
+                v_bax[v_i] = v_bax[v_i] + v_dx * v_inv3 * v_bm[v_j]
+                v_bay[v_i] = v_bay[v_i] + v_dy * v_inv3 * v_bm[v_j]
+                v_bax[v_j] = v_bax[v_j] - v_dx * v_inv3 * v_bm[v_i]
+                v_bay[v_j] = v_bay[v_j] - v_dy * v_inv3 * v_bm[v_i]
+            endif
+        endfor v_j
+    endfor v_i
+}
+
+# closest pair right now (v_rmin, v_pa, v_pb)
+def closest {
+    v_rmin = 999
+    v_pa = 0
+    v_pb = 1
+    for v_i in (0, 1, 1)
+        for v_j in (v_i + 1, 2, 1)
+            if v_bon[v_i] == 1 and v_bon[v_j] == 1 then
+                v_dd = sqrt((v_bx[v_j] - v_bx[v_i]) * (v_bx[v_j] - v_bx[v_i]) + (v_by[v_j] - v_by[v_i]) * (v_by[v_j] - v_by[v_i]))
+                if v_dd < v_rmin then
+                    v_rmin = v_dd
+                    v_pa = v_i
+                    v_pb = v_j
+                endif
+            endif
+        endfor v_j
+    endfor v_i
+}
+
+# fuse star v_pb into v_pa (mass and momentum conserved)
+def merge {
+    v_mt = v_bm[v_pa] + v_bm[v_pb]
+    v_bx[v_pa] = (v_bx[v_pa] * v_bm[v_pa] + v_bx[v_pb] * v_bm[v_pb]) / v_mt
+    v_by[v_pa] = (v_by[v_pa] * v_bm[v_pa] + v_by[v_pb] * v_bm[v_pb]) / v_mt
+    v_bvx[v_pa] = (v_bvx[v_pa] * v_bm[v_pa] + v_bvx[v_pb] * v_bm[v_pb]) / v_mt
+    v_bvy[v_pa] = (v_bvy[v_pa] * v_bm[v_pa] + v_bvy[v_pb] * v_bm[v_pb]) / v_mt
+    v_bm[v_pa] = v_mt
+    v_bon[v_pb] = 0
+    v_bfl[v_pa] = 1
+    v_merged = 1
+    v_wx = v_bx[v_pa]
+    v_wy = v_by[v_pa]
+    call to_screen
+    call add_ring(v_px_, v_py_, v_bh[v_pa], 1)
+    call add_ring(v_px_, v_py_, (v_bh[v_pa] + 50) % 99, 0.4)
+    call accel
+}
+
+# advance the stars by v_span of sim time, stamping their trails
+def advance {
+    v_left = v_span
+    v_sub = 0
+    while v_left > 0 and v_sub < v_max_sub then
+        call closest
+        if v_end == 2 and v_phase == 1 and v_merged == 0 and v_pf >= v_merge_after and v_rmin < v_merge_r then
+            call merge
+            call closest
+        endif
+        v_rr_ = max(v_rmin, 0.02)
+        if v_rmin > 900 then
+            v_rr_ = 1
+        endif
+        v_dt = min(v_left, min(v_dt_max, v_eta * v_rr_ * sqrt(v_rr_)))
+        v_dt = max(v_dt, 0.000005)
+        for v_i in (0, 2, 1)
+            if v_bon[v_i] == 1 then
+                v_bvx[v_i] = v_bvx[v_i] + 0.5 * v_dt * v_bax[v_i]
+                v_bvy[v_i] = v_bvy[v_i] + 0.5 * v_dt * v_bay[v_i]
+                v_bx[v_i] = v_bx[v_i] + v_dt * v_bvx[v_i]
+                v_by[v_i] = v_by[v_i] + v_dt * v_bvy[v_i]
+            endif
+        endfor v_i
+        call accel
+        for v_i in (0, 2, 1)
+            if v_bon[v_i] == 1 then
+                v_bvx[v_i] = v_bvx[v_i] + 0.5 * v_dt * v_bax[v_i]
+                v_bvy[v_i] = v_bvy[v_i] + 0.5 * v_dt * v_bay[v_i]
+                # record a trail point once the star has moved about a pixel
+                v_mvx = v_bx[v_i] - v_hlx[v_i]
+                v_mvy = v_by[v_i] - v_hly[v_i]
+                if v_mvx * v_mvx + v_mvy * v_mvy > v_tstep2 then
+                    v_h = v_bh[v_i]
+                    v_lit = 1
+                    if v_fx_speed == 1 then
+                        v_spd = sqrt(v_bvx[v_i] * v_bvx[v_i] + v_bvy[v_i] * v_bvy[v_i])
+                        v_heat = min(1, max(0, (v_spd - 0.35) / 1.3))
+                        v_h = (v_h + int(v_heat * v_heat_shift)) % 99
+                        v_lit = 0.45 + 0.55 * v_heat
+                    endif
+                    v_q = v_i * v_tl + v_hhead[v_i]
+                    v_hx[v_q] = v_bx[v_i]
+                    v_hy[v_q] = v_by[v_i]
+                    v_hh[v_q] = v_h
+                    v_hl[v_q] = v_lit
+                    v_ht[v_q] = v_now
+                    v_hhead[v_i] = (v_hhead[v_i] + 1) % v_tl
+                    v_hcnt[v_i] = min(v_tl, v_hcnt[v_i] + 1)
+                    v_hlx[v_i] = v_bx[v_i]
+                    v_hly[v_i] = v_by[v_i]
+                endif
+            endif
+        endfor v_i
+        v_left = v_left - v_dt
+        v_sub = v_sub + 1
+    endwhile
+}
+
+# rebuild the trail picture: every stored point, newest first, projected
+# through the current view and faded by age (one period ~ down to 12%)
+def render_trails {
+    grid_fill(v_g, 0)
+    v_k_ = v_scale * v_zoom
+    v_cx_ = v_vc * v_k_
+    v_sx_ = v_vs * v_k_
+    for v_i in (0, 2, 1)
+        v_m = 0
+        v_q = v_hhead[v_i]
+        while v_m < v_hcnt[v_i] then
+            v_q = v_q - 1
+            if v_q < 0 then
+                v_q = v_tl - 1
+            endif
+            v_qi = v_i * v_tl + v_q
+            v_b = v_hl[v_qi] * pow(0.12, (v_now - v_ht[v_qi]) / v_fpT)
+            if v_b < 0.03 then
+                v_m = v_hcnt[v_i]
+            else
+                v_rx_ = v_hx[v_qi] - v_camx
+                v_ry_ = v_hy[v_qi] - v_camy
+                v_px_ = 32 + v_rx_ * v_cx_ - v_ry_ * v_sx_
+                v_py_ = 32 - v_rx_ * v_sx_ - v_ry_ * v_cx_
+                if v_px_ >= 0 and v_px_ < 64 and v_py_ >= 0 and v_py_ < 64 then
+                    v_c = int(v_py_) * v_size + int(v_px_)
+                    if v_b > v_g[v_c] then
+                        v_g[v_c] = v_b
+                        v_hu[v_c] = v_hh[v_qi]
+                    endif
+                endif
+                v_m = v_m + 1
+            endif
+        endwhile
+    endfor v_i
+}
+
+# a soft glowing star; heavier and flashing stars glow wider
+def draw_stars {
+    for v_i in (0, 2, 1)
+        if v_bon[v_i] == 1 then
+            v_wx = v_bx[v_i]
+            v_wy = v_by[v_i]
+            call to_screen
+            v_sx = int(v_px_)
+            v_sy = int(v_py_)
+            if v_sx >= 2 and v_sx < 62 and v_sy >= 2 and v_sy < 62 then
+                v_halo = min(100, 45 + 55 * v_bfl[v_i] + 15 * (v_bm[v_i] - 1))
+                mplot(v_sx, v_sy, v_bh[v_i], int(100 * v_fade))
+                mplot(v_sx - 1, v_sy, v_bh[v_i], int(v_halo * v_fade))
+                mplot(v_sx + 1, v_sy, v_bh[v_i], int(v_halo * v_fade))
+                mplot(v_sx, v_sy - 1, v_bh[v_i], int(v_halo * v_fade))
+                mplot(v_sx, v_sy + 1, v_bh[v_i], int(v_halo * v_fade))
+                if v_bfl[v_i] > 0.15 or v_bm[v_i] > 1.5 then
+                    v_outer = int(max(25 * (v_bm[v_i] - 1), 60 * v_bfl[v_i]) * v_fade)
+                    mplot(v_sx - 1, v_sy - 1, v_bh[v_i], v_outer)
+                    mplot(v_sx + 1, v_sy - 1, v_bh[v_i], v_outer)
+                    mplot(v_sx - 1, v_sy + 1, v_bh[v_i], v_outer)
+                    mplot(v_sx + 1, v_sy + 1, v_bh[v_i], v_outer)
+                    mplot(v_sx - 2, v_sy, v_bh[v_i], int(v_outer * 0.6))
+                    mplot(v_sx + 2, v_sy, v_bh[v_i], int(v_outer * 0.6))
+                    mplot(v_sx, v_sy - 2, v_bh[v_i], int(v_outer * 0.6))
+                    mplot(v_sx, v_sy + 2, v_bh[v_i], int(v_outer * 0.6))
+                endif
+            endif
+            v_bfl[v_i] = v_bfl[v_i] * 0.86
+        endif
+    endfor v_i
+}
+
+# ---------------------------------------------------------------- show ----
+#   0 DANCE   the choreography, traced for one or two periods
+#   1 CHAOS   a nudge: the dance frays; ends by ejection, merger or timer
+#   2 FADE    everything fades; next choreography
+v_phase = 0
+v_pf = 0
+v_hue = random(0, 98, 0)
+v_orbit = random(0, v_orbits - 1, 0)
+v_merged = 0
+v_ejected = -1
+v_eject_at = 0
+v_settle = 0
+v_merge_after = 150
+
+def start_orbit {
+    v_p1 = v_op1[v_orbit]
+    v_p2 = v_op2[v_orbit]
+    v_T = v_oT[v_orbit]
+    v_scale = v_osc[v_orbit]
+    v_bx[0] = -1
+    v_by[0] = 0
+    v_bx[1] = 1
+    v_by[1] = 0
+    v_bx[2] = 0
+    v_by[2] = 0
+    v_bvx[0] = v_p1
+    v_bvy[0] = v_p2
+    v_bvx[1] = v_p1
+    v_bvy[1] = v_p2
+    v_bvx[2] = -2 * v_p1
+    v_bvy[2] = -2 * v_p2
+    for v_i in (0, 2, 1)
+        v_bm[v_i] = 1
+        v_bon[v_i] = 1
+        v_bfl[v_i] = 0
+    endfor v_i
+    v_camx = 0
+    v_camy = 0
+    call accel
+    # one period plays in 8..32 seconds; trails last about one period
+    v_secs = max(8, min(32, 4 + v_T * 0.55))
+    v_frames_per_T = v_secs * 30
+    v_span = v_T / v_frames_per_T
+    v_fpT = v_frames_per_T
+    v_tstep2 = (0.9 / v_scale) * (0.9 / v_scale)
+    for v_i in (0, 2, 1)
+        v_hhead[v_i] = 0
+        v_hcnt[v_i] = 0
+        v_hlx[v_i] = 999
+        v_hly[v_i] = 999
+    endfor v_i
+    v_periods = 2
+    if v_T > 15 then
+        v_periods = 1
+    endif
+    v_dance_len = int(v_frames_per_T * v_periods)
+    v_hue = v_hue + random(18, 40, 0)
+    if v_hue >= 99 then
+        v_hue = v_hue - 99
+    endif
+    v_bh[0] = int(v_hue)
+    v_bh[1] = int(v_hue + 33) % 99
+    v_bh[2] = int(v_hue + 66) % 99
+    v_fade = 0
+    # this cycle's slow turn: own speed, either direction
+    v_rot_speed = random(0.003, 0.005, 4)
+    if random(0, 1, 0) == 1 then
+        v_rot_speed = 0 - v_rot_speed
+    endif
+    # this cycle's surprises
+    v_fx_speed = 0
+    if random(0, 9, 0) < 6 then
+        v_fx_speed = 1
+    endif
+    v_fx_flare = 0
+    if random(0, 9, 0) < 7 then
+        v_fx_flare = 1
+    endif
+    v_roll = random(0, 99, 0)
+    v_end = 0
+    if v_roll < 45 then
+        v_end = 1
+    elseif v_roll < 75 then
+        v_end = 2
+    endif
+    v_merged = 0
+    v_ejected = -1
+    v_settle = 0
+}
+
+# a small push on two stars in opposite directions (momentum stays zero)
+def nudge {
+    v_na = random(0, 6.28, 2)
+    v_nm = random(0.02, 0.05, 3)
+    v_bvx[0] = v_bvx[0] + cos(v_na) * v_nm
+    v_bvy[0] = v_bvy[0] + sin(v_na) * v_nm
+    v_bvx[1] = v_bvx[1] - cos(v_na) * v_nm
+    v_bvy[1] = v_bvy[1] - sin(v_na) * v_nm
+}
+
+# is the closest pair bound to each other? (v_bound = 1, third star in v_third)
+def pair_bound {
+    call closest
+    v_third = 3 - v_pa - v_pb
+    v_rvx = v_bvx[v_pb] - v_bvx[v_pa]
+    v_rvy = v_bvy[v_pb] - v_bvy[v_pa]
+    # orbital energy per unit reduced mass: v^2/2 - G(m1+m2)/r
+    v_eorb = 0.5 * (v_rvx * v_rvx + v_rvy * v_rvy) - (v_bm[v_pa] + v_bm[v_pb]) / max(v_rmin, 0.01)
+    v_bound = 0
+    if v_eorb < -0.4 then
+        v_bound = 1
+    endif
+}
+
+# slingshot star v_third away from the bound pair; the pair recoils
+# together (total momentum stays zero) and stays a binary
+def eject {
+    v_best = v_third
+    v_o1 = (v_best + 1) % 3
+    v_o2 = (v_best + 2) % 3
+    v_ox = (v_bx[v_o1] + v_bx[v_o2]) / 2
+    v_oy = (v_by[v_o1] + v_by[v_o2]) / 2
+    v_ux = v_bx[v_best] - v_ox
+    v_uy = v_by[v_best] - v_oy
+    v_ul = sqrt(v_ux * v_ux + v_uy * v_uy) + 0.0001
+    v_ux = v_ux / v_ul
+    v_uy = v_uy / v_ul
+    # size the kick from the escape speed at this distance, so the star
+    # always gets away: escape speed from the pair = sqrt(2 G M / d)
+    v_mp = v_bm[v_o1] + v_bm[v_o2]
+    v_vesc = sqrt(2 * v_mp / v_ul)
+    v_pvx = (v_bvx[v_o1] * v_bm[v_o1] + v_bvx[v_o2] * v_bm[v_o2]) / v_mp
+    v_pvy = (v_bvy[v_o1] * v_bm[v_o1] + v_bvy[v_o2] * v_bm[v_o2]) / v_mp
+    v_vr = (v_bvx[v_best] - v_pvx) * v_ux + (v_bvy[v_best] - v_pvy) * v_uy
+    v_kick = max(0.4, (random(1.3, 1.6, 2) * v_vesc - v_vr) / 1.5)
+    v_bvx[v_best] = v_bvx[v_best] + v_ux * v_kick
+    v_bvy[v_best] = v_bvy[v_best] + v_uy * v_kick
+    v_bvx[v_o1] = v_bvx[v_o1] - v_ux * v_kick * 0.5
+    v_bvy[v_o1] = v_bvy[v_o1] - v_uy * v_kick * 0.5
+    v_bvx[v_o2] = v_bvx[v_o2] - v_ux * v_kick * 0.5
+    v_bvy[v_o2] = v_bvy[v_o2] - v_uy * v_kick * 0.5
+    v_bfl[v_best] = 1
+    v_ejected = v_best
+}
+
+v_frame_v = 0
+call start_orbit
+
+while true then
+    if v_phase == 0 then
+        v_fade = min(1, v_pf / 45)
+        if v_pf >= v_dance_len then
+            v_phase = 1
+            v_pf = 0
+            v_eject_at = random(90, 180, 0)
+            v_merge_after = random(120, 240, 0)
+            call nudge
+        endif
+    elseif v_phase == 1 then
+        # wait for a moment when two stars are bound, then fling the third
+        if v_end == 1 and v_ejected < 0 and v_pf >= v_eject_at then
+            call pair_bound
+            if v_bound == 1 or v_pf >= v_eject_at + 300 then
+                call eject
+            endif
+        endif
+        # the view drifts to follow the pair left behind
+        if v_ejected >= 0 then
+            v_o1 = (v_ejected + 1) % 3
+            v_o2 = (v_ejected + 2) % 3
+            v_tx = (v_bx[v_o1] + v_bx[v_o2]) / 2
+            v_ty = (v_by[v_o1] + v_by[v_o2]) / 2
+            v_camx = v_camx + (v_tx - v_camx) * 0.03
+            v_camy = v_camy + (v_ty - v_camy) * 0.03
+        endif
+        # how this chaos ends
+        v_done = 0
+        if v_ejected >= 0 then
+            v_wx = v_bx[v_ejected]
+            v_wy = v_by[v_ejected]
+            call to_screen
+            if abs(v_px_ - 32) > 40 or abs(v_py_ - 32) > 40 then
+                v_settle = v_settle + 1
+            endif
+            if v_settle > 150 then
+                v_done = 1
+            endif
+        elseif v_merged == 1 then
+            v_settle = v_settle + 1
+            if v_settle > 240 then
+                v_done = 1
+            endif
+        endif
+        if v_pf >= 720 then
+            v_done = 1
+        endif
+        if v_done == 1 then
+            v_phase = 2
+            v_pf = 0
+        endif
+    else
+        v_fade = max(0, 1 - v_pf / 60)
+        if v_pf >= 75 then
+            grid_fill(v_g, 0)
+            v_orbit = (v_orbit + random(1, v_orbits - 1, 0)) % v_orbits
+            call start_orbit
+            v_phase = 0
+            v_pf = 0
+        endif
+    endif
+
+    # the view turns slowly and breathes in and out
+    v_rot = v_rot + v_rot_speed
+    v_zoom = 1 - v_breath * (0.5 + 0.5 * sin(v_frame_v * 0.0105))
+    v_vc = cos(v_rot)
+    v_vs = sin(v_rot)
+    v_frame_v = v_frame_v + 1
+
+    call advance
+
+    # close-pass flares
+    if v_fx_flare == 1 and v_flare_cool <= 0 then
+        call closest
+        if v_rmin * v_scale < v_flare_px then
+            v_wx = (v_bx[v_pa] + v_bx[v_pb]) / 2
+            v_wy = (v_by[v_pa] + v_by[v_pb]) / 2
+            call to_screen
+            call add_ring(v_px_, v_py_, v_bh[v_pa], 0)
+            v_bfl[v_pa] = 1
+            v_bfl[v_pb] = 1
+            v_flare_cool = 25
+        endif
+    endif
+    v_flare_cool = v_flare_cool - 1
+
+    call render_trails
+    v_now = v_now + 1
+
+    begin_frame
+        grid_step(sky)
+        call draw_rings
+        call draw_stars
+        mflush
+    end_frame
+
+    v_pf = v_pf + 1
+endwhile

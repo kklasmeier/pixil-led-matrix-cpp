@@ -1,0 +1,469 @@
+# Fractal Flame — silky, glowing flames that morph and re-bloom
+#
+# The algorithm behind the "Electric Sheep" screensaver: a cloud of points
+# is pushed again and again through a few random transforms, each mixing an
+# ordinary affine map with curved "variations" (sinusoidal, spherical,
+# swirl, horseshoe). Where the points pile up, light builds: dense cores
+# glow, fine filaments shimmer. Each transform carries its own colour,
+# blended where they overlap. Some flames also get a rotational symmetry.
+#
+# The flame never stops: its coefficients glide smoothly from one set to
+# the next (slow), and every few glides it BURSTS into a brand-new flame
+# that rebuilds itself out of scattered noise (fast). Flames that collapse
+# into a few dots are spotted and replaced.
+#
+# How it runs:
+#   - 1,024 points iterate together as fields of a grid_program (native)
+#     — one chaos-game step per point per frame
+#   - Pixil drops each point into a slowly fading density field and keeps
+#     the view centred and zoomed on the flame
+#   - a second grid_program draws the density with gamma brightness and
+#     the blended colour
+
+# ============================================================ SETTINGS ====
+v_fps = 30                   # frames per second (also the point-update rate)
+v_flame_secs = 20            # seconds each flame runs before it bursts into a new one
+v_glide_secs = 4.5           # seconds per glide (a flame morphs through several)
+v_speed = 3.5                # extra pace multiplier for colour drift
+v_keep = 0.88              # light kept per frame: higher = smoother trails,
+                             # lower = crisper motion
+v_floor = 1.2                # haze cut-off (stray points below this stay dark)
+v_gamma = 0.45               # contrast: lower = fainter filaments show more
+v_pn = 32                    # points grid side (v_pn * v_pn points: 32 = 1,024)
+# ==========================================================================
+
+fps(v_fps)
+throttle(0)
+
+# ------------------------------------------------------------ the points ----
+v_np = v_pn * v_pn
+create_array(v_fx, v_np)
+create_array(v_fy, v_np)
+create_array(v_fc, v_np)     # colour coordinate 0..1
+create_array(v_r1, v_np)     # which transform (random, shared by x and y)
+create_array(v_r2, v_np)     # which symmetry turn (random)
+
+def scatter_points {
+    for v_i in (0, v_np - 1, 1)
+        v_fx[v_i] = random(-1, 1, 3)
+        v_fy[v_i] = random(-1, 1, 3)
+        v_fc[v_i] = random(0, 1, 3)
+        v_r1[v_i] = random(0, 1, 3)
+        v_r2[v_i] = random(0, 1, 3)
+    endfor v_i
+}
+call scatter_points
+
+# ------------------------------------------------------------ the flame ----
+# 3 transforms. Per transform k: affine a..f, variation weights
+# w{k}0..w{k}4 (linear, sinusoidal, spherical, swirl, horseshoe), colour col{k}.
+# p0, p1 = cumulative chances of picking transform 0 and 0-or-1.
+v_np_params = 38
+create_array(v_PA, v_np_params)    # gliding from ...
+create_array(v_PB, v_np_params)    # ... to
+v_sym = 1
+v_sym_next = 1
+v_a0 = 0
+v_b0 = 0
+v_c0 = 0
+v_d0 = 0
+v_e0 = 0
+v_f0 = 0
+v_w00 = 0
+v_w01 = 0
+v_w02 = 0
+v_w03 = 0
+v_w04 = 0
+v_col0 = 0
+v_a1 = 0
+v_b1 = 0
+v_c1 = 0
+v_d1 = 0
+v_e1 = 0
+v_f1 = 0
+v_w10 = 0
+v_w11 = 0
+v_w12 = 0
+v_w13 = 0
+v_w14 = 0
+v_col1 = 0
+v_a2 = 0
+v_b2 = 0
+v_c2 = 0
+v_d2 = 0
+v_e2 = 0
+v_f2 = 0
+v_w20 = 0
+v_w21 = 0
+v_w22 = 0
+v_w23 = 0
+v_w24 = 0
+v_col2 = 0
+v_p0 = 0
+v_p1 = 0
+
+grid_program flame {
+    size v_pn
+    cell 1
+    fields v_fx, v_fy, v_fc, v_r1, v_r2
+    steps 1
+    boundary wrap
+
+    step v_fx {
+        v_ax0 = v_a0 * at(v_fx) + v_b0 * at(v_fy) + v_c0
+        v_ay0 = v_d0 * at(v_fx) + v_e0 * at(v_fy) + v_f0
+        v_q0 = v_ax0 * v_ax0 + v_ay0 * v_ay0 + 0.000001
+        v_rq0 = sqrt(v_q0)
+        v_X0 = v_w00 * v_ax0 + v_w01 * sin(v_ax0) + v_w02 * v_ax0 / v_q0 + v_w03 * (v_ax0 * sin(v_q0) - v_ay0 * cos(v_q0)) + v_w04 * (v_ax0 - v_ay0) * (v_ax0 + v_ay0) / v_rq0
+        v_Y0 = v_w00 * v_ay0 + v_w01 * sin(v_ay0) + v_w02 * v_ay0 / v_q0 + v_w03 * (v_ax0 * cos(v_q0) + v_ay0 * sin(v_q0)) + v_w04 * 2 * v_ax0 * v_ay0 / v_rq0
+        v_ax1 = v_a1 * at(v_fx) + v_b1 * at(v_fy) + v_c1
+        v_ay1 = v_d1 * at(v_fx) + v_e1 * at(v_fy) + v_f1
+        v_q1 = v_ax1 * v_ax1 + v_ay1 * v_ay1 + 0.000001
+        v_rq1 = sqrt(v_q1)
+        v_X1 = v_w10 * v_ax1 + v_w11 * sin(v_ax1) + v_w12 * v_ax1 / v_q1 + v_w13 * (v_ax1 * sin(v_q1) - v_ay1 * cos(v_q1)) + v_w14 * (v_ax1 - v_ay1) * (v_ax1 + v_ay1) / v_rq1
+        v_Y1 = v_w10 * v_ay1 + v_w11 * sin(v_ay1) + v_w12 * v_ay1 / v_q1 + v_w13 * (v_ax1 * cos(v_q1) + v_ay1 * sin(v_q1)) + v_w14 * 2 * v_ax1 * v_ay1 / v_rq1
+        v_ax2 = v_a2 * at(v_fx) + v_b2 * at(v_fy) + v_c2
+        v_ay2 = v_d2 * at(v_fx) + v_e2 * at(v_fy) + v_f2
+        v_q2 = v_ax2 * v_ax2 + v_ay2 * v_ay2 + 0.000001
+        v_rq2 = sqrt(v_q2)
+        v_X2 = v_w20 * v_ax2 + v_w21 * sin(v_ax2) + v_w22 * v_ax2 / v_q2 + v_w23 * (v_ax2 * sin(v_q2) - v_ay2 * cos(v_q2)) + v_w24 * (v_ax2 - v_ay2) * (v_ax2 + v_ay2) / v_rq2
+        v_Y2 = v_w20 * v_ay2 + v_w21 * sin(v_ay2) + v_w22 * v_ay2 / v_q2 + v_w23 * (v_ax2 * cos(v_q2) + v_ay2 * sin(v_q2)) + v_w24 * 2 * v_ax2 * v_ay2 / v_rq2
+        v_SX = where(at(v_r1) < v_p0, v_X0, where(at(v_r1) < v_p1, v_X1, v_X2))
+        v_SY = where(at(v_r1) < v_p0, v_Y0, where(at(v_r1) < v_p1, v_Y1, v_Y2))
+        # rotational symmetry: turn by a random multiple of 360/v_sym
+        v_th = floor(at(v_r2) * v_sym) * 6.2831853 / v_sym
+        v_o = v_SX * cos(v_th) - v_SY * sin(v_th)
+        # a point that runs away (or goes NaN) restarts somewhere random
+        v_fx_next = where(abs(v_o) < 30, v_o, random_field(-1, 1))
+    }
+
+    step v_fy {
+        v_ax0 = v_a0 * at(v_fx) + v_b0 * at(v_fy) + v_c0
+        v_ay0 = v_d0 * at(v_fx) + v_e0 * at(v_fy) + v_f0
+        v_q0 = v_ax0 * v_ax0 + v_ay0 * v_ay0 + 0.000001
+        v_rq0 = sqrt(v_q0)
+        v_X0 = v_w00 * v_ax0 + v_w01 * sin(v_ax0) + v_w02 * v_ax0 / v_q0 + v_w03 * (v_ax0 * sin(v_q0) - v_ay0 * cos(v_q0)) + v_w04 * (v_ax0 - v_ay0) * (v_ax0 + v_ay0) / v_rq0
+        v_Y0 = v_w00 * v_ay0 + v_w01 * sin(v_ay0) + v_w02 * v_ay0 / v_q0 + v_w03 * (v_ax0 * cos(v_q0) + v_ay0 * sin(v_q0)) + v_w04 * 2 * v_ax0 * v_ay0 / v_rq0
+        v_ax1 = v_a1 * at(v_fx) + v_b1 * at(v_fy) + v_c1
+        v_ay1 = v_d1 * at(v_fx) + v_e1 * at(v_fy) + v_f1
+        v_q1 = v_ax1 * v_ax1 + v_ay1 * v_ay1 + 0.000001
+        v_rq1 = sqrt(v_q1)
+        v_X1 = v_w10 * v_ax1 + v_w11 * sin(v_ax1) + v_w12 * v_ax1 / v_q1 + v_w13 * (v_ax1 * sin(v_q1) - v_ay1 * cos(v_q1)) + v_w14 * (v_ax1 - v_ay1) * (v_ax1 + v_ay1) / v_rq1
+        v_Y1 = v_w10 * v_ay1 + v_w11 * sin(v_ay1) + v_w12 * v_ay1 / v_q1 + v_w13 * (v_ax1 * cos(v_q1) + v_ay1 * sin(v_q1)) + v_w14 * 2 * v_ax1 * v_ay1 / v_rq1
+        v_ax2 = v_a2 * at(v_fx) + v_b2 * at(v_fy) + v_c2
+        v_ay2 = v_d2 * at(v_fx) + v_e2 * at(v_fy) + v_f2
+        v_q2 = v_ax2 * v_ax2 + v_ay2 * v_ay2 + 0.000001
+        v_rq2 = sqrt(v_q2)
+        v_X2 = v_w20 * v_ax2 + v_w21 * sin(v_ax2) + v_w22 * v_ax2 / v_q2 + v_w23 * (v_ax2 * sin(v_q2) - v_ay2 * cos(v_q2)) + v_w24 * (v_ax2 - v_ay2) * (v_ax2 + v_ay2) / v_rq2
+        v_Y2 = v_w20 * v_ay2 + v_w21 * sin(v_ay2) + v_w22 * v_ay2 / v_q2 + v_w23 * (v_ax2 * cos(v_q2) + v_ay2 * sin(v_q2)) + v_w24 * 2 * v_ax2 * v_ay2 / v_rq2
+        v_SX = where(at(v_r1) < v_p0, v_X0, where(at(v_r1) < v_p1, v_X1, v_X2))
+        v_SY = where(at(v_r1) < v_p0, v_Y0, where(at(v_r1) < v_p1, v_Y1, v_Y2))
+        # rotational symmetry: turn by a random multiple of 360/v_sym
+        v_th = floor(at(v_r2) * v_sym) * 6.2831853 / v_sym
+        v_o = v_SX * sin(v_th) + v_SY * cos(v_th)
+        # a point that runs away (or goes NaN) restarts somewhere random
+        v_fy_next = where(abs(v_o) < 30, v_o, random_field(-1, 1))
+    }
+
+    step v_fc {
+        v_cc = where(at(v_r1) < v_p0, v_col0, where(at(v_r1) < v_p1, v_col1, v_col2))
+        v_fc_next = (at(v_fc) + v_cc) * 0.5
+    }
+
+    step v_r1 {
+        v_r1_next = random_field(0, 1)
+    }
+
+    step v_r2 {
+        v_r2_next = random_field(0, 1)
+    }
+
+    draw {
+        plot_if 0
+        color 0
+        opacity 0
+    }
+}
+
+# ----------------------------------------------------------- the picture ----
+v_size = 64
+v_n = v_size * v_size
+create_array(v_d, v_n)       # density (fades)
+create_array(v_ci, v_n)      # blended colour coordinate
+grid_fill(v_d, 0)
+grid_fill(v_ci, 0)
+v_dref = 20                  # density that reads as full brightness (adapts)
+v_hue = random(0, 98, 0)     # palette start
+v_span = 45                  # palette width
+v_flash = 0
+
+grid_program picture {
+    size v_size
+    cell 1
+    fields v_d, v_ci
+    steps 1
+    boundary clamp
+
+    step v_d {
+        v_d_next = at(v_d) * v_keep
+    }
+
+    step v_ci {
+        v_ci_next = at(v_ci)
+    }
+
+    draw {
+        # a small floor hides one-off stray points, so only structure glows
+        plot_if at(v_d) > v_floor
+        color (99 + v_hue + v_span * at(v_ci)) - 99 * floor((99 + v_hue + v_span * at(v_ci)) / 99)
+        opacity clamp((pow((at(v_d) - v_floor) / v_dref, v_gamma) * 100 + v_flash) * v_fade, 1, 100)
+    }
+}
+
+# view: centre (v_ox, v_oy) and zoom (px per unit), fitted to the flame
+v_ox = 0
+v_oy = 0
+v_zs = 14
+v_fade = 0
+create_array(v_occ, 1024)    # 32x32 coverage stamps (spot collapsed flames)
+v_now = 0
+v_cover = 500
+
+# drop every point into the picture; gather fitting and coverage stats
+def splat {
+    v_sumx = 0
+    v_sumy = 0
+    v_adx = 0
+    v_ady = 0
+    v_dmax = 0
+    v_cover = 0
+    for v_i in (0, v_np - 1, 1)
+        v_dx = v_fx[v_i] - v_ox
+        v_dy = v_fy[v_i] - v_oy
+        v_sumx = v_sumx + v_dx
+        v_sumy = v_sumy + v_dy
+        v_adx = v_adx + abs(v_dx)
+        v_ady = v_ady + abs(v_dy)
+        v_sx = 32 + v_dx * v_zs
+        v_sy = 32 - v_dy * v_zs
+        if v_sx >= 0 and v_sx < 64 and v_sy >= 0 and v_sy < 64 then
+            v_c = int(v_sy) * v_size + int(v_sx)
+            v_dd = v_d[v_c] + 1
+            v_d[v_c] = v_dd
+            v_dmax = max(v_dmax, v_dd)
+            v_ci[v_c] = v_ci[v_c] * 0.82 + v_fc[v_i] * 0.18
+            v_c32 = int(v_sy / 2) * 32 + int(v_sx / 2)
+            if v_occ[v_c32] != v_now then
+                v_occ[v_c32] = v_now
+                v_cover = v_cover + 1
+            endif
+        endif
+    endfor v_i
+    # glide the view toward the flame's centre and spread
+    v_mx = v_sumx / v_np
+    v_my = v_sumy / v_np
+    v_spread = max(0.05, max(v_adx, v_ady) / v_np)
+    if v_spread < 1000 then
+        v_ox = v_ox + v_mx * 0.06
+        v_oy = v_oy + v_my * 0.06
+        v_zs = v_zs + (24 / (1.9 * v_spread) - v_zs) * 0.06
+    endif
+    v_zs = max(3, min(80, v_zs))
+    v_dref = v_dref * 0.95 + max(4, v_dmax * 0.55) * 0.05
+}
+
+# ------------------------------------------------------- new random flame ----
+# variation odds: linear 12%, sinusoidal 26%, spherical 14%, swirl 30%,
+# horseshoe 18%
+def pick_var {
+    v_rv = random(0, 99, 0)
+    v_pick = 4
+    if v_rv < 12 then
+        v_pick = 0
+    elseif v_rv < 38 then
+        v_pick = 1
+    elseif v_rv < 52 then
+        v_pick = 2
+    elseif v_rv < 82 then
+        v_pick = 3
+    endif
+}
+v_pick = 0
+
+# writes a fresh parameter set into v_PB
+def random_flame {
+    v_q = 0
+    v_colr = random(0, 0.3, 3)
+    for v_k in (0, 2, 1)
+        # affine: a gentle contraction with some rotation and shear
+        v_sc = random(0.45, 1.0, 3)
+        v_an = random(0, 6.28, 3)
+        v_sh = random(-0.5, 0.5, 3)
+        v_PB[v_q] = cos(v_an) * v_sc
+        v_PB[v_q + 1] = 0 - sin(v_an) * v_sc + v_sh
+        v_PB[v_q + 2] = random(-1, 1, 3)
+        v_PB[v_q + 3] = sin(v_an) * v_sc
+        v_PB[v_q + 4] = cos(v_an) * v_sc
+        v_PB[v_q + 5] = random(-1, 1, 3)
+        # one or two variations, weights summing to about 1
+        for v_j in (0, 4, 1)
+            v_PB[v_q + 6 + v_j] = 0
+        endfor v_j
+        # pick variations, favouring the silky ones (swirl, sinusoidal)
+        call pick_var
+        v_va = v_pick
+        call pick_var
+        v_vb = v_pick
+        v_wa = random(0.4, 1, 3)
+        v_PB[v_q + 6 + v_va] = v_wa
+        v_PB[v_q + 6 + v_vb] = v_PB[v_q + 6 + v_vb] + (1 - v_wa)
+        # colour spread across the transforms
+        v_PB[v_q + 11] = v_colr + v_k * 0.35
+        v_q = v_q + 12
+    endfor v_k
+    v_pa_ = random(0.2, 0.5, 3)
+    v_pb_ = random(0.2, 0.5, 3)
+    v_PB[v_q] = v_pa_
+    v_PB[v_q + 1] = v_pa_ + v_pb_
+    # symmetry for this flame: none most often, else 2..6-fold
+    v_sym_next = 1
+    v_sr = random(0, 9, 0)
+    if v_sr >= 5 then
+        v_sym_next = random(2, 6, 0)
+    endif
+}
+
+# set the live parameters from the A -> B glide at v_mix
+def apply_params {
+    v_a0 = v_PA[0] + (v_PB[0] - v_PA[0]) * v_mix
+    v_b0 = v_PA[1] + (v_PB[1] - v_PA[1]) * v_mix
+    v_c0 = v_PA[2] + (v_PB[2] - v_PA[2]) * v_mix
+    v_d0 = v_PA[3] + (v_PB[3] - v_PA[3]) * v_mix
+    v_e0 = v_PA[4] + (v_PB[4] - v_PA[4]) * v_mix
+    v_f0 = v_PA[5] + (v_PB[5] - v_PA[5]) * v_mix
+    v_w00 = v_PA[6] + (v_PB[6] - v_PA[6]) * v_mix
+    v_w01 = v_PA[7] + (v_PB[7] - v_PA[7]) * v_mix
+    v_w02 = v_PA[8] + (v_PB[8] - v_PA[8]) * v_mix
+    v_w03 = v_PA[9] + (v_PB[9] - v_PA[9]) * v_mix
+    v_w04 = v_PA[10] + (v_PB[10] - v_PA[10]) * v_mix
+    v_col0 = v_PA[11] + (v_PB[11] - v_PA[11]) * v_mix
+    v_a1 = v_PA[12] + (v_PB[12] - v_PA[12]) * v_mix
+    v_b1 = v_PA[13] + (v_PB[13] - v_PA[13]) * v_mix
+    v_c1 = v_PA[14] + (v_PB[14] - v_PA[14]) * v_mix
+    v_d1 = v_PA[15] + (v_PB[15] - v_PA[15]) * v_mix
+    v_e1 = v_PA[16] + (v_PB[16] - v_PA[16]) * v_mix
+    v_f1 = v_PA[17] + (v_PB[17] - v_PA[17]) * v_mix
+    v_w10 = v_PA[18] + (v_PB[18] - v_PA[18]) * v_mix
+    v_w11 = v_PA[19] + (v_PB[19] - v_PA[19]) * v_mix
+    v_w12 = v_PA[20] + (v_PB[20] - v_PA[20]) * v_mix
+    v_w13 = v_PA[21] + (v_PB[21] - v_PA[21]) * v_mix
+    v_w14 = v_PA[22] + (v_PB[22] - v_PA[22]) * v_mix
+    v_col1 = v_PA[23] + (v_PB[23] - v_PA[23]) * v_mix
+    v_a2 = v_PA[24] + (v_PB[24] - v_PA[24]) * v_mix
+    v_b2 = v_PA[25] + (v_PB[25] - v_PA[25]) * v_mix
+    v_c2 = v_PA[26] + (v_PB[26] - v_PA[26]) * v_mix
+    v_d2 = v_PA[27] + (v_PB[27] - v_PA[27]) * v_mix
+    v_e2 = v_PA[28] + (v_PB[28] - v_PA[28]) * v_mix
+    v_f2 = v_PA[29] + (v_PB[29] - v_PA[29]) * v_mix
+    v_w20 = v_PA[30] + (v_PB[30] - v_PA[30]) * v_mix
+    v_w21 = v_PA[31] + (v_PB[31] - v_PA[31]) * v_mix
+    v_w22 = v_PA[32] + (v_PB[32] - v_PA[32]) * v_mix
+    v_w23 = v_PA[33] + (v_PB[33] - v_PA[33]) * v_mix
+    v_w24 = v_PA[34] + (v_PB[34] - v_PA[34]) * v_mix
+    v_col2 = v_PA[35] + (v_PB[35] - v_PA[35]) * v_mix
+    v_p0 = v_PA[36] + (v_PB[36] - v_PA[36]) * v_mix
+    v_p1 = v_PA[37] + (v_PB[37] - v_PA[37]) * v_mix
+}
+
+def b_to_a {
+    for v_i in (0, v_np_params - 1, 1)
+        v_PA[v_i] = v_PB[v_i]
+    endfor v_i
+}
+
+# ---------------------------------------------------------------- show ----
+#   GLIDE  coefficients slide smoothly to new values (v_glide_secs each)
+#   BURST  after v_flame_secs: a brand-new flame from scattered noise
+v_mix = 0
+v_gf = 0
+v_glide_len = int(v_glide_secs * v_fps)
+v_flame_t = 0
+v_bad = 0
+v_since = 0
+v_dmax = 50
+v_frame = 0
+
+call random_flame
+call b_to_a
+v_sym = v_sym_next
+call random_flame
+call apply_params
+
+def burst {
+    call random_flame
+    call b_to_a
+    v_sym = v_sym_next
+    call random_flame
+    v_mix = 0
+    v_gf = 0
+    call scatter_points
+    grid_fill(v_d, 0)
+    v_ox = 0
+    v_oy = 0
+    v_flash = 35
+    v_fade = 0.2
+    v_hue = v_hue + random(20, 50, 0)
+    if v_hue >= 99 then
+        v_hue = v_hue - 99
+    endif
+    v_span = random(30, 60, 0)
+    v_bad = 0
+    v_since = 0
+    v_flame_t = 0
+}
+
+while true then
+    # glide
+    v_u = v_gf / v_glide_len
+    v_mix = v_u * v_u * (3 - 2 * v_u)
+    call apply_params
+    v_gf = v_gf + 1
+    v_flame_t = v_flame_t + 1
+    if v_flame_t >= v_flame_secs * v_fps then
+        call burst
+    elseif v_gf >= v_glide_len then
+        # next glide; symmetry only changes on a burst, so glides stay smooth
+        call b_to_a
+        call random_flame
+        v_mix = 0
+        v_gf = 0
+        v_glide_len = int(v_glide_secs * v_fps * random(0.8, 1.2, 2))
+    endif
+
+    # a flame that collapsed to a few dots, or smeared into structureless
+    # fog (wide coverage but no bright concentration), gets replaced
+    v_since = v_since + 1
+    if v_since > 2 * v_fps and (v_cover < 70 or (v_cover > 460 and v_dmax < 22)) then
+        v_bad = v_bad + 1
+    else
+        v_bad = 0
+    endif
+    if v_bad > v_fps then
+        call burst
+    endif
+
+    v_hue = v_hue + 0.02 * v_speed
+    if v_hue >= 99 then
+        v_hue = v_hue - 99
+    endif
+    v_flash = v_flash * 0.9
+    v_fade = min(1, v_fade + 0.04)
+
+    v_now = v_now + 1
+    begin_frame
+        grid_step(flame)
+        call splat
+        grid_step(picture)
+    end_frame
+    v_frame = v_frame + 1
+endwhile

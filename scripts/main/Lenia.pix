@@ -1,0 +1,309 @@
+# Lenia — soft glowing cells that grow, divide and colonise
+#
+# Lenia is a "continuous Game of Life": every pixel holds a smooth amount
+# of life (0..1) instead of on/off, and senses a wide ring around itself
+# rather than its 8 neighbours. With the right rule, a few seed cells
+# pulse, bud and DIVIDE, and their offspring keep dividing until a
+# glowing colony fills the board. Then a famine sets in: the cells
+# shrink and wink out one by one, and a new species is seeded in new
+# colours.
+#
+# Rule: U = ring-shaped sensing of the life field A
+#       A += dt * (2 * exp(-(U - mu)^2 / (2 sigma^2)) - 1) - hunger
+# The ring is built natively from two blurs (narrow and wide): the wide
+# blur minus part of the narrow one gives a ring-like neighbourhood,
+# normalised so its weights sum to 1. Each blur is repeated diffusion,
+# all inside grid_programs (C++), so the whole 64x64 runs every frame.
+# (Diffusion uses 0.2 per step: at 0.25 a pixel checkerboard never fades
+#  and the patterns turn to hatched noise.)
+
+fps(20)
+throttle(0)
+
+v_size = 64
+v_n = v_size * v_size
+
+create_array(v_A, v_n)       # life 0..1
+create_array(v_B1, v_n)      # narrow blur of life
+create_array(v_B2, v_n)      # wide blur of life
+grid_fill(v_A, 0)
+grid_fill(v_B1, 0)
+grid_fill(v_B2, 0)
+
+# ------------------------------------------------------------- species ----
+# n1, n2 = blur steps (ring size), c = ring shape, mu/sigma = growth band
+v_species = 2
+create_array(v_sn1, v_species)
+create_array(v_sn2, v_species)
+create_array(v_sc, v_species)
+create_array(v_smu, v_species)
+create_array(v_ssg, v_species)
+v_sn1[0] = 19
+v_sn2[0] = 22
+v_sc[0] = 0.28
+v_smu[0] = 0.166
+v_ssg[0] = 0.0238
+v_sn1[1] = 16
+v_sn2[1] = 20
+v_sc[1] = 0.30
+v_smu[1] = 0.186
+v_ssg[1] = 0.0262
+
+v_n1 = 19
+v_n2 = 22
+v_c = 0.28
+v_mu = 0.166
+v_sg = 0.0238
+v_dt = 0.05                  # small steps: at 0.1 the faint haze wobbles
+                             # up/down every frame (visible flicker)
+v_substeps = 2               # Lenia steps per frame (keeps the pace at 0.1/frame)
+v_hunger = 0                 # famine: steady drain that makes cells shrink away
+v_k1 = 0.2                   # famine patch pattern (set per famine)
+v_k2 = 0.2
+v_p1 = 0
+v_p2 = 0
+v_eul = 2.718281828
+
+# --------------------------------------------------------------- colour ----
+v_hue = random(0, 98, 0)
+v_span = 22                  # hue change from faint edge to bright core
+v_fade = 1
+
+# 1. copy life into the narrow-blur field
+grid_program lenia_copy1 {
+    size v_size
+    cell 1
+    fields v_A, v_B1
+    steps 1
+    boundary wrap
+    step v_A {
+        v_A_next = at(v_A)
+    }
+    step v_B1 {
+        v_B1_next = at(v_A)
+    }
+    draw {
+        plot_if 0
+        color 0
+        opacity 0
+    }
+}
+
+# 2. narrow blur (repeated diffusion)
+grid_program lenia_blur1 {
+    size v_size
+    cell 1
+    fields v_B1
+    steps v_n1
+    boundary wrap
+    step v_B1 {
+        v_B1_next = at(v_B1) + 0.2 * lap(v_B1)
+    }
+    draw {
+        plot_if 0
+        color 0
+        opacity 0
+    }
+}
+
+# 3. carry the narrow blur on into the wide-blur field
+grid_program lenia_copy2 {
+    size v_size
+    cell 1
+    fields v_B1, v_B2
+    steps 1
+    boundary wrap
+    step v_B1 {
+        v_B1_next = at(v_B1)
+    }
+    step v_B2 {
+        v_B2_next = at(v_B1)
+    }
+    draw {
+        plot_if 0
+        color 0
+        opacity 0
+    }
+}
+
+# 4. wide blur (more diffusion on top of the narrow one)
+grid_program lenia_blur2 {
+    size v_size
+    cell 1
+    fields v_B2
+    steps v_n2
+    boundary wrap
+    step v_B2 {
+        v_B2_next = at(v_B2) + 0.2 * lap(v_B2)
+    }
+    draw {
+        plot_if 0
+        color 0
+        opacity 0
+    }
+}
+
+# 5. growth rule, and the picture
+grid_program lenia_grow {
+    size v_size
+    cell 1
+    fields v_A, v_B1, v_B2
+    steps 1
+    boundary wrap
+    step v_A {
+        v_U = (at(v_B2) - v_c * at(v_B1)) / (1 - v_c)
+        v_G = 2 * pow(v_eul, 0 - (v_U - v_mu) * (v_U - v_mu) / (2 * v_sg * v_sg)) - 1
+        # famine: hunger rises everywhere, strongest in random smooth patches,
+        # so cells starve patch by patch rather than all at once
+        v_patch = 0.35 + 0.65 * (0.5 + 0.5 * sin(grid_x * v_k1 + v_p1) * cos(grid_y * v_k2 + v_p2))
+        v_A_next = clamp(at(v_A) + v_dt * v_G - v_hunger * v_patch, 0, 1)
+    }
+    step v_B1 {
+        v_B1_next = at(v_B1)
+    }
+    step v_B2 {
+        v_B2_next = at(v_B2)
+    }
+    draw {
+        plot_if 0
+        color 0
+        opacity 0
+    }
+}
+
+# 6. the picture (once per frame)
+grid_program lenia_show {
+    size v_size
+    cell 1
+    fields v_A
+    steps 1
+    boundary wrap
+    step v_A {
+        v_A_next = at(v_A)
+    }
+    draw {
+        # glowing membranes: each cell's rim (where life drops off sharply)
+        # is bright and hue-shifted, its interior softer
+        plot_if at(v_A) > 0.06
+        color (99 + v_hue + v_span * clamp(0 - lap(v_A) * 1.2, 0, 1)) - 99 * floor((99 + v_hue + v_span * clamp(0 - lap(v_A) * 1.2, 0, 1)) / 99)
+        opacity clamp(pow(at(v_A), 1.6) * (42 + 58 * clamp(0 - lap(v_A) * 1.5, 0, 1)) * v_fade, 1, 100)
+    }
+}
+
+# ------------------------------------------------------------- seeding ----
+# a few patches of random life; they pulse, bud and divide
+def seed_cells {
+    grid_fill(v_A, 0)
+    v_blobs = random(2, 4, 0)
+    for v_b in (1, v_blobs, 1)
+        v_cx = random(10, 53, 0)
+        v_cy = random(10, 53, 0)
+        for v_dy in (-6, 5, 1)
+            for v_dx in (-6, 5, 1)
+                if random(0, 9, 0) < 7 then
+                    v_A[(v_cy + v_dy) * v_size + v_cx + v_dx] = random(0, 1, 3)
+                endif
+            endfor v_dx
+        endfor v_dy
+    endfor v_b
+}
+
+def new_species {
+    v_sp = random(0, v_species - 1, 0)
+    v_n1 = v_sn1[v_sp]
+    v_n2 = v_sn2[v_sp]
+    v_c = v_sc[v_sp]
+    v_mu = v_smu[v_sp] + random(-0.003, 0.003, 4)
+    v_sg = v_ssg[v_sp]
+    v_hue = v_hue + random(20, 50, 0)
+    if v_hue >= 99 then
+        v_hue = v_hue - 99
+    endif
+    v_span = random(15, 30, 0)
+    v_hunger = 0
+    call seed_cells
+}
+
+# life on the board, estimated from the same 256 spread-out cells each
+# time (random cells would be too noisy to tell when growth has stopped)
+def sample_mass {
+    v_mass = 0
+    for v_k in (0, 255, 1)
+        v_mass = v_mass + v_A[(v_k * 16 + (v_k % 16) * 67) % v_n]
+    endfor v_k
+    v_mass = v_mass / 256
+}
+
+# ----------------------------------------------------------------- show ----
+#   0 GROW    seed cells divide and colonise the board
+#   1 FAMINE  a steady drain: cells shrink and wink out
+#   2 REST    a dark beat, then a new species
+v_phase = 0
+v_pf = 0
+v_grow_len = random(620, 820, 0)
+v_mass = 0
+v_mass_prev = 0
+v_still = 0
+call new_species
+
+while true then
+    if v_pf % 20 == 0 then
+        call sample_mass
+    endif
+    if v_phase == 0 then
+        v_fade = min(1, v_pf / 20 + 0.3)
+        # died out early (unlucky seed): try again
+        if v_pf > 60 and v_mass < 0.002 then
+            call new_species
+            v_pf = 0
+            v_still = 0
+        endif
+        # once the colony stops spreading, hold it a few seconds, then famine
+        if v_pf % 20 == 0 then
+            if abs(v_mass - v_mass_prev) < 0.004 and v_pf > 120 then
+                v_still = v_still + 1
+            else
+                v_still = 0
+            endif
+            v_mass_prev = v_mass
+        endif
+        if v_pf >= v_grow_len or v_still >= 6 then
+            v_phase = 1
+            v_pf = 0
+            # a fresh patchwork for this famine (whole waves across the board,
+            # so the pattern stays seamless where the edges wrap)
+            v_k1 = random(1, 3, 0) * 6.2831853 / 64
+            v_k2 = random(1, 3, 0) * 6.2831853 / 64
+            v_p1 = random(0, 6.28, 2)
+            v_p2 = random(0, 6.28, 2)
+        endif
+    elseif v_phase == 1 then
+        # hunger ramps up; the hungriest patches empty first
+        v_hunger = min(0.08, v_pf * 0.00055)
+        if v_mass < 0.002 or v_pf > 200 then
+            v_phase = 2
+            v_pf = 0
+        endif
+    else
+        if v_pf >= 30 then
+            call new_species
+            v_phase = 0
+            v_pf = 0
+            v_grow_len = random(620, 820, 0)
+            v_still = 0
+        endif
+    endif
+
+    begin_frame
+        for v_ss in (1, v_substeps, 1)
+            grid_step(lenia_copy1)
+            grid_step(lenia_blur1)
+            grid_step(lenia_copy2)
+            grid_step(lenia_blur2)
+            grid_step(lenia_grow)
+        endfor v_ss
+        grid_step(lenia_show)
+    end_frame
+
+    v_pf = v_pf + 1
+endwhile

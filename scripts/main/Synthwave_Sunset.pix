@@ -1,0 +1,452 @@
+# ============================================================
+# SYNTHWAVE SUNSET
+# 64x64 retro-wave scene: nebula sky, twinkling stars, a striped
+# neon sun, two wireframe mountain ranges and a perspective grid.
+#
+# Slow:  nebula haze drifts, sun breathes and bobs, mountains pan
+#        with parallax (far range slower than near range).
+# Fast:  grid rushes toward you, sun stripes slide down, stars
+#        twinkle, shooting stars streak past, and every so often an
+#        energy pulse ripples across the near peaks.
+# A slow "boost" cycle speeds everything up, then eases off.
+#
+# Layers (back -> front):
+#   0  sky + nebula (redrawn every 3rd frame)
+#   5  twinkling stars
+#   8  shooting stars (burnout trails, never cleared)
+#  10  sun + glow
+#  20  far mountain range
+#  30  near mountain range
+#  40  ground + grid
+#  45  horizon glow
+# ============================================================
+
+fps(30)
+
+# ---------------- Scene constants ----------------
+v_H = 46                  # horizon row
+v_gspan = 63 - v_H        # ground rows below the horizon
+v_t = 0
+
+# ---------------- Sky gradient (static per row) ----------------
+create_array(v_skh, 64, numeric)
+create_array(v_ski, 64, numeric)
+for v_y in (0, v_H, 1)
+    v_f = v_y / v_H
+    v_skh[v_y] = 65 + v_f * 12          # blue at top -> violet at horizon
+    v_ski[v_y] = 30 + v_f * v_f * 32    # deeper up high, glowing near horizon
+endfor v_y
+
+create_array(v_cw, 64, numeric)
+create_array(v_rw, 64, numeric)
+
+# ---------------- Stars ----------------
+v_nstars = 48
+create_array(v_stx, v_nstars, numeric)
+create_array(v_sty, v_nstars, numeric)
+create_array(v_stb, v_nstars, numeric)
+create_array(v_sta, v_nstars, numeric)
+create_array(v_stp, v_nstars, numeric)
+create_array(v_sts, v_nstars, numeric)
+for v_i in (0, v_nstars - 1, 1)
+    v_stx[v_i] = random(0, 63, 0)
+    v_sty[v_i] = random(0, 40, 0)
+    v_stb[v_i] = random(15, 55, 0)
+    v_sta[v_i] = random(10, 40, 0)
+    v_stp[v_i] = random(0, 6.28, 2)
+    v_sts[v_i] = random(0.05, 0.25, 2)
+endfor v_i
+
+# ---------------- Shooting star ----------------
+v_ss_on = 0
+v_ssx = 0
+v_ssy = 0
+v_ssvx = 0
+v_ssvy = 0
+
+# ---------------- Sun ----------------
+v_sun_r = 14
+v_sphase = 0
+
+# ---------------- Mountain ranges ----------------
+# Each range: N ridge vertices spaced v_sp apart, wrapping around.
+# Even vertices are peaks, odd vertices are saddles. A row of "mid"
+# vertices between ridge and horizon makes the triangle mesh.
+v_far_n = 14
+v_far_sp = 10
+create_array(v_far_ry, v_far_n, numeric)
+create_array(v_far_my, v_far_n, numeric)
+create_array(v_far_mj, v_far_n, numeric)
+for v_i in (0, v_far_n - 1, 1)
+    if v_i % 2 == 0 then
+        v_far_ry[v_i] = v_H - random(14, 25, 0)
+    else
+        v_far_ry[v_i] = v_H - random(6, 13, 0)
+    endif
+    v_far_mj[v_i] = random(-2, 2, 0)
+endfor v_i
+
+v_near_n = 16
+v_near_sp = 8
+create_array(v_near_ry, v_near_n, numeric)
+create_array(v_near_my, v_near_n, numeric)
+create_array(v_near_mj, v_near_n, numeric)
+for v_i in (0, v_near_n - 1, 1)
+    if v_i % 2 == 0 then
+        v_near_ry[v_i] = v_H - random(9, 18, 0)
+    else
+        v_near_ry[v_i] = v_H - random(3, 7, 0)
+    endif
+    v_near_mj[v_i] = random(-2, 2, 0)
+endfor v_i
+
+# Mid vertices sit halfway between the ridge midpoint and the horizon
+for v_i in (0, v_far_n - 1, 1)
+    v_j = (v_i + 1) % v_far_n
+    v_far_my[v_i] = ((v_far_ry[v_i] + v_far_ry[v_j]) / 2 + v_H) / 2 + random(-1, 1, 0)
+endfor v_i
+for v_i in (0, v_near_n - 1, 1)
+    v_j = (v_i + 1) % v_near_n
+    v_near_my[v_i] = ((v_near_ry[v_i] + v_near_ry[v_j]) / 2 + v_H) / 2 + random(-1, 1, 0)
+endfor v_i
+
+v_pan = 0
+# Steering: alternate driving straight with drifting left or right.
+v_panv = 0                # current sideways speed (eases toward target)
+v_pan_target = 0
+v_steer_state = 0         # 0 = straight, 1 = turning
+v_steer_timer = 90
+
+# ---------------- Energy pulse across near peaks ----------------
+v_pulse_on = 0
+v_pulse_x = -20
+v_pulse_amp = 0
+v_pulse_wait = 150
+
+# ---------------- Ground grid ----------------
+v_vp = v_H - 30             # grid vanishing point (well above the horizon)
+v_gfocal = 63 - v_vp        # z = 1 lands on the bottom row
+v_nz = 4
+v_z_near = 1.0
+v_z_far = v_gfocal / (v_H + 1 - v_vp)   # farthest line sits at the mountain foot
+create_array(v_gz, v_nz, numeric)
+for v_i in (0, v_nz - 1, 1)
+    v_gz[v_i] = v_z_near + v_i * ((v_z_far - v_z_near) / v_nz)
+endfor v_i
+v_gsp = 13                # vertical line spacing at the bottom row
+
+# ============================================================
+# Procedures
+# ============================================================
+
+# Nebula sky, written as one mplot batch
+def draw_sky {
+    for v_x in (0, 63, 1)
+        v_cw[v_x] = sin(v_x * 0.09 + v_t * 0.011) + 0.6 * sin(v_x * 0.23 - v_t * 0.019)
+    endfor v_x
+    for v_y in (0, v_H, 1)
+        v_rw[v_y] = sin(v_y * 0.15 - v_t * 0.009) + 0.5 * cos(v_y * 0.31 + v_t * 0.013)
+    endfor v_y
+    for v_y in (0, v_H - 1, 1)
+        v_rh = v_skh[v_y]
+        v_ri = v_ski[v_y]
+        v_rr = v_rw[v_y]
+        for v_x in (0, 63, 1)
+            v_n = max(v_cw[v_x] * v_rr, 0)
+            mplot(v_x, v_y, floor(min(v_rh + v_n * 4, 84)), min(v_ri + v_n * 14, 85))
+        endfor v_x
+    endfor v_y
+}
+
+def draw_stars {
+    for v_i in (0, v_nstars - 1, 1)
+        v_b = v_stb[v_i] + v_sta[v_i] * sin(v_t * v_sts[v_i] + v_stp[v_i])
+        if v_b >= 1 then
+            mplot(v_stx[v_i], v_sty[v_i], white, v_b)
+        endif
+    endfor v_i
+}
+
+def update_shooting_star {
+    if v_ss_on == 0 then
+        if random(0, 1000, 0) < 6 + v_boost * 25 then
+            v_ss_on = 1
+            v_ssx = random(20, 70, 0)
+            v_ssy = random(0, 14, 0)
+            v_ssvx = 0 - random(1.4, 2.4, 1)
+            v_ssvy = random(0.4, 0.9, 2)
+        endif
+    endif
+    if v_ss_on == 1 then
+        set_layer(8)
+        for v_k in (0, 1, 1)
+            v_ssx = v_ssx + v_ssvx / 2
+            v_ssy = v_ssy + v_ssvy / 2
+            plot(int(v_ssx), int(v_ssy), lavender, 70, 450, fade)
+        endfor v_k
+        plot(int(v_ssx), int(v_ssy), white, 100, 120, fade)
+        if v_ssx < -4 or v_ssy > 40 then
+            v_ss_on = 0
+        endif
+    endif
+}
+
+def draw_sun {
+    v_cy = floor(25 + sin(v_t * 0.012) * 1.5)
+    v_breath = sin(v_t * 0.007) * 3
+    v_rr = v_sun_r * v_sun_r
+    # glow: solid bands outside the disc, drawn row by row so no sky
+    # shows through between the glow and the sun
+    for v_dy in (0 - v_sun_r - 3, v_sun_r + 3, 1)
+        v_y = v_cy + v_dy
+        if v_y >= 0 and v_y < v_H then
+            v_d2 = v_dy * v_dy
+            v_hs = -1
+            if v_d2 <= v_rr then
+                v_hs = floor(sqrt(v_rr - v_d2))
+            endif
+            v_g3 = (v_sun_r + 3) * (v_sun_r + 3) - v_d2
+            v_g2 = (v_sun_r + 2) * (v_sun_r + 2) - v_d2
+            v_g1 = (v_sun_r + 1) * (v_sun_r + 1) - v_d2
+            if v_g3 >= 0 then
+                v_h3 = floor(sqrt(v_g3))
+                v_h2 = v_hs
+                if v_g2 >= 0 then
+                    v_h2 = max(floor(sqrt(v_g2)), v_hs)
+                endif
+                v_h1 = v_hs
+                if v_g1 >= 0 then
+                    v_h1 = max(floor(sqrt(v_g1)), v_hs)
+                endif
+                if v_h3 > v_h2 then
+                    draw_line(32 - v_h3, v_y, 31 - v_h2, v_y, 84, 30)
+                    draw_line(33 + v_h2, v_y, 32 + v_h3, v_y, 84, 30)
+                endif
+                if v_h2 > v_h1 then
+                    draw_line(32 - v_h2, v_y, 31 - v_h1, v_y, 87, 45)
+                    draw_line(33 + v_h1, v_y, 32 + v_h2, v_y, 87, 45)
+                endif
+                if v_h1 > v_hs then
+                    draw_line(32 - v_h1, v_y, 31 - v_hs, v_y, 90, 60)
+                    draw_line(33 + v_hs, v_y, 32 + v_h1, v_y, 90, 60)
+                endif
+            endif
+        endif
+    endfor v_dy
+    for v_dy in (0 - v_sun_r, v_sun_r, 1)
+        v_y = v_cy + v_dy
+        if v_y >= 0 and v_y < v_H then
+            v_tt = (v_dy + v_sun_r) / (2 * v_sun_r)
+            v_gap = 0
+            if v_tt > 0.42 then
+                v_local = (v_tt - 0.42) / 0.58
+                v_pos = fmod(v_dy - v_sphase + 600, 6)
+                if v_pos < 0.5 + v_local * 2.8 then
+                    v_gap = 1
+                endif
+            endif
+            if v_gap == 0 then
+                v_hw = floor(sqrt(v_rr - v_dy * v_dy))
+                v_hue = 20 + v_breath - v_tt * 34
+                if v_hue < 0 then
+                    v_hue = v_hue + 100
+                endif
+                draw_line(32 - v_hw, v_y, 32 + v_hw, v_y, floor(v_hue), 95 - v_tt * 10)
+            endif
+        endif
+    endfor v_dy
+}
+
+# One wireframe mountain range. Arrays are shared; scalars are local.
+#   v_off: pan offset, v_fc/v_fi: fill colour/intensity, v_wc/v_wi: mesh
+#   colour/intensity, v_rc/v_ri: ridge colour/intensity, v_lift: 1 = pulse
+def draw_range(v_ry, v_my, v_mj, v_n, v_sp, v_off, v_fc, v_fi, v_wc, v_wi, v_rc, v_ri, v_lift) {
+    v_len = v_n * v_sp
+    v_off = fmod(v_off, v_len)
+    if v_off < 0 then
+        v_off = v_off + v_len
+    endif
+    for v_i in (0, v_n - 1, 1)
+        v_x0 = v_i * v_sp - v_off
+        if v_x0 < 0 - v_sp then
+            v_x0 = v_x0 + v_len
+        endif
+        if v_x0 < 64 then
+            v_j = (v_i + 1) % v_n
+            v_x1 = v_x0 + v_sp
+            v_y0 = v_ry[v_i]
+            v_y1 = v_ry[v_j]
+            v_ym = v_my[v_i]
+            v_xm = v_x0 + v_sp / 2 + v_mj[v_i]
+            v_xn = v_x1 + v_sp / 2 + v_mj[v_j]
+            v_yn = v_my[v_j]
+            v_glow = 0
+            if v_lift == 1 then
+                v_d = v_x0 - v_pulse_x
+                v_l0 = v_pulse_amp * exp(0 - v_d * v_d / 70)
+                v_d = v_x1 - v_pulse_x
+                v_l1 = v_pulse_amp * exp(0 - v_d * v_d / 70)
+                v_y0 = v_y0 - v_l0
+                v_y1 = v_y1 - v_l1
+                v_ym = v_ym - (v_l0 + v_l1) / 4
+                v_yn = v_yn - v_l1 / 2
+                v_glow = (v_l0 + v_l1) * 4
+            endif
+            # dark fill under the ridge
+            v_xa = max(ceil(v_x0), 0)
+            v_xb = min(floor(v_x1), 63)
+            if v_xa <= v_xb then
+                for v_x in (v_xa, v_xb, 1)
+                    v_yy = v_y0 + (v_y1 - v_y0) * (v_x - v_x0) / v_sp
+                    draw_line(v_x, int(v_yy), v_x, v_H, v_fc, v_fi)
+                endfor v_x
+            endif
+            # triangle mesh
+            v_wint = min(v_wi + v_glow, 100)
+            draw_line(int(v_x0), int(v_y0), int(v_xm), int(v_ym), v_wc, v_wint)
+            draw_line(int(v_x1), int(v_y1), int(v_xm), int(v_ym), v_wc, v_wint)
+            draw_line(int(v_xm), int(v_ym), int(v_xn), int(v_yn), v_wc, v_wint)
+            draw_line(int(v_xm), int(v_ym), int(v_x0), v_H, v_wc, v_wint)
+            draw_line(int(v_xm), int(v_ym), int(v_x1), v_H, v_wc, v_wint)
+            # glowing ridge line on top
+            draw_line(int(v_x0), int(v_y0), int(v_x1), int(v_y1), v_rc, min(v_ri + v_glow, 100))
+        endif
+    endfor v_i
+}
+
+def draw_ground {
+    # violet floor, brighter toward the viewer
+    # darker in the distance, brighter toward the viewer
+    for v_y in (v_H + 1, 63, 1)
+        v_d = (v_y - v_H) / v_gspan
+        draw_line(0, v_y, 63, v_y, 77, 3 + v_d * v_d * 24)
+    endfor v_y
+    # The grid is a flat floor that ENDS at the foot of the mountains:
+    # its vanishing point sits high above the horizon, so lines stay
+    # evenly spaced where they meet the mountain base instead of
+    # bunching up as if the floor ran on behind the peaks.
+    v_goff = fmod(v_pan, v_gsp)
+    # each line in three segments that brighten as they come toward you
+    v_ya = v_H + 1
+    v_yb = v_H + 6
+    v_yc = v_H + 11
+    v_ka = (v_ya - v_vp) / (63 - v_vp)
+    v_kb = (v_yb - v_vp) / (63 - v_vp)
+    v_kc = (v_yc - v_vp) / (63 - v_vp)
+    for v_k in (-7, 7, 1)
+        v_bx = v_k * v_gsp - v_goff
+        draw_line(int(32 + v_bx * v_ka), v_ya, int(32 + v_bx * v_kb), v_yb, 83, 18)
+        draw_line(int(32 + v_bx * v_kb), v_yb, int(32 + v_bx * v_kc), v_yc, 83, 40)
+        draw_line(int(32 + v_bx * v_kc), v_yc, int(32 + v_bx), 63, 83, 70)
+    endfor v_k
+    # cross lines rushing toward the viewer
+    for v_i in (0, v_nz - 1, 1)
+        v_py = floor(v_vp + v_gfocal / v_gz[v_i])
+        if v_py > v_H and v_py <= 63 then
+            v_depth = (v_py - v_H) / v_gspan
+            draw_line(0, v_py, 63, v_py, 83, 12 + v_depth * v_depth * 83)
+        endif
+    endfor v_i
+}
+
+def draw_horizon {
+    draw_line(0, v_H + 1, 63, v_H + 1, 84, 45)
+}
+
+# ============================================================
+# First frame: build everything
+# ============================================================
+v_boost = 0
+begin_frame
+    call draw_sky
+end_frame
+
+# ============================================================
+# Main loop
+# ============================================================
+while true then
+    # slow boost cycle: 0 most of the time, swelling to 1 now and then
+    v_boost = pow(0.5 + 0.5 * sin(v_t * 0.006), 4)
+    v_zspeed = (0.06 + v_boost * 0.16) * (v_z_far - v_z_near) / 5.5
+
+    begin_frame(true)
+
+        # sky refresh every 3rd frame (it drifts slowly)
+        if v_t % 3 == 0 then
+            clear_layer(0)
+            call draw_sky
+        endif
+
+        set_layer(5)
+        clear_layer(5)
+        call draw_stars
+
+        call update_shooting_star
+
+        set_layer(10)
+        clear_layer(10)
+        call draw_sun
+
+        set_layer(20)
+        clear_layer(20)
+        call draw_range(v_far_ry, v_far_my, v_far_mj, v_far_n, v_far_sp, v_pan * 0.3 + 500, 72, 9, 76, 30, 80, 55, 0)
+
+        set_layer(30)
+        clear_layer(30)
+        call draw_range(v_near_ry, v_near_my, v_near_mj, v_near_n, v_near_sp, v_pan * 0.65 + 500, 66, 16, 52, 45, 50, 95, 1)
+
+        set_layer(40)
+        clear_layer(40)
+        call draw_ground
+
+        set_layer(45)
+        clear_layer(45)
+        call draw_horizon
+
+    end_frame
+
+    # ---------------- advance ----------------
+    v_t = v_t + 1
+    # steering: straight for a while, then a turn, then straight again
+    v_steer_timer = v_steer_timer - 1
+    if v_steer_timer <= 0 then
+        if v_steer_state == 0 then
+            v_steer_state = 1
+            v_pan_target = random(0.3, 0.7, 2)
+            if random(0, 1, 0) == 0 then
+                v_pan_target = 0 - v_pan_target
+            endif
+            v_steer_timer = random(70, 160, 0)
+        else
+            v_steer_state = 0
+            v_pan_target = 0
+            v_steer_timer = random(60, 150, 0)
+        endif
+    endif
+    v_panv = v_panv + (v_pan_target * (1 + v_boost) - v_panv) * 0.04
+    v_pan = v_pan + v_panv
+    v_sphase = v_sphase + 0.015 + v_boost * 0.02
+
+    for v_i in (0, v_nz - 1, 1)
+        v_gz[v_i] = v_gz[v_i] - v_zspeed
+        if v_gz[v_i] <= v_z_near then
+            v_gz[v_i] = v_gz[v_i] + (v_z_far - v_z_near)
+        endif
+    endfor v_i
+
+    if v_pulse_on == 1 then
+        v_pulse_x = v_pulse_x + 1.3
+        if v_pulse_x > 84 then
+            v_pulse_on = 0
+            v_pulse_amp = 0
+            v_pulse_wait = random(180, 420, 0)
+        endif
+    else
+        v_pulse_wait = v_pulse_wait - 1
+        if v_pulse_wait <= 0 then
+            v_pulse_on = 1
+            v_pulse_x = -20
+            v_pulse_amp = random(3, 6, 0)
+        endif
+    endif
+endwhile

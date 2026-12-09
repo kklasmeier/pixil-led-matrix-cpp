@@ -16,6 +16,7 @@
 #include <fstream>
 #include <iostream>
 #include <iterator>
+#include <optional>
 #include <random>
 #include <string>
 #include <thread>
@@ -111,7 +112,7 @@ void usage(std::ostream& os) {
           "  --seconds N          hello animation length in seconds (default 10)\n"
           "  --max-commands N     stop each script after N consumer commands (includes preamble)\n"
           "  --max-frames N       stop each script after N frames\n"
-          "  --seed N             random seed, applied at the start of every script (default 1)\n"
+          "  --seed N             random seed at each script start (if omitted, a fresh seed)\n"
           "  --fingerprint        after each script (before reset), print PIXIL_BUFFER_HASH=\n"
           "                       (drawing-buffer opaque-pixel SHA-256 prefix; ADR-001 T)\n"
           "  --trace FILE         write every consumer command, one per line\n"
@@ -139,7 +140,7 @@ struct Options {
     bool fingerprint = false;
     int max_commands = -1;
     int max_frames = -1;
-    int64_t seed = 1;
+    std::optional<int64_t> seed;  // unset → fresh OS seed per script
     std::string trace;
     std::string record;
     std::string consumer_bin;
@@ -314,7 +315,8 @@ std::string json_escape(const std::string& text) {
     return out;
 }
 
-void write_status(const fs::path& script, long long started, long long ends, int frames, int commands) {
+void write_status(const fs::path& script, long long started, long long ends, int frames, int commands,
+                  int64_t seed) {
     const fs::path tmp = std::string(kStatusPath) + ".tmp";
     std::ofstream out(tmp);
     if (!out) return;
@@ -323,13 +325,20 @@ void write_status(const fs::path& script, long long started, long long ends, int
         << "\",\"started\":" << started << ",\"ends\":";
     if (ends < 0) out << "null";
     else out << ends;
-    out << ",\"frames\":" << frames << ",\"commands\":" << commands << ",\"next\":";
+    out << ",\"frames\":" << frames << ",\"commands\":" << commands << ",\"seed\":" << seed << ",\"next\":";
     if (g_next_name.empty()) out << "null";
     else out << "\"" << json_escape(g_next_name) << "\"";
     out << "}\n";
     out.close();
     std::error_code ec;
     fs::rename(tmp, kStatusPath, ec);
+}
+
+// Master seed for one script start. Explicit --seed wins; otherwise a fresh 32-bit OS value.
+int64_t resolve_script_seed(const Options& opt) {
+    if (opt.seed.has_value()) return *opt.seed;
+    std::random_device device;
+    return static_cast<int64_t>(device() & 0xffffffffu);
 }
 
 void clear_status() {
@@ -402,19 +411,19 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
                                   std::chrono::system_clock::now().time_since_epoch())
                                   .count();
     const long long ends = opt.duration_seconds >= 0 ? started + opt.duration_seconds : -1;
-    if (static_cast<int>(opt.debug) >= static_cast<int>(DebugLevel::Concise)) {
-        std::cout << "[pixil] playing " << script_path.filename().string();
-        if (opt.duration_seconds >= 0) std::cout << " for " << duration_text(opt.duration_seconds);
-        std::cout << "\n";
-    }
-    write_status(script_path, started, ends, 0, 0);
+    const int64_t master_seed = resolve_script_seed(opt);
+    // Always log seed so ./run → pixil.log can reproduce a run without -d.
+    std::cout << "[pixil] playing " << script_path.filename().string() << " seed=" << master_seed;
+    if (opt.duration_seconds >= 0) std::cout << " for " << duration_text(opt.duration_seconds);
+    std::cout << "\n";
+    write_status(script_path, started, ends, 0, 0, master_seed);
 
     SymbolTable symbols;
     Script script = parse_script_file(script_path.string());
     resolve_script(script, symbols);
     Machine machine(symbols);
-    machine.env.rng.seed(opt.seed);
-    seed_numpy_random(opt.seed);
+    machine.env.rng.seed(master_seed);
+    seed_numpy_random(master_seed);
 
     int emitted = 0;
     auto last_note = wall_start;
@@ -425,7 +434,7 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
         const auto now = Clock::now();
         if (now - last_note < std::chrono::seconds(1)) return;
         last_note = now;
-        write_status(script_path, started, ends, machine.frames, emitted);
+        write_status(script_path, started, ends, machine.frames, emitted, master_seed);
         if (!opt.queue_monitor) return;
         const double elapsed = std::chrono::duration<double>(now - wall_start).count();
         std::cout << "[pixil] " << script_path.filename().string() << " elapsed=" << elapsed

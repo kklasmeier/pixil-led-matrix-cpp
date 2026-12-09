@@ -1,0 +1,428 @@
+# ============================================================
+# ARCADE ATTRACT MODE
+# 64x64 "demo mode" of a made-up synthwave arcade shooter.
+#
+# A computer-piloted ship skims a neon grid, dodging and blasting the
+# spinning wireframe pyramids that rush up from the horizon. Each
+# round ends with GAME OVER, the high score updates, and INSERT COIN
+# blinks until the next demo round begins.
+#
+# Round cycle:  READY (2 s) -> PLAY (about 25 s) -> GAME OVER / INSERT
+#               COIN (about 7 s) -> READY ...
+#
+# Layers:
+#   0  sky (drawn once)
+#   5  stars
+#  30  grid floor
+#  40  pyramids
+#  45  lasers + explosions
+#  50  player ship
+#  60  HUD text
+# ============================================================
+
+fps(30)
+
+v_t = 0
+v_H = 34
+
+# ---------------- Grid ----------------
+v_vp = v_H - 30
+v_F = 63 - v_vp
+v_nz = 5
+v_z_near = 1.0
+v_z_far = v_F / (v_H + 1 - v_vp)
+create_array(v_gz, v_nz, numeric)
+for v_i in (0, v_nz - 1, 1)
+    v_gz[v_i] = v_z_near + v_i * ((v_z_far - v_z_near) / v_nz)
+endfor v_i
+v_gsp = 13
+v_gscroll = 0
+
+# ---------------- Stars ----------------
+v_nstars = 26
+create_array(v_stx, v_nstars, numeric)
+create_array(v_sty, v_nstars, numeric)
+create_array(v_stp, v_nstars, numeric)
+for v_i in (0, v_nstars - 1, 1)
+    v_stx[v_i] = random(0, 63, 0)
+    v_sty[v_i] = random(8, v_H - 4, 0)
+    v_stp[v_i] = random(0, 6.28, 2)
+endfor v_i
+
+# ---------------- Player ship ----------------
+v_sx = 32
+v_sy = 54
+v_svx = 0
+v_alive = 1
+v_cool = 0
+v_fire_z = 1.6           # pyramids are shot once closer than this
+
+# ---------------- Pyramids ----------------
+v_ne = 4
+v_ez0 = 3.0               # spawn depth (waits on the horizon briefly)
+create_array(v_eon, v_ne, numeric)
+create_array(v_ez, v_ne, numeric)
+create_array(v_exh, v_ne, numeric)
+create_array(v_espin, v_ne, numeric)
+create_array(v_escr, v_ne, numeric)   # current screen x (for aiming)
+create_array(v_escy, v_ne, numeric)   # current screen base y
+create_array(v_esch, v_ne, numeric)   # current screen height
+v_spawn_wait = 40
+
+# ---------------- Explosion particles ----------------
+v_np = 40
+create_array(v_px, v_np, numeric)
+create_array(v_py, v_np, numeric)
+create_array(v_pvx, v_np, numeric)
+create_array(v_pvy, v_np, numeric)
+create_array(v_plife, v_np, numeric)
+create_array(v_pcol, v_np, numeric)
+v_pnext = 0
+
+# ---------------- Game state ----------------
+v_state = 0               # 0 ready, 1 play, 2 game over
+v_state_t = 60
+v_score = 0
+v_hiscore = 12500
+
+# ============================================================
+# Procedures
+# ============================================================
+
+def draw_sky {
+    for v_y in (0, v_H, 1)
+        v_g = v_y / v_H
+        draw_line(0, v_y, 63, v_y, floor(70 + v_g * 14), 6 + v_g * v_g * 34)
+    endfor v_y
+    for v_y in (v_H + 1, 63, 1)
+        v_g = (v_y - v_H) / (63 - v_H)
+        draw_line(0, v_y, 63, v_y, 76, 3 + v_g * v_g * 16)
+    endfor v_y
+}
+
+def draw_stars {
+    for v_i in (0, v_nstars - 1, 1)
+        v_b = 30 + 25 * sin(v_t * 0.1 + v_stp[v_i])
+        if v_b >= 1 then
+            mplot(v_stx[v_i], v_sty[v_i], white, v_b)
+        endif
+    endfor v_i
+}
+
+def draw_grid {
+    v_goff = fmod(v_gscroll, v_gsp)
+    v_ya = v_H + 1
+    v_yb = v_H + 6
+    v_yc = v_H + 12
+    v_ka = (v_ya - v_vp) / v_F
+    v_kb = (v_yb - v_vp) / v_F
+    v_kc = (v_yc - v_vp) / v_F
+    for v_k in (-7, 7, 1)
+        v_bx = v_k * v_gsp - v_goff
+        draw_line(int(32 + v_bx * v_ka), v_ya, int(32 + v_bx * v_kb), v_yb, 83, 18)
+        draw_line(int(32 + v_bx * v_kb), v_yb, int(32 + v_bx * v_kc), v_yc, 83, 40)
+        draw_line(int(32 + v_bx * v_kc), v_yc, int(32 + v_bx), 63, 83, 70)
+    endfor v_k
+    for v_i in (0, v_nz - 1, 1)
+        v_py2 = floor(v_vp + v_F / v_gz[v_i])
+        if v_py2 > v_H and v_py2 <= 63 then
+            v_d = (v_py2 - v_H) / (63 - v_H)
+            draw_line(0, v_py2, 63, v_py2, 83, 12 + v_d * v_d * 83)
+        endif
+    endfor v_i
+    draw_line(0, v_H, 63, v_H, 88, 70)
+}
+
+# work out screen position/size of pyramid v_e -> v_ex, v_ey, v_eh
+def enemy_screen {
+    v_z = v_ez[v_e]
+    v_ey = max(v_vp + v_F / v_z, v_H)
+    v_p = min(max((1 / v_z - 1 / v_ez0) / (1 - 1 / v_ez0), 0), 1)
+    v_ex = 32 + v_exh[v_e] * (1 + 1.2 * v_p)
+    v_eh = 11 / (v_z * v_z)
+}
+
+def draw_enemies {
+    for v_e in (0, v_ne - 1, 1)
+        if v_eon[v_e] == 1 then
+            call enemy_screen
+            v_escr[v_e] = v_ex
+            v_escy[v_e] = v_ey
+            v_esch[v_e] = v_eh
+            v_h = max(v_eh, 1)
+            v_w = v_h * 0.9
+            v_ax = int(v_ex)
+            v_ay = int(v_ey - v_h)
+            v_lx = int(v_ex - v_w)
+            v_rx = int(v_ex + v_w)
+            v_by = int(v_ey)
+            # the front ridge sweeps across as the pyramid spins
+            v_mx = int(v_ex + v_w * 0.9 * sin(v_espin[v_e]))
+            if v_h >= 4 then
+                for v_y in (v_ay + 1, v_by, 1)
+                    v_f = (v_y - v_ay) / max(v_by - v_ay, 1)
+                    draw_line(int(v_ax + (v_lx - v_ax) * v_f), v_y, int(v_ax + (v_rx - v_ax) * v_f), v_y, 76, 10)
+                endfor v_y
+            endif
+            draw_line(v_ax, v_ay, v_lx, v_by, 86, 85)
+            draw_line(v_ax, v_ay, v_rx, v_by, 86, 85)
+            draw_line(v_lx, v_by, v_rx, v_by, 86, 60)
+            draw_line(v_ax, v_ay, v_mx, v_by, 50, 90)
+            plot(v_ax, v_ay - 1, white, 80)
+        endif
+    endfor v_e
+}
+
+def spawn_enemy {
+    for v_e in (0, v_ne - 1, 1)
+        if v_eon[v_e] == 0 then
+            v_eon[v_e] = 1
+            v_ez[v_e] = v_ez0
+            v_exh[v_e] = random(-20, 20, 0)
+            v_espin[v_e] = random(0, 6.28, 2)
+            break
+        endif
+    endfor v_e
+}
+
+# burst of particles at v_bx2, v_by2 with colour v_bc
+def explode {
+    for v_k in (1, 12, 1)
+        v_i = v_pnext
+        v_pnext = (v_pnext + 1) % v_np
+        v_a = random(0, 6.28, 2)
+        v_sp = random(0.4, 1.6, 2)
+        v_px[v_i] = v_bx2
+        v_py[v_i] = v_by2
+        v_pvx[v_i] = cos(v_a) * v_sp
+        v_pvy[v_i] = sin(v_a) * v_sp - 0.4
+        v_plife[v_i] = random(10, 22, 0)
+        v_pcol[v_i] = v_bc
+        if v_k % 3 == 0 then
+            v_pcol[v_i] = 16
+        endif
+    endfor v_k
+}
+
+def update_particles {
+    for v_i in (0, v_np - 1, 1)
+        if v_plife[v_i] > 0 then
+            v_px[v_i] = v_px[v_i] + v_pvx[v_i]
+            v_py[v_i] = v_py[v_i] + v_pvy[v_i]
+            v_pvy[v_i] = v_pvy[v_i] + 0.06
+            v_plife[v_i] = v_plife[v_i] - 1
+            plot(int(v_px[v_i]), int(v_py[v_i]), v_pcol[v_i], 100, 250, fade)
+        endif
+    endfor v_i
+}
+
+def draw_ship {
+    v_r = max(min(v_svx * 2.5, 3), -3)
+    v_x = int(v_sx)
+    v_y = v_sy
+    # engine flame flickers
+    v_fl = random(1, 3, 0)
+    draw_line(v_x, v_y + 1, v_x, v_y + v_fl, orange, 90)
+    plot(v_x, v_y + 1, yellow, 100)
+    # hull
+    draw_line(v_x, v_y - 5, int(v_x - 6), int(v_y + 2 + v_r), cyan, 100)
+    draw_line(v_x, v_y - 5, int(v_x + 6), int(v_y + 2 - v_r), cyan, 100)
+    draw_line(int(v_x - 6), int(v_y + 2 + v_r), v_x, v_y, sky_blue, 90)
+    draw_line(int(v_x + 6), int(v_y + 2 - v_r), v_x, v_y, sky_blue, 90)
+    draw_line(v_x, v_y - 4, v_x, v_y - 1, 50, 50)
+    plot(v_x, v_y - 3, white, 100)
+    # wing-tip lights
+    plot(int(v_x - 6), int(v_y + 2 + v_r), magenta, 100)
+    plot(int(v_x + 6), int(v_y + 2 - v_r), magenta, 100)
+}
+
+def play_step {
+    # ----- pick a target and steer -----
+    v_best = -1
+    v_bestz = 99
+    v_want = 32
+    for v_e in (0, v_ne - 1, 1)
+        if v_eon[v_e] == 1 and v_ez[v_e] > 1.3 and v_ez[v_e] < v_bestz then
+            v_best = v_e
+            v_bestz = v_ez[v_e]
+        endif
+    endfor v_e
+    if v_best >= 0 then
+        v_want = v_escr[v_best]
+    endif
+    # dodge anything about to hit us
+    for v_e in (0, v_ne - 1, 1)
+        if v_eon[v_e] == 1 and v_ez[v_e] <= 1.3 then
+            if abs(v_escr[v_e] - v_sx) < 9 then
+                if v_escr[v_e] < v_sx then
+                    v_want = v_escr[v_e] + 16
+                else
+                    v_want = v_escr[v_e] - 16
+                endif
+            endif
+        endif
+    endfor v_e
+    v_want = min(max(v_want, 7), 56)
+    v_acc = max(min((v_want - v_sx) * 0.03, 0.18), -0.18)
+    v_svx = (v_svx + v_acc) * 0.9
+    v_sx = v_sx + v_svx
+
+    # ----- fire -----
+    if v_cool > 0 then
+        v_cool = v_cool - 1
+    endif
+    if v_best >= 0 and v_cool == 0 then
+        # wait until the pyramid is out on the grid and close enough to be big
+        if abs(v_escr[v_best] - v_sx) < 3 and v_ez[v_best] < v_fire_z then
+            # the demo pilot misses now and then
+            if random(0, 9, 0) > 0 then
+                v_tx = v_escr[v_best]
+                v_ty = v_escy[v_best] - v_esch[v_best] / 2
+                set_layer(45)
+                draw_line(int(v_sx), v_sy - 6, int(v_tx), int(v_ty), cyan, 100, 150, fade)
+                draw_line(int(v_sx) + 1, v_sy - 6, int(v_tx) + 1, int(v_ty), white, 70, 90, fade)
+                v_bx2 = v_tx
+                v_by2 = v_ty
+                v_bc = 86
+                call explode
+                v_eon[v_best] = 0
+                v_score = v_score + 100 + 50 * floor((v_ez[v_best] - 1) * 6)
+            endif
+            v_cool = 12
+            v_fire_z = random(1.35, 1.75, 2)
+        endif
+    endif
+
+    # ----- move pyramids, check for a crash -----
+    for v_e in (0, v_ne - 1, 1)
+        if v_eon[v_e] == 1 then
+            v_ez[v_e] = v_ez[v_e] - 0.022
+            v_espin[v_e] = v_espin[v_e] + 0.12
+            if v_ez[v_e] < 1.12 and v_ez[v_e] > 1.0 then
+                if abs(v_escr[v_e] - v_sx) < 5 then
+                    # crash: round over
+                    v_bx2 = v_sx
+                    v_by2 = v_sy
+                    v_bc = 50
+                    set_layer(45)
+                    call explode
+                    call explode
+                    v_alive = 0
+                    v_eon[v_e] = 0
+                endif
+            endif
+            if v_ez[v_e] < 0.85 then
+                v_eon[v_e] = 0
+            endif
+        endif
+    endfor v_e
+
+    v_spawn_wait = v_spawn_wait - 1
+    if v_spawn_wait <= 0 then
+        call spawn_enemy
+        v_spawn_wait = random(18, 55, 0)
+    endif
+}
+
+def draw_hud {
+    draw_text(1, 1, "1UP", tiny64_font, 5, red, 90)
+    draw_text(1, 7, v_score, tiny64_font, 5, white, 85)
+    draw_text(62, 1, "HI", tiny64_font, 5, red, 90, NORMAL, RIGHT)
+    draw_text(62, 7, v_hiscore, tiny64_font, 5, white, 85, NORMAL, RIGHT)
+    if v_state == 0 then
+        draw_text(32, 18, "PLAYER 1", tiny64_font, 5, cyan, 100, NORMAL, CENTER)
+        draw_text(32, 25, "READY", tiny64_font, 5, yellow, 100, NORMAL, CENTER)
+    endif
+    if v_state == 2 then
+        if v_state_t > 150 then
+            draw_text(32, 18, "GAME OVER", tiny64_font, 5, magenta, 100, NORMAL, CENTER)
+        else
+            if v_t % 30 < 18 then
+                draw_text(32, 18, "INSERT COIN", tiny64_font, 5, yellow, 100, NORMAL, CENTER)
+            endif
+            draw_text(32, 25, "CREDIT 0", tiny64_font, 5, cyan, 70, NORMAL, CENTER)
+        endif
+    endif
+}
+
+# ============================================================
+# Setup
+# ============================================================
+begin_frame
+    call draw_sky
+end_frame
+
+# ============================================================
+# Main loop
+# ============================================================
+while true then
+    begin_frame(true)
+        set_layer(5)
+        clear_layer(5)
+        call draw_stars
+
+        set_layer(30)
+        clear_layer(30)
+        call draw_grid
+
+        set_layer(40)
+        clear_layer(40)
+        call draw_enemies
+
+        if v_state == 1 then
+            call play_step
+        endif
+        set_layer(45)
+        call update_particles
+
+        set_layer(50)
+        clear_layer(50)
+        if v_state != 2 and v_alive == 1 then
+            call draw_ship
+        endif
+
+        set_layer(60)
+        clear_layer(60)
+        call draw_hud
+    end_frame
+
+    v_t = v_t + 1
+    v_gscroll = v_gscroll + v_svx * 1.5
+    for v_i in (0, v_nz - 1, 1)
+        v_gz[v_i] = v_gz[v_i] - 0.03
+        if v_gz[v_i] <= v_z_near then
+            v_gz[v_i] = v_gz[v_i] + (v_z_far - v_z_near)
+        endif
+    endfor v_i
+
+    # ---------------- round cycle ----------------
+    v_state_t = v_state_t - 1
+    if v_state == 0 then
+        if v_state_t <= 0 then
+            v_state = 1
+            v_state_t = random(700, 850, 0)
+        endif
+    elseif v_state == 1 then
+        if v_state_t <= 0 or v_alive == 0 then
+            v_state = 2
+            v_state_t = 210
+            if v_score > v_hiscore then
+                v_hiscore = v_score
+            endif
+            # clear the field
+            for v_e in (0, v_ne - 1, 1)
+                v_eon[v_e] = 0
+            endfor v_e
+        endif
+    else
+        v_svx = v_svx * 0.9
+        if v_state_t <= 0 then
+            v_state = 0
+            v_state_t = 60
+            v_score = 0
+            v_alive = 1
+            v_sx = 32
+            v_svx = 0
+        endif
+    endif
+endwhile

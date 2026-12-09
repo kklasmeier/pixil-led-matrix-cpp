@@ -1,0 +1,355 @@
+# Erosion Timelapse — rain carving rivers into an island, ages at a time
+#
+# A fresh island rises from the sea: rolling noise hills, lit from the
+# side so they read as 3D. Then the rain starts. Every raindrop runs
+# downhill, picks up soil where it is fast and steep, drops it where it
+# slows, fills hollows into little lakes and builds deltas where it meets
+# the sea. Drop by drop the hills are cut into branching river valleys.
+# The rivers glow where water has been flowing.
+#
+# After a while the island fades out and a new one rises in a different
+# biome: temperate, desert, volcanic (the rivers run with lava light),
+# autumn and jungle.
+#
+# How it runs:
+#   - raindrops are simulated in Pixil (steepest-descent walk over the
+#     8 neighbours, erode / carry / deposit)
+#   - a grid_program slowly softens slopes (soil creep), fades the wet
+#     glow, and draws everything with hillshading
+#   - for shading, two copies of the height map shifted one pixel right
+#     and one pixel down are kept in step with every edit, which gives the
+#     slope at each pixel (the grid language has no neighbour lookups)
+
+fps(15)
+throttle(0)
+
+v_size = 64
+v_n = v_size * v_size
+
+create_array(v_h, v_n)       # height 0..1
+create_array(v_hx, v_n)      # height shifted right by one (v_hx[i] = v_h[i - 1])
+create_array(v_hy, v_n)      # height shifted down by one  (v_hy[i] = v_h[i - 64])
+create_array(v_wet, v_n)     # river glow
+grid_fill(v_h, 0)
+grid_fill(v_hx, 0)
+grid_fill(v_hy, 0)
+grid_fill(v_wet, 0)
+
+# ------------------------------------------------------------- erosion ----
+v_sea = 0.34
+v_drops = 0                  # raindrops per frame (ramps up)
+v_drops_max = 26
+v_max_steps = 60
+v_capk = 2.0                 # how much soil running water can carry
+v_erok = 0.10                # how fast it picks soil up
+v_depk = 0.25                # how fast it drops extra soil
+v_wetk = 0.025               # glow left by each drop
+v_creep = 0.005              # slope softening per frame
+v_wet_keep = 0.975           # glow fade per frame
+v_wet_on = 0.22              # glow needed before a cell shows as river
+
+# ------------------------------------------------------------ lighting ----
+v_light = 2.4                # light direction (radians), turns slowly
+v_lcos = cos(v_light)
+v_lsin = sin(v_light)
+v_shadek = 24                # strength of hillshading
+v_dim = 0                    # master fade 0..1
+v_t = 0                      # time for water shimmer
+
+# ------------------------------------------------------------- biomes ----
+# per biome: deep sea, shallow sea, lowland, highland, river
+# land is always warm or green so it stands apart from the blue sea
+v_biomes = 5
+create_array(v_pal, 25)
+# temperate: green lowlands, brown peaks, cyan rivers
+v_pal[0] = 65
+v_pal[1] = 56
+v_pal[2] = 28
+v_pal[3] = 10
+v_pal[4] = 52
+# desert: gold sand, red rock, cyan rivers
+v_pal[5] = 63
+v_pal[6] = 52
+v_pal[7] = 15
+v_pal[8] = 3
+v_pal[9] = 50
+# volcanic: red rock, orange peaks, gold lava rivers
+# (low and high hues must not wrap past 99, or the gradient runs the
+#  long way round the colour wheel)
+v_pal[10] = 66
+v_pal[11] = 60
+v_pal[12] = 0
+v_pal[13] = 7
+v_pal[14] = 14
+# autumn: orange lowlands, golden peaks, cyan rivers
+v_pal[15] = 64
+v_pal[16] = 55
+v_pal[17] = 8
+v_pal[18] = 17
+v_pal[19] = 51
+# jungle: deep green, lime ridges, aqua rivers
+v_pal[20] = 62
+v_pal[21] = 54
+v_pal[22] = 33
+v_pal[23] = 22
+v_pal[24] = 48
+# starting biome comes from the clock: random() is reseeded identically at
+# every script start, so it would always pick the same one
+v_biome = (get_datetime("ts") + get_datetime("ms")) % v_biomes
+v_c_deep = 65
+v_c_shal = 55
+v_c_low = 28
+v_c_high = 9
+v_c_river = 52
+
+grid_program land {
+    size v_size
+    cell 1
+    fields v_h, v_hx, v_hy, v_wet
+    steps 1
+    boundary wrap
+
+    # soil creep; the shifted copies get the very same update, so they
+    # stay exact shifted copies (the Laplacian commutes with a shift)
+    step v_h {
+        v_h_next = at(v_h) + v_creep * lap(v_h)
+    }
+    step v_hx {
+        v_hx_next = at(v_hx) + v_creep * lap(v_hx)
+    }
+    step v_hy {
+        v_hy_next = at(v_hy) + v_creep * lap(v_hy)
+    }
+    step v_wet {
+        v_wet_next = at(v_wet) * v_wet_keep
+    }
+
+    draw {
+        plot_if 1
+        color where(at(v_h) < v_sea, where(at(v_h) < v_sea - 0.1, v_c_deep, v_c_shal), where(at(v_wet) > v_wet_on, v_c_river, v_c_low + (v_c_high - v_c_low) * clamp((at(v_h) - v_sea) / (1 - v_sea), 0, 1)))
+        opacity clamp(v_dim * where(at(v_h) < v_sea, 7 + 24 * clamp(1 - (v_sea - at(v_h)) * 5, 0, 1) + 2 * sin(grid_x * 0.3 + grid_y * 0.2 + v_t * 0.08), where(at(v_wet) > v_wet_on, 30 + 60 * clamp((at(v_wet) - v_wet_on) * 1.5, 0, 1), (16 + 46 * clamp((at(v_h) - v_sea) / (1 - v_sea), 0, 1)) * clamp(0.75 + ((at(v_h) - at(v_hx)) * v_lcos + (at(v_h) - at(v_hy)) * v_lsin) * v_shadek, 0.25, 1.6))), 1, 100)
+    }
+}
+
+# -------------------------------------------------------------- island ----
+create_array(v_lat, 1200)    # value-noise lattice (up to 34 x 34)
+
+def make_island {
+    grid_fill(v_h, 0)
+    v_amp = 0.5
+    v_cell = 16
+    for v_oct in (0, 3, 1)
+        v_lw = int(v_size / v_cell) + 2
+        for v_k in (0, v_lw * v_lw - 1, 1)
+            v_lat[v_k] = random(0, 1, 3)
+        endfor v_k
+        for v_y in (0, v_size - 1, 1)
+            v_gy = v_y / v_cell
+            v_ly = floor(v_gy)
+            v_fy = v_gy - v_ly
+            v_fy = v_fy * v_fy * (3 - 2 * v_fy)
+            for v_x in (0, v_size - 1, 1)
+                v_gx = v_x / v_cell
+                v_lx = floor(v_gx)
+                v_fx = v_gx - v_lx
+                v_fx = v_fx * v_fx * (3 - 2 * v_fx)
+                v_k = v_ly * v_lw + v_lx
+                v_top = v_lat[v_k] + (v_lat[v_k + 1] - v_lat[v_k]) * v_fx
+                v_bot = v_lat[v_k + v_lw] + (v_lat[v_k + v_lw + 1] - v_lat[v_k + v_lw]) * v_fx
+                v_i = v_y * v_size + v_x
+                v_h[v_i] = v_h[v_i] + (v_top + (v_bot - v_top) * v_fy) * v_amp
+            endfor v_x
+        endfor v_y
+        v_amp = v_amp * 0.5
+        v_cell = v_cell / 2
+    endfor v_oct
+
+    # island shape: lift the middle, sink the edges into the sea
+    v_icx = 32 + random(-5, 5, 0)
+    v_icy = 32 + random(-5, 5, 0)
+    v_stretch = random(0.8, 1.25, 2)
+    for v_y in (0, v_size - 1, 1)
+        for v_x in (0, v_size - 1, 1)
+            v_i = v_y * v_size + v_x
+            v_dx = (v_x - v_icx) / 30 * v_stretch
+            v_dy = (v_y - v_icy) / 30 / v_stretch
+            v_d = v_dx * v_dx + v_dy * v_dy
+            v_e = v_h[v_i] * 1.5 + 0.5 * (1 - v_d) - 0.42
+            v_h[v_i] = min(1, max(0, v_e))
+        endfor v_x
+    endfor v_y
+
+    # shifted copies (with wrap) for the shading
+    for v_y in (0, v_size - 1, 1)
+        for v_x in (0, v_size - 1, 1)
+            v_i = v_y * v_size + v_x
+            v_hx[v_y * v_size + (v_x + 1) % v_size] = v_h[v_i]
+            v_hy[((v_y + 1) % v_size) * v_size + v_x] = v_h[v_i]
+        endfor v_x
+    endfor v_y
+    grid_fill(v_wet, 0)
+    grid_reset(land)
+
+    # next biome in list order (start point is random at launch)
+    v_biome = (v_biome + 1) % v_biomes
+    v_c_deep = v_pal[v_biome * 5]
+    v_c_shal = v_pal[v_biome * 5 + 1]
+    v_c_low = v_pal[v_biome * 5 + 2]
+    v_c_high = v_pal[v_biome * 5 + 3]
+    v_c_river = v_pal[v_biome * 5 + 4]
+}
+
+# ----------------------------------------------------------------- rain ----
+def dig(v_j, v_amt) {
+    v_v = max(v_sea - 0.05, v_h[v_j] - v_amt)
+    v_h[v_j] = v_v
+    v_hx[v_j + 1] = v_v
+    v_hy[v_j + 64] = v_v
+}
+
+# set a height and keep the shifted copies in step (drops stay away from
+# the border, so no wrap is needed here)
+def rain {
+    for v_d in (1, v_drops, 1)
+        v_i = random(2, v_size - 3, 0) * v_size + random(2, v_size - 3, 0)
+        if v_h[v_i] > v_sea + 0.02 then
+            v_sed = 0
+            v_st = 0
+            v_alive = 1
+            while v_alive == 1 then
+                v_c = v_h[v_i]
+                # steepest descent over the 8 neighbours (diagonals are
+                # further away, so their drop counts for less)
+                v_b = -1
+                v_bd = 0
+                v_dd = v_c - v_h[v_i - 64]
+                if v_dd > v_bd then
+                    v_b = v_i - 64
+                    v_bd = v_dd
+                endif
+                v_dd = v_c - v_h[v_i + 64]
+                if v_dd > v_bd then
+                    v_b = v_i + 64
+                    v_bd = v_dd
+                endif
+                v_dd = v_c - v_h[v_i - 1]
+                if v_dd > v_bd then
+                    v_b = v_i - 1
+                    v_bd = v_dd
+                endif
+                v_dd = v_c - v_h[v_i + 1]
+                if v_dd > v_bd then
+                    v_b = v_i + 1
+                    v_bd = v_dd
+                endif
+                v_dd = (v_c - v_h[v_i - 65]) * 0.707
+                if v_dd > v_bd then
+                    v_b = v_i - 65
+                    v_bd = v_dd
+                endif
+                v_dd = (v_c - v_h[v_i - 63]) * 0.707
+                if v_dd > v_bd then
+                    v_b = v_i - 63
+                    v_bd = v_dd
+                endif
+                v_dd = (v_c - v_h[v_i + 63]) * 0.707
+                if v_dd > v_bd then
+                    v_b = v_i + 63
+                    v_bd = v_dd
+                endif
+                v_dd = (v_c - v_h[v_i + 65]) * 0.707
+                if v_dd > v_bd then
+                    v_b = v_i + 65
+                    v_bd = v_dd
+                endif
+                v_bh = v_c
+                if v_b >= 0 then
+                    v_bh = v_h[v_b]
+                endif
+                v_drop = v_c - v_bh
+                if v_b < 0 then
+                    # a hollow: fill it with what we carry (lakes form)
+                    v_nh = v_c + min(v_sed, 0.004)
+                    v_alive = 0
+                else
+                    v_cap = v_drop * v_capk * (1 + v_st * 0.08)
+                    if v_sed > v_cap then
+                        v_dep = (v_sed - v_cap) * v_depk
+                        v_sed = v_sed - v_dep
+                        v_nh = v_c + v_dep
+                    else
+                        v_ero = min((v_cap - v_sed) * v_erok, v_drop * 0.45)
+                        v_sed = v_sed + v_ero
+                        # dig with a small brush: half here, the rest from
+                        # the four sides, so valleys widen instead of
+                        # cutting one-pixel trenches
+                        v_nh = v_c - v_ero * 0.5
+                        call dig(v_i - 1, v_ero * 0.125)
+                        call dig(v_i + 1, v_ero * 0.125)
+                        call dig(v_i - 64, v_ero * 0.125)
+                        call dig(v_i + 64, v_ero * 0.125)
+                    endif
+                    v_wet[v_i] = min(1, v_wet[v_i] + v_wetk)
+                endif
+                v_h[v_i] = v_nh
+                v_hx[v_i + 1] = v_nh
+                v_hy[v_i + 64] = v_nh
+                if v_alive == 1 then
+                    v_i = v_b
+                    v_st = v_st + 1
+                    v_bx = v_i % v_size
+                    v_by = floor(v_i / v_size)
+                    if v_h[v_i] <= v_sea then
+                        # reached the sea: the load settles into a delta
+                        v_nh = min(v_sea - 0.006, v_h[v_i] + v_sed * 0.5)
+                        v_nh = max(v_nh, v_h[v_i])
+                        v_h[v_i] = v_nh
+                        v_hx[v_i + 1] = v_nh
+                        v_hy[v_i + 64] = v_nh
+                        v_alive = 0
+                    elseif v_st >= v_max_steps then
+                        v_alive = 0
+                    elseif v_bx < 2 or v_bx > v_size - 3 then
+                        v_alive = 0
+                    elseif v_by < 2 or v_by > v_size - 3 then
+                        v_alive = 0
+                    endif
+                endif
+            endwhile
+        endif
+    endfor v_d
+}
+
+# ----------------------------------------------------------------- main ----
+v_ep_len = 1650              # ~110 s per island
+v_fade = 45
+v_ep = 0
+call make_island
+
+while true then
+    # fade in, fade out
+    v_dim = min(1, min(v_ep / v_fade, (v_ep_len - v_ep) / v_fade))
+    v_dim = max(0, v_dim)
+
+    # rain eases in, then pours
+    v_drops = int(min(v_drops_max, 3 + v_ep * 0.08))
+    if v_ep < v_ep_len - v_fade then
+        call rain
+    endif
+
+    # light swings slowly round
+    v_light = v_light + 0.0022
+    v_lcos = cos(v_light)
+    v_lsin = sin(v_light)
+    v_t = v_t + 1
+
+    begin_frame
+        grid_step(land)
+    end_frame
+
+    v_ep = v_ep + 1
+    if v_ep >= v_ep_len then
+        v_ep = 0
+        call make_island
+    endif
+endwhile

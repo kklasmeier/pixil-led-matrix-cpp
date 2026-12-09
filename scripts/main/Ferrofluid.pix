@@ -1,0 +1,218 @@
+# Ferrofluid — a glossy dark puddle that grows spikes, twists, melts back
+#
+# A pool of magnetic fluid sits on the panel, dark and glassy, catching a
+# light that circles slowly overhead. A magnet underneath switches on:
+# spikes push up out of the pool ring by ring into a crown, sharpen,
+# twist round, then sink back into a smooth puddle as the magnet fades.
+# Every cycle uses a different spike pattern.
+#
+# The surface is drawn like polished chrome: almost black, with sharp
+# highlights where it faces the light. The highlight tint drifts slowly
+# round the colour wheel, with a faint oily shift across the surface.
+#
+# How: field_program formula mode. The height is one wide bump (the pool)
+# plus many narrow bumps (the spikes), each  w * (s / (s + d^2))^2 .
+# The same sums give the slope, so every pixel gets a surface normal for
+# the lighting. Pixil moves the spikes and sets their heights each frame.
+
+fps(20)
+throttle(0)
+
+v_half = 31.5
+
+# --------------------------------------------------------------- sites ----
+# site 0 is the pool; then up to 3 rings of spikes (+ one in the middle)
+v_max_sites = 40
+create_array(v_sx, v_max_sites)
+create_array(v_sy, v_max_sites)
+create_array(v_sw, v_max_sites)      # height (weight)
+create_array(v_sp, v_max_sites)      # width^2 (phase)
+create_array(v_on, v_max_sites)
+create_array(v_ring, v_max_sites)    # ring number, 0 = middle spike
+create_array(v_slot, v_max_sites)    # index round its ring
+create_array(v_lag, v_max_sites)     # rise delay (staggered crown)
+create_array(v_rcount, 4)
+create_array(v_rrad, 4)
+create_array(v_rang, 4)
+create_array(v_rspin, 4)
+v_n_sites = 1
+
+# ------------------------------------------------------------- surface ----
+v_level = 0.30               # height that counts as fluid (the outline)
+v_slope = 3.2                  # how steep the surface looks to the light
+v_pool_w = 1.0
+v_pool_s = 480               # pool width^2 (radius ~20 px)
+v_spike_s = 3.2              # spike width^2 (smaller = sharper)
+
+# ------------------------------------------------------------ lighting ----
+v_laz = 0.8                  # light direction round the panel (radians)
+v_lx = 0
+v_ly = 0
+v_lz = 0
+v_hx = 0
+v_hy = 0
+v_hz = 0
+v_hue = random(0, 98, 0)     # sheen tint, drifts
+v_sheen = 5                  # oily hue shift with height
+v_t = 0
+
+field_program ferro {
+    size 64
+    sites v_sx, v_sy
+    weights v_sw
+    phases v_sp
+    active v_on
+    mode formula
+    value {
+        v_hgt = sum_sites(weight * (phase / (phase + dist2)) * (phase / (phase + dist2)))
+        v_gx = sum_sites(0 - 4 * weight * phase * phase * dx / ((phase + dist2) * (phase + dist2) * (phase + dist2)))
+        v_gy = sum_sites(0 - 4 * weight * phase * phase * dy / ((phase + dist2) * (phase + dist2) * (phase + dist2)))
+        v_nx = 0 - v_gx * v_slope
+        v_ny = 0 - v_gy * v_slope
+        v_nl = sqrt(v_nx * v_nx + v_ny * v_ny + 1)
+        v_dif = max(0, (v_nx * v_lx + v_ny * v_ly + v_lz) / v_nl)
+        v_spec = pow(max(0, (v_nx * v_hx + v_ny * v_hy + v_hz) / v_nl), 40)
+        v_rim = clamp((v_hgt - v_level) * 12, 0, 1)
+        v_bright = clamp((3 + 9 * v_dif + 95 * v_spec) * v_rim, 1, 99)
+        v_hh = v_hue + v_sheen * clamp(v_hgt - v_level, 0, 1.5) + 99
+        v_hh = floor(v_hh - floor(v_hh / 99) * 99)
+        v_out = where(v_hgt > v_level, v_hh * 1000 + floor(v_bright), -1)
+    }
+    plot_if v_out >= 0
+    color clamp(floor(v_out / 1000), 0, 98)
+    opacity clamp(v_out - floor(v_out / 1000) * 1000, 1, 100)
+}
+
+# -------------------------------------------------------------- patterns ----
+# a new spike pattern: ring counts, radii, spin directions
+def new_pattern {
+    v_pat = random(0, 3, 0)
+    v_rcount[0] = 1
+    v_rrad[0] = 0
+    # spikes about 7-8 px apart so each cone reads on its own
+    if v_pat == 0 then
+        v_rcount[1] = 6
+        v_rcount[2] = 12
+        v_rcount[3] = 17
+    elseif v_pat == 1 then
+        v_rcount[1] = 5
+        v_rcount[2] = 11
+        v_rcount[3] = 16
+    elseif v_pat == 2 then
+        v_rcount[1] = 7
+        v_rcount[2] = 13
+        v_rcount[3] = 18
+    else
+        v_rcount[1] = 4
+        v_rcount[2] = 10
+        v_rcount[3] = 15
+    endif
+    v_rrad[1] = 7.5
+    v_rrad[2] = 14.5
+    v_rrad[3] = 21
+    v_dir = 1
+    if random(0, 1, 0) == 1 then
+        v_dir = -1
+    endif
+    v_rspin[0] = 0
+    v_rspin[1] = 0.022 * v_dir
+    v_rspin[2] = 0 - 0.015 * v_dir
+    v_rspin[3] = 0.010 * v_dir
+    for v_r in (1, 3, 1)
+        v_rang[v_r] = random(0, 6.28, 2)
+    endfor v_r
+    v_n_sites = 1
+    for v_r in (0, 3, 1)
+        for v_k in (0, v_rcount[v_r] - 1, 1)
+            v_ring[v_n_sites] = v_r
+            v_slot[v_n_sites] = v_k
+            v_lag[v_n_sites] = v_r * 0.12 + random(0, 0.08, 3)
+            v_on[v_n_sites] = 1
+            v_n_sites = v_n_sites + 1
+        endfor v_k
+    endfor v_r
+    for v_i in (v_n_sites, v_max_sites - 1, 1)
+        v_on[v_i] = 0
+        v_sw[v_i] = 0
+        v_sp[v_i] = 1
+        v_sx[v_i] = -500
+        v_sy[v_i] = -500
+    endfor v_i
+}
+
+# ------------------------------------------------------------- the cycle ----
+#   calm  -> rise (spikes grow, inner rings first) -> hold + twist -> melt
+v_cycle = 900                # ~45 s per cycle
+v_cf = 0
+v_mag = 0                    # magnet strength 0..1
+v_twist = 0                  # how fast the rings turn
+v_cx = v_half
+v_cy = v_half
+v_frame = 0
+
+v_sp[0] = v_pool_s
+v_on[0] = 1
+call new_pattern
+
+while true then
+    v_u = v_cf / v_cycle
+    if v_u < 0.15 then
+        v_mag = 0
+    elseif v_u < 0.38 then
+        v_mag = (v_u - 0.15) / 0.23
+    elseif v_u < 0.78 then
+        v_mag = 1
+    else
+        v_mag = max(0, 1 - (v_u - 0.78) / 0.18)
+    endif
+    v_twist = v_twist + (v_mag - v_twist) * 0.02
+
+    # the pool drifts and breathes; it thins a little as the spikes take fluid
+    v_cx = v_half + 2.5 * sin(v_frame * 0.004)
+    v_cy = v_half + 2.0 * sin(v_frame * 0.0031 + 1)
+    v_sx[0] = v_cx
+    v_sy[0] = v_cy
+    v_sw[0] = v_pool_w * (1 + 0.03 * sin(v_frame * 0.05)) * (1 - 0.12 * v_mag)
+
+    for v_r in (1, 3, 1)
+        v_rang[v_r] = v_rang[v_r] + v_rspin[v_r] * v_twist
+    endfor v_r
+    for v_i in (1, v_n_sites - 1, 1)
+        v_r = v_ring[v_i]
+        v_a = v_rang[v_r] + v_slot[v_i] * tau / v_rcount[v_r]
+        v_rad = v_rrad[v_r] * (1 + 0.025 * sin(v_frame * 0.06 + v_i))
+        v_sx[v_i] = v_cx + cos(v_a) * v_rad
+        v_sy[v_i] = v_cy + sin(v_a) * v_rad
+        # staggered rise: inner rings first; outer spikes a touch shorter
+        v_e = min(1, max(0, (v_mag - v_lag[v_i]) / (1 - v_lag[v_i])))
+        v_e = v_e * v_e * (3 - 2 * v_e)
+        v_sw[v_i] = v_e * (1.3 - v_r * 0.1) * (1 + 0.06 * sin(v_frame * 0.09 + v_i * 1.3))
+        v_sp[v_i] = v_spike_s * (1.6 - 0.6 * v_e)
+    endfor v_i
+
+    # light circles overhead; sheen tint drifts
+    v_laz = v_laz + 0.006
+    v_lx = cos(v_laz) * 0.62
+    v_ly = sin(v_laz) * 0.62
+    v_lz = 0.78
+    v_hl = sqrt(v_lx * v_lx + v_ly * v_ly + (v_lz + 1) * (v_lz + 1))
+    v_hx = v_lx / v_hl
+    v_hy = v_ly / v_hl
+    v_hz = (v_lz + 1) / v_hl
+    v_hue = v_hue + 0.03
+    if v_hue >= 99 then
+        v_hue = v_hue - 99
+    endif
+    v_t = v_t + 1
+
+    begin_frame
+        field_render(ferro)
+    end_frame
+
+    v_cf = v_cf + 1
+    if v_cf >= v_cycle then
+        v_cf = 0
+        call new_pattern
+    endif
+    v_frame = v_frame + 1
+endwhile

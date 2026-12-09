@@ -874,6 +874,12 @@ Parameters:
 - max: Maximum value
 - precision: Number of decimal places (0 = integer)
 
+The host seeds both `random()` and `random_field` at the start of every script.
+Without `--seed`, it picks a fresh seed from the OS (logged as
+`[pixil] playing … seed=N` and written to `/dev/shm/pixil_native_status.json`).
+Pass `--seed N` to reproduce a run exactly; tests and capture tools should pass
+`--seed 1` (or another fixed value) explicitly.
+
 Examples:
 ```text
 v_x = random(0, 63, 0)      # Random integer 0-63

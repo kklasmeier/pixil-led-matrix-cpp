@@ -207,3 +207,17 @@ treat byte `0` as intensity 0 (Python mplot unpack does not use `or 100`).
 `BurnoutManager::add` deduplicates points (first color wins). Without this,
 outline duplicates break fade `last_pixel_colors` vs `point_indexes` last-wins
 and expired fades leave residual opaque pixels (e.g. `Abstract_Geometry.pix`).
+
+## D-017 — Live shows auto-seed per script (Accepted)
+
+**Legacy Python:** `random` / NumPy typically seed from the OS unless the
+operator forces a seed, so live playlist passes look different each time.
+
+**Native (before):** every script started from `--seed` with default `1`, so
+live shows repeated the same streams. That default existed for parity testing
+(`tools/capture_set.sh`, fingerprints, this file's seeded comparisons).
+
+**Native (now):** omitting `--seed` picks a fresh 32-bit OS seed at each script
+start (logged and written to status JSON). Explicit `--seed N` keeps both
+`random()` and `random_field` on that master value, so tests and tooling stay
+deterministic when they pass `--seed 1` (or another fixed seed).

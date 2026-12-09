@@ -1,0 +1,492 @@
+# ============================================================
+# NEON CITY DRIVE
+# 64x64 synthwave night drive past a city skyline.
+#
+# Slow:  skyline pans with parallax (far blocks slower than near
+#        towers), windows switch on and off one at a time, the moon
+#        hangs over the city, rooftop beacons blink.
+# Fast:  road dashes rush toward you, oncoming headlights flash past,
+#        cars ahead pull away in red taillight streaks, and a lit
+#        elevated train crosses the middle of the city now and then.
+# Steering alternates straight stretches with gentle left/right turns.
+#
+# Layers (back -> front):
+#   0  sky gradient + moon (drawn once)
+#   5  twinkling stars
+#  20  far skyline
+#  30  near skyline
+#  35  elevated train + track (in front of the near blocks)
+#  40  road
+#  45  car lights
+# ============================================================
+
+fps(30)
+
+v_H = 44                  # street level / horizon row
+v_t = 0
+
+# ---------------- Building generation ----------------
+# One building per slot: world x start, width, height, plus a style
+# number used for window colour and rooftop neon.
+def make_row(v_bxs, v_bws, v_bhs, v_bst, v_maxn, v_wmin, v_wmax, v_hmin, v_hmax, v_len, v_gap) {
+    v_x = 0
+    v_i = 0
+    while v_i < v_maxn then
+        v_w = random(v_wmin, v_wmax, 0)
+        if v_x + v_w > v_len then
+            v_w = v_len - v_x
+        endif
+        v_bxs[v_i] = v_x
+        v_bws[v_i] = v_w
+        v_bhs[v_i] = random(v_hmin, v_hmax, 0)
+        v_bst[v_i] = random(0, 9, 0)
+        v_x = v_x + v_w + random(0, v_gap, 0)
+        v_i = v_i + 1
+        if v_x >= v_len - 2 then
+            break
+        endif
+    endwhile
+    # mark unused slots with zero width
+    while v_i < v_maxn then
+        v_bws[v_i] = 0
+        v_i = v_i + 1
+    endwhile
+}
+
+v_far_len = 150
+v_far_max = 30
+create_array(v_fbx, v_far_max, numeric)
+create_array(v_fbw, v_far_max, numeric)
+create_array(v_fbh, v_far_max, numeric)
+create_array(v_fbs, v_far_max, numeric)
+call make_row(v_fbx, v_fbw, v_fbh, v_fbs, v_far_max, 5, 9, 12, 28, v_far_len, 1)
+
+v_near_len = 176
+v_near_max = 30
+create_array(v_nbx, v_near_max, numeric)
+create_array(v_nbw, v_near_max, numeric)
+create_array(v_nbh, v_near_max, numeric)
+create_array(v_nbs, v_near_max, numeric)
+call make_row(v_nbx, v_nbw, v_nbh, v_nbs, v_near_max, 7, 12, 5, 22, v_near_len, 7)
+
+# ---------------- Stars ----------------
+v_nstars = 30
+create_array(v_stx, v_nstars, numeric)
+create_array(v_sty, v_nstars, numeric)
+create_array(v_stp, v_nstars, numeric)
+for v_i in (0, v_nstars - 1, 1)
+    v_stx[v_i] = random(0, 63, 0)
+    v_sty[v_i] = random(0, 22, 0)
+    v_stp[v_i] = random(0, 6.28, 2)
+endfor v_i
+
+# ---------------- Steering ----------------
+v_pan = 0
+v_panv = 0
+v_pan_target = 0
+v_steer_state = 0
+v_steer_timer = 90
+
+# ---------------- Road ----------------
+v_vp = v_H - 3              # low vanishing point: the road narrows away to the horizon
+v_gfocal = 63 - v_vp
+v_nz = 7
+v_z_near = 1.0
+v_z_far = v_gfocal / (v_H + 1 - v_vp)
+create_array(v_gz, v_nz, numeric)
+for v_i in (0, v_nz - 1, 1)
+    v_gz[v_i] = v_z_near + v_i * ((v_z_far - v_z_near) / v_nz)
+endfor v_i
+
+# ---------------- Cars ----------------
+# kind 1 = oncoming headlights (left lane, coming at you)
+# kind 2 = car ahead pulling away (right lane, taillights)
+v_ncars = 6
+v_car_wait = 30
+create_array(v_cark, v_ncars, numeric)
+create_array(v_carz, v_ncars, numeric)
+create_array(v_carv, v_ncars, numeric)
+create_array(v_carl, v_ncars, numeric)
+create_array(v_cart, v_ncars, numeric)
+
+# ---------------- Train ----------------
+v_train_on = 0
+v_train_x = 0
+v_train_dir = 1
+v_train_wait = 120
+v_track_y = v_H - 7
+
+# ============================================================
+# Procedures
+# ============================================================
+
+def draw_sky {
+    for v_y in (0, v_H - 1, 1)
+        v_f = v_y / v_H
+        # deep indigo up high, hot magenta glow over the city
+        v_hue = 70 + v_f * 16
+        draw_line(0, v_y, 63, v_y, floor(v_hue), 14 + v_f * v_f * 40)
+    endfor v_y
+    # crescent moon
+    draw_circle(50, 9, 5, peach, 80, true)
+    draw_circle(52, 8, 5, 72, 16, true)
+}
+
+def draw_stars {
+    for v_i in (0, v_nstars - 1, 1)
+        v_b = 30 + 25 * sin(v_t * 0.09 + v_stp[v_i])
+        if v_b >= 1 then
+            mplot(v_stx[v_i], v_sty[v_i], white, v_b)
+        endif
+    endfor v_i
+}
+
+# One skyline row. Arrays are shared; scalars are local.
+#   v_near: 1 = near row (darker body, brighter windows, rooftop neon)
+def draw_city(v_bxs, v_bws, v_bhs, v_bst, v_maxn, v_len, v_off, v_near) {
+    v_off = fmod(v_off, v_len)
+    if v_off < 0 then
+        v_off = v_off + v_len
+    endif
+    for v_i in (0, v_maxn - 1, 1)
+        v_w = v_bws[v_i]
+        if v_w > 0 then
+            v_x0 = v_bxs[v_i] - v_off
+            if v_x0 < 0 - v_w then
+                v_x0 = v_x0 + v_len
+            endif
+            if v_x0 < 64 then
+                v_h = v_bhs[v_i]
+                v_top = v_H - v_h
+                v_st = v_bst[v_i]
+                v_xi = floor(v_x0)
+                if v_near == 1 then
+                    draw_rectangle(v_xi, v_top, v_w, v_h + 1, 72, 7, true)
+                else
+                    draw_rectangle(v_xi, v_top, v_w, v_h + 1, 76, 14, true)
+                endif
+                # window colour by style
+                v_wc = 14
+                if v_st >= 6 then
+                    v_wc = 50
+                endif
+                if v_st == 9 then
+                    v_wc = 86
+                endif
+                v_wi = 22
+                if v_near == 1 then
+                    v_wi = 60
+                endif
+                # windows: every 2nd column, every 3rd row; each window
+                # has its own slow on/off schedule
+                for v_wy in (v_top + 2, v_H - 2, 3)
+                    for v_wx in (v_xi + 1, v_xi + v_w - 2, 2)
+                        if v_wx >= 0 and v_wx <= 63 then
+                            v_seed = v_i * 17.31 + (v_wx - v_xi) * 3.17 + v_wy * 7.73 + v_near * 91.7
+                            v_hv = sin(v_seed) * 43758.5453
+                            v_hv = v_hv - floor(v_hv)
+                            v_rate = 180 + v_hv * 500
+                            v_phase = floor((v_t + v_hv * 977) / v_rate)
+                            v_hv = sin(v_seed + v_phase * 1.37) * 43758.5453
+                            v_hv = v_hv - floor(v_hv)
+                            if v_hv > 0.5 then
+                                mplot(v_wx, v_wy, v_wc, v_wi)
+                            endif
+                        endif
+                    endfor v_wx
+                endfor v_wy
+                if v_near == 1 then
+                    # rooftop neon strip
+                    if v_st % 2 == 0 then
+                        draw_line(v_xi, v_top, v_xi + v_w - 1, v_top, 86, 75)
+                    else
+                        draw_line(v_xi, v_top, v_xi + v_w - 1, v_top, 50, 65)
+                    endif
+                    # tall towers get an antenna with a blinking beacon
+                    if v_h >= 17 then
+                        v_ax = v_xi + floor(v_w / 2)
+                        draw_line(v_ax, v_top - 1, v_ax, v_top - 4, 72, 30)
+                        if (v_t + v_i * 13) % 50 < 8 then
+                            plot(v_ax, v_top - 5, red, 100)
+                        else
+                            plot(v_ax, v_top - 5, red, 20)
+                        endif
+                    endif
+                    # some buildings carry a vertical neon sign that flickers
+                    if v_st == 3 and v_w >= 9 then
+                        if (v_t + v_i * 7) % 90 > 4 then
+                            draw_line(v_xi + 1, v_top + 3, v_xi + 1, v_top + 10, 90, 85)
+                        endif
+                    endif
+                endif
+            endif
+        endif
+    endfor v_i
+}
+
+def draw_train {
+    # track (always there, pans with the far city)
+    v_toff = fmod(v_pan * 0.85, 6)
+    if v_toff < 0 then
+        v_toff = v_toff + 6
+    endif
+    draw_line(0, v_track_y, 63, v_track_y, 74, 30)
+    for v_k in (0, 12, 1)
+        v_px = floor(v_k * 6 - v_toff)
+        draw_line(v_px, v_track_y + 1, v_px, v_H, 74, 18)
+    endfor v_k
+    if v_train_on == 1 then
+        # 4 cars, 9 px long, lit windows
+        for v_c in (0, 3, 1)
+            v_cx = floor(v_train_x - v_train_dir * v_c * 10)
+            draw_rectangle(v_cx, v_track_y - 4, 9, 4, 72, 20, true)
+            draw_line(v_cx, v_track_y - 4, v_cx + 8, v_track_y - 4, 50, 60)
+            for v_w in (1, 7, 2)
+                plot(v_cx + v_w, v_track_y - 2, gold, 85)
+            endfor v_w
+        endfor v_c
+        # headlight on the lead car
+        if v_train_dir == 1 then
+            plot(floor(v_train_x) + 9, v_track_y - 2, white, 100)
+        else
+            plot(floor(v_train_x) - 1, v_track_y - 2, white, 100)
+        endif
+    endif
+}
+
+def draw_road {
+    # asphalt, darker in the distance
+    for v_y in (v_H + 1, 63, 1)
+        v_d = (v_y - v_H) / (63 - v_H)
+        draw_line(0, v_y, 63, v_y, 74, 3 + v_d * v_d * 14)
+    endfor v_y
+    # the road bends with the steering: its far end slides sideways
+    v_bend = v_panv * 14
+    v_kt = (v_H + 1 - v_vp) / (63 - v_vp)
+    # road edges (magenta) and lane lines (dim cyan)
+    for v_k in (-2, 2, 1)
+        v_bx = v_k * 15
+        v_x0 = 32 + v_bend + v_bx * v_kt
+        if v_k == -2 or v_k == 2 then
+            draw_line(int(v_x0), v_H + 1, int(32 + v_bx), 63, 86, 80)
+        elseif v_k != 0 then
+            draw_line(int(v_x0), v_H + 1, int(32 + v_bx), 63, 50, 22)
+        endif
+    endfor v_k
+    # side grid: lines fan out on both sides far enough that they reach
+    # the screen edges at the horizon
+    for v_j in (1, 8, 1)
+        v_bx = 30 + v_j * 20
+        draw_line(int(32 + v_bend - v_bx * v_kt), v_H + 1, int(32 - v_bx), 63, 50, 20)
+        draw_line(int(32 + v_bend + v_bx * v_kt), v_H + 1, int(32 + v_bx), 63, 50, 20)
+    endfor v_j
+    # centre dashes and cross lines rushing toward you
+    for v_i in (0, v_nz - 1, 1)
+        v_z = v_gz[v_i]
+        v_py = floor(v_vp + v_gfocal / v_z)
+        if v_py > v_H and v_py <= 63 then
+            v_d = (v_py - v_H) / (63 - v_H)
+            v_kk = (v_py - v_vp) / (63 - v_vp)
+            v_cx = 32 + v_bend * (1 - (v_kk - v_kt) / (1 - v_kt))
+            v_hw = 30 * v_kk
+            draw_line(0, v_py, int(v_cx - v_hw) - 1, v_py, 50, 12 + v_d * 14)
+            draw_line(int(v_cx + v_hw) + 1, v_py, 63, v_py, 50, 12 + v_d * 14)
+            v_dl = 1 + floor(v_d * 3)
+            draw_line(int(v_cx), v_py, int(v_cx), v_py + v_dl, gold, 30 + v_d * 65)
+        endif
+    endfor v_i
+}
+
+# screen position of a car: reads v_cz (depth) and v_clane (lane offset),
+# writes v_cy, v_ck, v_ccx (globals, so no parameters)
+def car_pos {
+    v_cy = floor(v_vp + v_gfocal / v_cz)
+    v_ck = (v_cy - v_vp) / (63 - v_vp)
+    v_kt2 = (v_H + 1 - v_vp) / (63 - v_vp)
+    v_ccx = 32 + v_panv * 14 * (1 - (v_ck - v_kt2) / (1 - v_kt2)) + v_clane * v_ck
+}
+
+def update_cars {
+    # spawn one vehicle at a time, at irregular intervals
+    v_car_wait = v_car_wait - 1
+    if v_car_wait <= 0 then
+        v_free = -1
+        for v_i in (0, v_ncars - 1, 1)
+            if v_cark[v_i] == 0 and v_free < 0 then
+                v_free = v_i
+            endif
+        endfor v_i
+        if v_free >= 0 then
+            v_i = v_free
+            # type: 0 car, 1 motorbike, 2 truck
+            v_cart[v_i] = 0
+            v_r = random(0, 9, 0)
+            if v_r == 0 then
+                v_cart[v_i] = 1
+            elseif v_r == 1 then
+                v_cart[v_i] = 2
+            endif
+            if random(0, 1, 0) == 0 then
+                v_cark[v_i] = 1
+                v_carz[v_i] = v_z_far
+                v_carv[v_i] = random(0.025, 0.055, 3)
+                v_carl[v_i] = -9
+                if random(0, 1, 0) == 0 then
+                    v_carl[v_i] = -21
+                endif
+            else
+                v_cark[v_i] = 2
+                v_carz[v_i] = 0.85
+                v_carv[v_i] = random(0.010, 0.026, 3)
+                v_carl[v_i] = 9
+                if random(0, 1, 0) == 0 then
+                    v_carl[v_i] = 21
+                endif
+            endif
+        endif
+        v_car_wait = random(12, 120, 0)
+        if random(0, 9, 0) == 0 then
+            v_car_wait = random(240, 420, 0)
+        endif
+    endif
+
+    set_layer(45)
+    for v_i in (0, v_ncars - 1, 1)
+        if v_cark[v_i] != 0 then
+            if v_cark[v_i] == 1 then
+                v_carz[v_i] = v_carz[v_i] - v_carv[v_i]
+            else
+                v_carz[v_i] = v_carz[v_i] + v_carv[v_i]
+            endif
+            v_cz = v_carz[v_i]
+            v_clane = v_carl[v_i]
+            v_type = v_cart[v_i]
+            if v_cz > 0.5 then
+                call car_pos
+                # half the gap between the two lights: narrow, so a pair
+                # of lights reads as one vehicle
+                v_sp = floor(v_ck * 2.2)
+                if v_type == 2 then
+                    v_sp = floor(v_ck * 3.2)
+                endif
+                if v_cark[v_i] == 1 then
+                    if v_type == 1 or v_sp < 1 then
+                        plot(int(v_ccx), v_cy, white, 100, 200, fade)
+                    else
+                        plot(int(v_ccx - v_sp), v_cy, white, 100, 200, fade)
+                        plot(int(v_ccx + v_sp), v_cy, white, 100, 200, fade)
+                    endif
+                else
+                    if v_type == 1 or v_sp < 1 then
+                        plot(int(v_ccx), v_cy, red, 100, 450, fade)
+                    else
+                        plot(int(v_ccx - v_sp), v_cy, red, 100, 450, fade)
+                        plot(int(v_ccx + v_sp), v_cy, red, 100, 450, fade)
+                    endif
+                endif
+                # trucks carry amber marker lights up top
+                if v_type == 2 and v_ck > 0.3 then
+                    v_ty = v_cy - 1 - floor(v_ck * 4)
+                    plot(int(v_ccx - v_sp), v_ty, gold, 80, 120, fade)
+                    plot(int(v_ccx + v_sp), v_ty, gold, 80, 120, fade)
+                endif
+            endif
+            if v_cark[v_i] == 1 and v_cz <= 0.9 then
+                v_cark[v_i] = 0
+            endif
+            if v_cark[v_i] == 2 and v_cz >= v_z_far then
+                v_cark[v_i] = 0
+            endif
+        endif
+    endfor v_i
+}
+
+# ============================================================
+# First frame: sky once
+# ============================================================
+begin_frame
+    call draw_sky
+end_frame
+
+# ============================================================
+# Main loop
+# ============================================================
+while true then
+    begin_frame(true)
+
+        set_layer(5)
+        clear_layer(5)
+        call draw_stars
+
+        set_layer(20)
+        clear_layer(20)
+        call draw_city(v_fbx, v_fbw, v_fbh, v_fbs, v_far_max, v_far_len, v_pan * 0.3 + 1000, 0)
+
+        set_layer(30)
+        clear_layer(30)
+        call draw_city(v_nbx, v_nbw, v_nbh, v_nbs, v_near_max, v_near_len, v_pan * 0.7 + 1000, 1)
+
+        set_layer(35)
+        clear_layer(35)
+        call draw_train
+
+        set_layer(40)
+        clear_layer(40)
+        call draw_road
+
+        call update_cars
+
+    end_frame
+
+    # ---------------- advance ----------------
+    v_t = v_t + 1
+
+    # steering: straight for a while, then a turn, then straight again
+    v_steer_timer = v_steer_timer - 1
+    if v_steer_timer <= 0 then
+        if v_steer_state == 0 then
+            v_steer_state = 1
+            v_pan_target = random(0.3, 0.7, 2)
+            if random(0, 1, 0) == 0 then
+                v_pan_target = 0 - v_pan_target
+            endif
+            v_steer_timer = random(70, 160, 0)
+        else
+            v_steer_state = 0
+            v_pan_target = 0
+            v_steer_timer = random(60, 150, 0)
+        endif
+    endif
+    v_panv = v_panv + (v_pan_target - v_panv) * 0.04
+    v_pan = v_pan + v_panv
+
+    # road dashes
+    v_zspeed = 0.05 * (v_z_far - v_z_near) / 5.5 * 1.6
+    for v_i in (0, v_nz - 1, 1)
+        v_gz[v_i] = v_gz[v_i] - v_zspeed
+        if v_gz[v_i] <= v_z_near then
+            v_gz[v_i] = v_gz[v_i] + (v_z_far - v_z_near)
+        endif
+    endfor v_i
+
+    # train
+    if v_train_on == 1 then
+        v_train_x = v_train_x + v_train_dir * 0.9 - v_panv * 0.85
+        if v_train_x > 110 or v_train_x < -46 then
+            v_train_on = 0
+            v_train_wait = random(200, 500, 0)
+        endif
+    else
+        v_train_wait = v_train_wait - 1
+        if v_train_wait <= 0 then
+            v_train_on = 1
+            if random(0, 1, 0) == 0 then
+                v_train_dir = 1
+                v_train_x = -10
+            else
+                v_train_dir = -1
+                v_train_x = 74
+            endif
+        endif
+    endif
+endwhile

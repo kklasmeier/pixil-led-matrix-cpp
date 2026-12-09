@@ -1,0 +1,404 @@
+# ============================================================
+# LASER GRID STORM
+# 64x64 neon storm over a synthwave grid.
+#
+# Slow:  purple clouds drift and swell, the grid glides toward you,
+#        and the weather cycles: long calm stretches, then a storm
+#        builds, rages, and fades again.
+# Fast:  branching neon lightning strikes the grid, the sky flashes,
+#        a bright ring ripples out across the floor lines from each
+#        strike point, and rain streaks down while the storm is on.
+#
+# Depth: clouds, rain and lightning each come in three depths (far,
+#        mid, near). Far ones are small, dim, slow and sit low by the
+#        horizon; near ones are big, bright, fast and fill the top of
+#        the sky. Each depth has its own layers, so near clouds pass in
+#        front of far lightning and near rain falls in front of the grid.
+#
+# Layers (back -> front):
+#   0  sky gradient (drawn once)
+#   5  sky flash (burnout)
+#   8  far rain           9  far clouds     10  far lightning
+#  11  mid clouds        12  mid rain      14  mid lightning
+#  16  near clouds
+#  30  grid floor (with ripples)
+#  42  near lightning     45  near rain
+# ============================================================
+
+fps(30)
+
+v_t = 0
+v_H = 36
+
+# ---------------- Grid (flat floor that ends at the horizon) ----------------
+v_vp = v_H - 30
+v_F = 63 - v_vp
+v_nz = 5
+v_z_near = 1.0
+v_z_far = v_F / (v_H + 1 - v_vp)
+create_array(v_gz, v_nz, numeric)
+for v_i in (0, v_nz - 1, 1)
+    v_gz[v_i] = v_z_near + v_i * ((v_z_far - v_z_near) / v_nz)
+endfor v_i
+v_gsp = 12                # line spacing at the bottom row
+v_nseg = 16               # segments per cross line (so ripples can light parts)
+
+# ---------------- Ripples (up to 3 at once) ----------------
+# world floor coords: x = screen-bottom pixels from centre, z = depth
+v_nr = 3
+create_array(v_rpx, v_nr, numeric)
+create_array(v_rpz, v_nr, numeric)
+create_array(v_rpr, v_nr, numeric)
+create_array(v_rpon, v_nr, numeric)
+create_array(v_rpa, v_nr, numeric)       # ripple strength (near strikes ripple harder)
+v_rnext = 0
+
+# ---------------- Clouds ----------------
+# depth class per cloud: 0 far (low, small, slow), 1 mid, 2 near (high, big, fast)
+v_ncl = 12
+create_array(v_clx, v_ncl, numeric)
+create_array(v_cly, v_ncl, numeric)
+create_array(v_clw, v_ncl, numeric)
+create_array(v_clh, v_ncl, numeric)
+create_array(v_clv, v_ncl, numeric)
+create_array(v_cld, v_ncl, numeric)
+
+# set cloud v_i's shape and height for its depth class
+def cloud_shape {
+    if v_cld[v_i] == 0 then
+        v_cly[v_i] = random(v_H - 13, v_H - 6, 0)
+        v_clw[v_i] = random(5, 9, 0)
+        v_clh[v_i] = random(2, 3, 0)
+        v_clv[v_i] = random(0.02, 0.05, 2)
+    elseif v_cld[v_i] == 1 then
+        v_cly[v_i] = random(9, 18, 0)
+        v_clw[v_i] = random(8, 13, 0)
+        v_clh[v_i] = random(3, 5, 0)
+        v_clv[v_i] = random(0.05, 0.09, 2)
+    else
+        v_cly[v_i] = random(-2, 6, 0)
+        v_clw[v_i] = random(14, 22, 0)
+        v_clh[v_i] = random(5, 8, 0)
+        v_clv[v_i] = random(0.10, 0.18, 2)
+    endif
+}
+
+for v_i in (0, v_ncl - 1, 1)
+    v_cld[v_i] = v_i % 3
+    call cloud_shape
+    v_clx[v_i] = random(-10, 74, 0)
+endfor v_i
+
+# ---------------- Rain ----------------
+# depth class per drop: 0 far (short, dim, slow, lands at the horizon),
+# 1 mid (lands on the far floor), 2 near (long, bright, falls to the bottom)
+v_nrain = 36
+create_array(v_rnx, v_nrain, numeric)
+create_array(v_rny, v_nrain, numeric)
+create_array(v_rnd, v_nrain, numeric)
+create_array(v_rnbot, v_nrain, numeric)
+for v_i in (0, v_nrain - 1, 1)
+    v_rnd[v_i] = v_i % 3
+    v_rnx[v_i] = random(0, 70, 0)
+    v_rny[v_i] = random(0, 63, 0)
+    v_rnbot[v_i] = 63
+    if v_rnd[v_i] == 0 then
+        v_rnbot[v_i] = v_H
+    elseif v_rnd[v_i] == 1 then
+        v_rnbot[v_i] = v_H + 9
+    endif
+endfor v_i
+
+# ---------------- Weather ----------------
+v_storm = 0               # 0..1 storm strength (eases)
+v_storm_target = 0
+v_weather_timer = 150
+v_strike_wait = 40
+
+# ============================================================
+# Procedures
+# ============================================================
+
+def draw_sky {
+    for v_y in (0, v_H - 1, 1)
+        v_g = v_y / v_H
+        draw_line(0, v_y, 63, v_y, floor(72 + v_g * 12), 8 + v_g * v_g * 30)
+    endfor v_y
+}
+
+# draw the clouds of one depth class (v_cls)
+def draw_clouds {
+    v_dim = (1 + v_storm * 0.8) * (0.6 + v_cls * 0.3)
+    for v_i in (0, v_ncl - 1, 1)
+      if v_cld[v_i] == v_cls then
+        v_x = v_clx[v_i]
+        v_y = v_cly[v_i]
+        v_w = v_clw[v_i]
+        v_h = v_clh[v_i] * (1 + v_storm * 0.4)
+        v_c = floor(74 + v_i % 3)
+        # a cloud is a few overlapping puffs: dark body, lighter top
+        draw_ellipse(int(v_x), int(v_y), int(v_w), int(v_h), v_c, 10 * v_dim, true)
+        draw_ellipse(int(v_x - v_w * 0.45), int(v_y + 1), int(v_w * 0.5), int(v_h * 0.8), v_c, 12 * v_dim, true)
+        draw_ellipse(int(v_x + v_w * 0.4), int(v_y), int(v_w * 0.55), int(v_h * 0.9), v_c, 14 * v_dim, true)
+        draw_ellipse(int(v_x), int(v_y - v_h * 0.5), int(v_w * 0.5), int(v_h * 0.6), 80, 18 * v_dim, true)
+      endif
+    endfor v_i
+}
+
+# draw the rain of one depth class (v_cls)
+def draw_rain {
+    if v_storm > 0.25 then
+        v_n = floor(v_nrain * v_storm)
+        v_len = 1 + v_cls * 2
+        v_ri = (12 + v_cls * 18) * (0.6 + v_storm * 0.5)
+        for v_i in (0, v_n - 1, 1)
+            if v_rnd[v_i] == v_cls then
+                if v_rny[v_i] <= v_rnbot[v_i] then
+                    draw_line(int(v_rnx[v_i]), int(v_rny[v_i]), int(v_rnx[v_i]) - floor(v_len / 3), int(min(v_rny[v_i] + v_len, v_rnbot[v_i])), 58, v_ri)
+                endif
+            endif
+        endfor v_i
+    endif
+}
+
+# brightness boost at world floor point (v_qx, v_qz) from all ripples -> v_boost
+def ripple_at {
+    v_boost = 0
+    for v_r in (0, v_nr - 1, 1)
+        if v_rpon[v_r] == 1 then
+            v_ddx = v_qx - v_rpx[v_r]
+            v_ddz = (v_qz - v_rpz[v_r]) * 40
+            v_dd = sqrt(v_ddx * v_ddx + v_ddz * v_ddz) - v_rpr[v_r]
+            v_fade = max(1 - v_rpr[v_r] / 70, 0)
+            v_boost = v_boost + 90 * v_rpa[v_r] * v_fade * exp(0 - v_dd * v_dd / 30)
+        endif
+    endfor v_r
+}
+
+def draw_grid {
+    # lines toward the horizon, in 3 depth bands, each lit by ripples
+    for v_k in (-8, 8, 1)
+        v_qx = v_k * v_gsp
+        v_y0 = v_H + 1
+        for v_band in (0, 2, 1)
+            if v_band == 0 then
+                v_y1 = v_H + 6
+                v_base = 18
+            elseif v_band == 1 then
+                v_y1 = v_H + 12
+                v_base = 40
+            else
+                v_y1 = 63
+                v_base = 70
+            endif
+            v_qz = v_F / ((v_y0 + v_y1) / 2 - v_vp)
+            call ripple_at
+            v_k0 = (v_y0 - v_vp) / v_F
+            v_k1 = (v_y1 - v_vp) / v_F
+            v_c = 83
+            if v_boost > 25 then
+                v_c = 88
+            endif
+            draw_line(int(32 + v_qx * v_k0), v_y0, int(32 + v_qx * v_k1), v_y1, v_c, min(v_base + v_boost, 100))
+            v_y0 = v_y1
+        endfor v_band
+    endfor v_k
+    # cross lines, in segments so a ripple lights just part of a line
+    for v_i in (0, v_nz - 1, 1)
+        v_z = v_gz[v_i]
+        v_py = floor(v_vp + v_F / v_z)
+        if v_py > v_H and v_py <= 63 then
+            v_d = (v_py - v_H) / (63 - v_H)
+            v_base = 12 + v_d * v_d * 83
+            v_qz = v_z
+            v_kk = 1 / v_z
+            for v_s in (0, v_nseg - 1, 1)
+                v_xa = v_s * 4
+                v_qx = (v_xa + 2 - 32) / v_kk
+                call ripple_at
+                v_c = 83
+                if v_boost > 25 then
+                    v_c = 88
+                endif
+                draw_line(v_xa, v_py, v_xa + 3, v_py, v_c, min(v_base + v_boost, 100))
+            endfor v_s
+        endif
+    endfor v_i
+    draw_line(0, v_H, 63, v_H, 88, 60 + v_storm * 30)
+}
+
+# lightning bolt down to floor point (v_lx, v_ly) at depth v_ld
+# (0 = far by the horizon, 1 = right in front of you)
+def strike {
+    v_layer = 10
+    if v_ld > 0.66 then
+        v_layer = 42
+    elseif v_ld > 0.33 then
+        v_layer = 14
+    endif
+    set_layer(v_layer)
+    # far bolts start low in the far clouds, near ones from the very top
+    v_x = v_lx + random(-12, 12, 0) * (0.4 + v_ld * 0.6)
+    v_y = (v_H - 12) * (1 - v_ld) + random(-2, 4, 0) * v_ld
+    v_ci = 45 + v_ld * 55
+    v_jit = 1 + floor(v_ld * 3)
+    v_steps = 5 + floor(v_ld * 5)
+    for v_s in (1, v_steps, 1)
+        v_nx = v_lx + (v_x - v_lx) * 0.35 + random(0 - v_jit, v_jit, 0)
+        if v_s == v_steps then
+            v_nx = v_lx
+        endif
+        v_ny = v_y + (v_ly - v_y) / (v_steps - v_s + 1)
+        if v_ld > 0.33 then
+            draw_line(int(v_x) + 1, int(v_y), int(v_nx) + 1, int(v_ny), violet, v_ci * 0.6, 420, fade)
+        endif
+        if v_ld > 0.66 then
+            draw_line(int(v_x) - 1, int(v_y), int(v_nx) - 1, int(v_ny), violet, 50, 380, fade)
+        endif
+        draw_line(int(v_x), int(v_y), int(v_nx), int(v_ny), white, v_ci, 320, fade)
+        # side branches
+        if random(0, 9, 0) < 3 and v_s < v_steps - 1 then
+            v_bl = 2 + v_ld * 6
+            v_bx = v_nx + random(0 - v_bl, v_bl, 0)
+            v_by = v_ny + random(2, 3 + floor(v_ld * 4), 0)
+            draw_line(int(v_nx), int(v_ny), int(v_bx), int(v_by), 80, v_ci * 0.7, 260, fade)
+            if v_ld > 0.33 then
+                draw_line(int(v_bx), int(v_by), int(v_bx + random(-3, 3, 0)), int(v_by + random(2, 4, 0)), 80, v_ci * 0.45, 200, fade)
+            endif
+        endif
+        v_x = v_nx
+        v_y = v_ny
+    endfor v_s
+    # impact glow, bigger up close
+    plot(v_lx, v_ly, white, v_ci, 200, fade)
+    if v_ld > 0.33 then
+        draw_circle(v_lx, v_ly, 1 + floor(v_ld * 2), magenta, 40 + v_ld * 30, false, 350, fade)
+    endif
+    # sky flash, stronger for close strikes
+    set_layer(5)
+    draw_rectangle(0, 0, 64, v_H, violet, 6 + v_ld * 22, true, 180, fade)
+}
+
+# ============================================================
+# Setup
+# ============================================================
+begin_frame
+    call draw_sky
+end_frame
+
+# ============================================================
+# Main loop
+# ============================================================
+while true then
+    begin_frame(true)
+        # clouds, back to front
+        set_layer(9)
+        clear_layer(9)
+        v_cls = 0
+        call draw_clouds
+        set_layer(11)
+        clear_layer(11)
+        v_cls = 1
+        call draw_clouds
+        set_layer(16)
+        clear_layer(16)
+        v_cls = 2
+        call draw_clouds
+
+        # rain: each depth on its own layer (lightning layers are never
+        # cleared, so their burnout fades play out)
+        set_layer(8)
+        clear_layer(8)
+        v_cls = 0
+        call draw_rain
+        set_layer(12)
+        clear_layer(12)
+        v_cls = 1
+        call draw_rain
+        set_layer(45)
+        clear_layer(45)
+        v_cls = 2
+        call draw_rain
+
+        set_layer(30)
+        clear_layer(30)
+        call draw_grid
+
+        # lightning
+        if v_storm > 0.5 then
+            v_strike_wait = v_strike_wait - 1
+            if v_strike_wait <= 0 then
+                # pick a depth, then a floor point there; remember it for the ripple
+                v_ld = random(0, 100, 0) / 100
+                v_qz = (v_z_far - 0.15) - v_ld * (v_z_far - 1.08)
+                v_ly = floor(v_vp + v_F / v_qz)
+                v_qx = random(-30, 30, 0) * v_qz
+                v_lx = floor(32 + v_qx / v_qz)
+                call strike
+                v_rpx[v_rnext] = v_qx
+                v_rpz[v_rnext] = v_qz
+                v_rpr[v_rnext] = 0
+                v_rpon[v_rnext] = 1
+                v_rpa[v_rnext] = 0.35 + v_ld * 0.65
+                v_rnext = (v_rnext + 1) % v_nr
+                v_strike_wait = random(12, 70, 0) / v_storm
+            endif
+        endif
+    end_frame
+
+    # ---------------- advance ----------------
+    v_t = v_t + 1
+    v_gsp_speed = 0.018 + v_storm * 0.02
+    for v_i in (0, v_nz - 1, 1)
+        v_gz[v_i] = v_gz[v_i] - v_gsp_speed
+        if v_gz[v_i] <= v_z_near then
+            v_gz[v_i] = v_gz[v_i] + (v_z_far - v_z_near)
+        endif
+    endfor v_i
+    for v_r in (0, v_nr - 1, 1)
+        if v_rpon[v_r] == 1 then
+            v_rpr[v_r] = v_rpr[v_r] + 1.6
+            # ripples ride the floor toward you
+            v_rpz[v_r] = v_rpz[v_r] - v_gsp_speed
+            if v_rpr[v_r] > 70 then
+                v_rpon[v_r] = 0
+            endif
+        endif
+    endfor v_r
+    for v_i in (0, v_ncl - 1, 1)
+        v_clx[v_i] = v_clx[v_i] + v_clv[v_i] * (1 + v_storm * 2)
+        if v_clx[v_i] - v_clw[v_i] * 1.5 > 64 then
+            call cloud_shape
+            v_clx[v_i] = 0 - v_clw[v_i] * 1.5
+        endif
+    endfor v_i
+    for v_i in (0, v_nrain - 1, 1)
+        v_d = v_rnd[v_i]
+        v_rny[v_i] = v_rny[v_i] + 1.2 + v_d * 1.4
+        v_rnx[v_i] = v_rnx[v_i] - 0.4 - v_d * 0.4
+        if v_rny[v_i] > v_rnbot[v_i] then
+            # far drops start under the far clouds, near ones above the screen
+            if v_d == 0 then
+                v_rny[v_i] = random(v_H - 12, v_H - 6, 0)
+            elseif v_d == 1 then
+                v_rny[v_i] = random(10, 20, 0)
+            else
+                v_rny[v_i] = random(-6, 0, 0)
+            endif
+            v_rnx[v_i] = random(0, 74, 0)
+        endif
+    endfor v_i
+
+    # weather cycle: calm <-> storm
+    v_weather_timer = v_weather_timer - 1
+    if v_weather_timer <= 0 then
+        if v_storm_target == 0 then
+            v_storm_target = 1
+            v_weather_timer = random(450, 750, 0)
+        else
+            v_storm_target = 0
+            v_weather_timer = random(300, 540, 0)
+        endif
+    endif
+    v_storm = v_storm + (v_storm_target - v_storm) * 0.012
+endwhile

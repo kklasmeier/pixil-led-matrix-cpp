@@ -1,0 +1,164 @@
+# BZ Spirals — slow rotating chemical-clock spirals
+#
+# The Belousov-Zhabotinsky reaction in a dish makes waves that curl into
+# rotating spirals. This is the classic lattice model of it (Greenberg-
+# Hastings excitable medium):
+#   resting  — waits; it fires when an excited neighbour reaches it
+#   excited  — the bright wavefront (two steps)
+#   refractory — a long cooling tail that cannot fire again yet
+# A wavefront with loose ends cannot close, so each end curls up into a
+# spiral: one broken wave makes a counter-rotating pair.
+#
+# The show plants broken wavefronts one at a time, lets the spiral pairs
+# wind up and fill the board, then lets the waves run out and fade to a
+# dark resting glow before the next episode, in new colours.
+#
+# Colour: each spiral arm is a gradient from the hot front through its
+# cooling tail; the whole palette drifts slowly around the wheel.
+# Firing is slightly random, so fronts come out round instead of square.
+
+fps(20)
+throttle(0)
+
+# ---------------------------------------------------------------- grid ----
+v_size = 64
+v_n = v_size * v_size
+v_states = 26                # 0 rest, 1-2 excited, 3..25 refractory
+v_last = v_states - 1
+
+create_array(v_s, v_n)       # state per cell
+create_array(v_ex, v_n)      # 1 where excited (what neighbours sense)
+grid_fill(v_s, 0)
+grid_fill(v_ex, 0)
+
+v_fire = 0.42                # firing chance per excited neighbour
+v_live = 1                   # 0 = no new firing (lets the waves run out)
+
+# --------------------------------------------------------------- colour ----
+v_hue = random(0, 98, 0)     # hue of the wavefront (spectral 0..99)
+v_tgt_hue = v_hue
+v_span = 34                  # hue travelled from front to end of tail
+v_drift = 0.02               # palette drift per frame
+v_rest_bright = 5            # dark resting glow
+v_tail_bright = 88           # brightness right behind the front
+v_front_bright = 100
+v_dim = 0                    # master brightness 0..1 (fades between episodes)
+
+grid_program bz {
+    size v_size
+    cell 1
+    fields v_s, v_ex
+    steps 1
+    boundary clamp
+
+    step v_s {
+        v_cur = at(v_s)
+        v_lit = random_field(0, 1) < neighbors(v_ex) * v_fire * v_live
+        v_s_next = where(v_cur == 0, where(v_lit, 1, 0), where(v_cur >= v_last, 0, v_cur + 1))
+    }
+
+    step v_ex {
+        v_ex_next = where(at(v_s) > 0 and at(v_s) < 3, 1, 0)
+    }
+
+    draw {
+        plot_if 1
+        color (99 + v_hue + where(at(v_s) == 0, v_span + 6, at(v_s) * v_span / v_last)) - 99 * floor((99 + v_hue + where(at(v_s) == 0, v_span + 6, at(v_s) * v_span / v_last)) / 99)
+        opacity clamp(v_dim * where(at(v_s) == 0, v_rest_bright, where(at(v_s) < 3, v_front_bright, v_rest_bright + v_tail_bright * pow(max(0, 1 - (at(v_s) - 3) / (v_last - 3)), 1.6))), 1, 100)
+    }
+}
+
+# ------------------------------------------------------------- episodes ----
+v_frame = 0
+v_ep_frame = 0
+v_ep_len = 1500              # ~75 s of spirals per episode
+v_fade_len = 30              # quiet beat after the waves run out
+v_dim_frames = 120           # length of the fade out / fade in
+v_next_seed = 10
+v_seeds_left = 0
+v_m = 0
+
+def set_cell(v_px, v_py, v_val) {
+    if v_px >= 0 and v_px < v_size and v_py >= 0 and v_py < v_size then
+        v_s[v_py * v_size + v_px] = v_val
+        if v_val > 0 and v_val < 3 then
+            v_ex[v_py * v_size + v_px] = 1
+        else
+            v_ex[v_py * v_size + v_px] = 0
+        endif
+    endif
+}
+
+# a broken wavefront: an excited segment with a refractory wake behind it.
+# Its two free ends curl into a pair of spirals.
+def plant_front {
+    v_cx = random(16, v_size - 17, 0)
+    v_cy = random(16, v_size - 17, 0)
+    v_half = random(6, 11, 0)
+    v_ang = random(0, 359, 0) * pi / 180
+    v_ux = cos(v_ang)
+    v_uy = sin(v_ang)
+    for v_a in (0 - v_half * 2, v_half * 2, 1)
+        for v_b in (0, 8, 1)
+            v_px = round(v_cx + v_ux * v_a * 0.5 - v_uy * v_b * 0.5)
+            v_py = round(v_cy + v_uy * v_a * 0.5 + v_ux * v_b * 0.5)
+            if v_b < 2 then
+                call set_cell(v_px, v_py, 1)
+            else
+                call set_cell(v_px, v_py, 1 + v_b)
+            endif
+        endfor v_b
+    endfor v_a
+}
+
+def new_episode {
+    v_ep_frame = 0
+    v_live = 1
+    v_seeds_left = random(2, 3, 0)
+    v_next_seed = 10
+    v_tgt_hue = v_hue + random(25, 60, 0)
+}
+
+call new_episode
+
+# ----------------------------------------------------------------- main ----
+while true then
+    if v_live == 1 then
+        if v_seeds_left > 0 and v_ep_frame >= v_next_seed then
+            call plant_front
+            v_seeds_left = v_seeds_left - 1
+            v_next_seed = v_ep_frame + random(160, 320, 0)
+        endif
+        if v_ep_frame >= v_ep_len then
+            v_live = 0
+            v_ep_frame = 0
+        endif
+    else
+        # waves run out (one full refractory cycle), rest a beat, start again
+        if v_ep_frame >= v_states * 2 + v_fade_len then
+            call new_episode
+        endif
+    endif
+
+    # master fade: in at the start of an episode, out before the waves stop
+    if v_live == 1 then
+        v_dim = min(1, min(v_ep_frame / v_dim_frames, (v_ep_len - v_ep_frame) / v_dim_frames + 0.25))
+    else
+        v_dim = max(0.05, 0.25 - v_ep_frame / v_states * 0.1)
+    endif
+
+    # palette: glide to the episode's hue, then keep drifting
+    v_hue = v_hue + (v_tgt_hue - v_hue) * 0.01 + v_drift
+    v_tgt_hue = v_tgt_hue + v_drift
+    if v_hue >= 99 then
+        v_hue = v_hue - 99
+        v_tgt_hue = v_tgt_hue - 99
+    endif
+
+    begin_frame
+        grid_step(bz)
+    end_frame
+
+    v_frame = v_frame + 1
+    v_ep_frame = v_ep_frame + 1
+endwhile
