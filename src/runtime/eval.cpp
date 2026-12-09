@@ -276,7 +276,16 @@ std::string require_text(const Value& v, const char* fn) {
 }
 
 int64_t trunc_toward_zero(const Value& v, const char* fn) {
-    return static_cast<int64_t>(std::trunc(require_number(v, fn)));
+    double d = std::trunc(require_number(v, fn));
+    if (std::isnan(d)) {
+        throw PixilError(ErrorKind::Value, std::string(fn) + "(): value is not a number");
+    }
+    // Clamp before converting so the cast is always defined. Anything this
+    // far out behaves exactly like "far past the end" for positions/counts.
+    constexpr double kLimit = 1e15;
+    if (d > kLimit) d = kLimit;
+    if (d < -kLimit) d = -kLimit;
+    return static_cast<int64_t>(d);
 }
 
 Value call_builtin(const Expr& e, std::vector<Value>& a, Env& env) {
@@ -358,8 +367,13 @@ Value call_builtin(const Expr& e, std::vector<Value>& a, Env& env) {
         }
         case Builtin::Pad: {
             double raw = require_number(a[0], "pad");
+            if (!std::isfinite(raw) || std::fabs(raw) >= 9.0e18) {
+                throw PixilError(ErrorKind::Overflow, "pad(): number too large");
+            }
             int64_t width = trunc_toward_zero(a[1], "pad");
             if (width < 0) width = 0;
+            constexpr int64_t kMaxPadWidth = 256;  // keeps a bad width from eating memory
+            if (width > kMaxPadWidth) width = kMaxPadWidth;
             int64_t whole = static_cast<int64_t>(std::trunc(raw));
             const bool neg = whole < 0;
             uint64_t mag = neg ? static_cast<uint64_t>(-(whole + 1)) + 1

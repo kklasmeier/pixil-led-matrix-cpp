@@ -1,4 +1,6 @@
 // Python-semantics unit tests. Expected values were produced by CPython 3.11.
+#include <limits>
+
 #include "check.h"
 #include "runtime/eval.h"
 #include "runtime/py_random.h"
@@ -166,6 +168,11 @@ TEST(string_builtins_len_substr_find_pad) {
     CHECK_EQ(ev("substr(\"AB\", 0, 1) & pad(3, 2)"), "'A03'");
     CHECK_EQ(ev("find(\"ABC\", \"C\") >= 0"), "True");
     CHECK_EQ(ev("str(7.0)"), "'7.0'");
+    CHECK_EQ(ev("substr(\"HELLO\", 1e30, 2)"), "''");
+    CHECK_EQ(ev("substr(\"HELLO\", 1, 1e30)"), "'ELLO'");
+    CHECK_EQ(ev("find(\"HELLO\", \"L\", 1e30)"), "-1");
+    CHECK_EQ(ev("len(pad(7, 1e30))"), "256");
+    CHECK_THROWS(ev("pad(1e30, 2)"));
     CHECK_THROWS(ev("pad(\"7\", 2)"));
     CHECK_THROWS(ev("substr(\"A\", \"1\")"));
     CHECK_THROWS(ev("substr(\"A\")"));
@@ -175,6 +182,7 @@ TEST(string_builtins_len_substr_find_pad) {
     SymbolTable symbols;
     symbols.intern("v_s");
     symbols.intern("v_arr");
+    symbols.intern("v_nan");
     ExprPtr e = compile_expression("len(v_s)", symbols);
     Env env(symbols);
     env.ensure_slots();
@@ -188,5 +196,12 @@ TEST(string_builtins_len_substr_find_pad) {
     auto arr = std::make_shared<PixArray>(2, ArrayType::Numeric);
     env.slots[static_cast<size_t>(symbols.find("v_arr"))] = Value::array(arr);
     e = compile_expression("len(v_arr)", symbols);
+    CHECK_THROWS(eval(*e, env));
+
+    env.slots[static_cast<size_t>(symbols.find("v_nan"))] =
+        Value::real(std::numeric_limits<double>::quiet_NaN());
+    e = compile_expression("substr(\"HELLO\", v_nan, 1)", symbols);
+    CHECK_THROWS(eval(*e, env));
+    e = compile_expression("pad(v_nan, 2)", symbols);
     CHECK_THROWS(eval(*e, env));
 }

@@ -965,7 +965,8 @@ endwhile
 Formats a number as text with leading zeros so it has at least `width`
 characters. Always returns text. The sign counts toward the width. A value
 that is already wider is never cut. Fractional numbers are truncated, not
-rounded. The first argument must be a number (not a string).
+rounded. The first argument must be a number (not a string). Widths above
+256 are capped; numbers outside a safe integer range raise an overflow error.
 ```text
 pad(7, 2)      # "07"
 pad(7, 5)      # "00007"
