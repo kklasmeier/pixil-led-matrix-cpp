@@ -893,6 +893,103 @@ fabs(x)          Floating point absolute value
 remainder(x,y)   IEEE 754 remainder
 fmod(x,y)        Floating point modulo
 
+## String Functions
+
+These work on text values inside expressions (like `sin()` or `get_datetime()`).
+They deal only in characters and numbers — never fonts, glyph widths, or pixels.
+Positions are 0-based. Out-of-range positions clamp (they do not stop a show).
+Numbers passed where text is expected convert the same way as `&` / `str()`.
+Fractional positions, counts, and widths truncate toward zero like `int()`.
+Arrays are not accepted as text.
+
+```text
+len(text)                     # character count
+substr(text, start, [count])  # slice; omit count → to the end
+find(text, search, [start])   # first index of search, or -1
+pad(number, width)            # leading zeros as text
+str(x)                        # number → text (& rules)
+```
+
+### len(text)
+```text
+len("HELLO")     # 5
+len("")          # 0
+len(450)         # 3  ("450")
+```
+
+### substr(text, start, [count])
+```text
+substr("HELLO WORLD", 6, 5)   # "WORLD"
+substr("HELLO WORLD", 6)      # "WORLD"
+substr("HELLO", 1, 1)         # "E"
+substr("HELLO", 3, 99)        # "LO"   (count past end is trimmed)
+substr("HELLO", 7, 2)         # ""     (start past end)
+substr("HELLO", -2, 3)        # "HEL"  (negative start clamps to 0)
+substr("HELLO", 2, 0)         # ""
+substr(2026, 2, 2)            # "26"
+```
+
+Negative `start` clamps to 0 (it does **not** count from the end like Python).
+
+### find(text, search, [start])
+Case-sensitive. Optional `start` defaults to 0.
+```text
+find("HELLO WORLD", "WORLD")     # 6
+find("HELLO WORLD", "O")         # 4
+find("HELLO WORLD", "O", 5)      # 7
+find("HELLO WORLD", "XYZ")       # -1
+find("Hello", "h")               # -1
+find("HELLO", "", 2)             # 2   (empty search is found immediately)
+```
+
+Use `find` + `substr` + `len` to split a message into words at startup:
+```text
+v_msg = "SPINDOCTORS ARE BACK. DID YOU MISS US?"
+create_array(v_words, 40, string)
+v_count = 0
+v_pos = 0
+while v_pos < len(v_msg) then
+    v_sp = find(v_msg, " ", v_pos)
+    if v_sp == -1 then
+        v_sp = len(v_msg)
+    endif
+    if v_sp > v_pos then
+        v_words[v_count] = substr(v_msg, v_pos, v_sp - v_pos)
+        v_count = v_count + 1
+    endif
+    v_pos = v_sp + 1
+endwhile
+```
+
+### pad(number, width)
+Formats a number as text with leading zeros so it has at least `width`
+characters. Always returns text. The sign counts toward the width. A value
+that is already wider is never cut. Fractional numbers are truncated, not
+rounded. The first argument must be a number (not a string).
+```text
+pad(7, 2)      # "07"
+pad(7, 5)      # "00007"
+pad(450, 2)    # "450"
+pad(9.8, 2)    # "09"
+pad(-7, 3)     # "-07"
+pad(0, 3)      # "000"
+
+draw_text(32, 28, pad(v_h, 2) & ":" & pad(v_m, 2), tiny64_font, 5, cyan, 100, NORMAL, CENTER)
+draw_text(1, 1, pad(v_score, 6), tiny64_font, 5, white, 90)
+```
+
+### str(x)
+Converts a value to text with the same rules as `&`:
+```text
+str(15)      # "15"
+str(7.0)     # "7.0"   — use str(int(x)) or pad(x, 1) for whole-number display
+```
+
+Not available inside `grid_program` / `field_program` expressions (those stay
+numeric). There is no `text_width()` — pixel width is a font/layout property
+and belongs to the consumer; see [Per-character layout](#per-character-layout)
+under Text Commands.
+
 ## Date/Time Functions
 ```text
 get_datetime(format)
@@ -1350,7 +1447,59 @@ Only the **NORMAL** path is implemented. Alignment modifiers apply:
 `TYPE`, `SCAN`, `SLIDE`, `DISSOLVE`, and `WIPE` are accepted for script
 compatibility with the Python edition, but on native they **draw as NORMAL**
 (no typewriter / slide / wipe animation). Prefer `NORMAL` + alignment in new
-scripts.
+scripts. With `len` / `substr` / `find` / `pad` (see [String Functions](#string-functions)),
+scripts can build typewriter, letter-wave, and similar effects themselves.
+
+### Per-character layout
+
+tiny64 glyphs are at most 3 px wide. When a script draws one character at a
+time, give every character a 4 px cell and centre the glyph in it:
+
+```text
+draw_text(v_x0 + v_i * 4 + 1, v_y, substr(v_msg, v_i, 1), tiny64_font, 5, v_col, 100, NORMAL, CENTER)
+```
+
+The `+ 1` points at the middle of the cell; `CENTER` lets the consumer place
+narrow glyphs (`I`, `.`, `!`) in the middle. The script knows every character's
+position exactly (`v_x0 + v_i * 4`), so cursors, masks, and per-letter motion
+need no measuring.
+
+Whole strings drawn in one call keep the font's natural (tighter) spacing.
+Mixing the two on one line will not line up — pick one per line.
+
+Letter-by-letter sine scroller:
+```text
+v_msg = "PHASE SHIFT PROUDLY PRESENTS ... PLASMA"
+v_n = len(v_msg)
+v_scroll = 64
+v_t = 0
+while true then
+    begin_frame
+        for v_i in (0, v_n - 1, 1)
+            v_x = v_scroll + v_i * 4
+            if v_x > -4 and v_x < 64 then
+                v_y = 30 + 5 * sin(v_x * 0.15 + v_t * 0.2)
+                draw_text(int(v_x) + 1, int(v_y), substr(v_msg, v_i, 1), tiny64_font, 5, cyan, 100, NORMAL, CENTER)
+            endif
+        endfor v_i
+    end_frame
+    v_scroll = v_scroll - 1
+    if v_scroll < 0 - v_n * 4 then
+        v_scroll = 64
+    endif
+    v_t = v_t + 1
+endwhile
+```
+
+Exact typewriter with a cursor:
+```text
+v_line = "GHOST CIRCUIT WAS HERE."
+v_shown = min(len(v_line), floor(v_frame / 2))
+for v_i in (0, v_shown - 1, 1)
+    draw_text(2 + v_i * 4 + 1, 20, substr(v_line, v_i, 1), tiny64_font, 5, green, 100, NORMAL, CENTER)
+endfor v_i
+draw_rectangle(2 + v_shown * 4, 20, 3, 5, green, 90, true)
+```
 
 ## Examples
 ```text
@@ -1362,6 +1511,9 @@ draw_text(32, 20, "SCORE", tiny64_font, 12, yellow, 100, NORMAL, CENTER)
 
 # Right-aligned
 draw_text(60, 20, "100", tiny64_font, 12, green, 100, NORMAL, RIGHT)
+
+# Leading zeros
+draw_text(1, 1, pad(v_score, 6), tiny64_font, 5, white, 90)
 ```
 
 ## CLEAR_TEXT

@@ -440,6 +440,36 @@ TEST(script_get_datetime_and_str) {
     CHECK_EQ(text, "15");
 }
 
+TEST(script_string_builtins_split_and_pad) {
+    Ran r("v_msg = \"SPINDOCTORS ARE BACK. DID YOU MISS US?\"\n"
+          "create_array(v_words, 40, string)\n"
+          "v_count = 0\n"
+          "v_pos = 0\n"
+          "while v_pos < len(v_msg) then\n"
+          "    v_sp = find(v_msg, \" \", v_pos)\n"
+          "    if v_sp == -1 then\n"
+          "        v_sp = len(v_msg)\n"
+          "    endif\n"
+          "    if v_sp > v_pos then\n"
+          "        v_words[v_count] = substr(v_msg, v_pos, v_sp - v_pos)\n"
+          "        v_count = v_count + 1\n"
+          "    endif\n"
+          "    v_pos = v_sp + 1\n"
+          "endwhile\n"
+          "v_clock = pad(7, 2) & \":\" & pad(5, 2)\n");
+    CHECK_EQ(r.var("v_count").as_int(), 7);
+    const auto& words = r.var("v_words").as_array()->data;
+    CHECK_EQ(words[0].as_str(), "SPINDOCTORS");
+    CHECK_EQ(words[1].as_str(), "ARE");
+    CHECK_EQ(words[2].as_str(), "BACK.");
+    CHECK_EQ(words[3].as_str(), "DID");
+    CHECK_EQ(words[4].as_str(), "YOU");
+    CHECK_EQ(words[5].as_str(), "MISS");
+    CHECK_EQ(words[6].as_str(), "US?");
+    std::string clock = r.var("v_clock").as_str();
+    CHECK_EQ(clock, "07:05");
+}
+
 double cell(const Machine& machine, const SymbolTable& symbols, const char* name, size_t i) {
     return machine.env.slots[static_cast<size_t>(symbols.find(name))].as_array()->data[i].as_float();
 }

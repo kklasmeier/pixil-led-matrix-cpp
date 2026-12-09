@@ -52,10 +52,13 @@ the Tier 0 oracle:
 * Floats print in shortest round-trip form (`3.0`, `0.1`).
 * `random(min, max, decimals)` reproduces CPython's MT19937 stream for a given seed.
 
-Builtins (`MATH_FUNCTIONS`, resolved at compile time with an arity check):
-`abs acos asin atan atan2 ceil copysign cos degrees exp fabs floor fmod
-get_datetime get_system int log log10 max min pow radians random remainder round
-sin sqrt tan trunc` (`src/syntax/ast.h`). `get_datetime` is stubbed until M3.
+Builtins (resolved at compile time with an arity check):
+`abs acos asin atan atan2 ceil copysign cos degrees exp fabs find floor fmod
+get_datetime get_system int is_array len log log10 max min pad pow radians
+random remainder round sin sqrt str substr tan trunc`
+(`src/syntax/ast.h`). String builtins (`len`, `substr`, `find`, `pad`, `str`)
+operate on text/bytes in the producer; they are not available in
+`grid_program` / `field_program` expressions.
 
 ## 3. Statements (draft grammar)
 

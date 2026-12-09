@@ -35,6 +35,7 @@ enum class Builtin {
     Min, Max,
     Copysign, Fabs, Remainder, Fmod,
     Random, GetDatetime, GetSystem, Str, IsArray,
+    Len, Substr, Find, Pad,
     NumpyIntegers, NumpyReseed,
 };
 

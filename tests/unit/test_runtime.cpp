@@ -134,3 +134,59 @@ TEST(arrays_follow_pixil_array_rules) {
     CHECK_THROWS(array_load(*arr, Value::integer(-1)));
     CHECK_THROWS(array_store(*arr, Value::integer(0), Value::str("x")));
 }
+
+TEST(string_builtins_len_substr_find_pad) {
+    CHECK_EQ(ev("len(\"HELLO\")"), "5");
+    CHECK_EQ(ev("len(\"\")"), "0");
+    CHECK_EQ(ev("len(450)"), "3");
+    CHECK_EQ(ev("substr(\"HELLO WORLD\", 6, 5)"), "'WORLD'");
+    CHECK_EQ(ev("substr(\"HELLO WORLD\", 6)"), "'WORLD'");
+    CHECK_EQ(ev("substr(\"HELLO\", 1, 1)"), "'E'");
+    CHECK_EQ(ev("substr(\"HELLO\", 3, 99)"), "'LO'");
+    CHECK_EQ(ev("substr(\"HELLO\", 7, 2)"), "''");
+    CHECK_EQ(ev("substr(\"HELLO\", -2, 3)"), "'HEL'");
+    CHECK_EQ(ev("substr(\"HELLO\", 2, 0)"), "''");
+    CHECK_EQ(ev("substr(2026, 2, 2)"), "'26'");
+    CHECK_EQ(ev("substr(\"HELLO\", 1.9, 2.9)"), "'EL'");
+    CHECK_EQ(ev("find(\"HELLO WORLD\", \"WORLD\")"), "6");
+    CHECK_EQ(ev("find(\"HELLO WORLD\", \"O\")"), "4");
+    CHECK_EQ(ev("find(\"HELLO WORLD\", \"O\", 5)"), "7");
+    CHECK_EQ(ev("find(\"HELLO WORLD\", \"XYZ\")"), "-1");
+    CHECK_EQ(ev("find(\"Hello\", \"h\")"), "-1");
+    CHECK_EQ(ev("find(\"HELLO\", \"L\", 9)"), "-1");
+    CHECK_EQ(ev("find(\"HELLO\", \"\", 2)"), "2");
+    CHECK_EQ(ev("find(\"HELLO\", \"H\", -3)"), "0");
+    CHECK_EQ(ev("pad(7, 2)"), "'07'");
+    CHECK_EQ(ev("pad(7, 5)"), "'00007'");
+    CHECK_EQ(ev("pad(450, 2)"), "'450'");
+    CHECK_EQ(ev("pad(9.8, 2)"), "'09'");
+    CHECK_EQ(ev("pad(-7, 3)"), "'-07'");
+    CHECK_EQ(ev("pad(0, 3)"), "'000'");
+    CHECK_EQ(ev("pad(7, 0)"), "'7'");
+    CHECK_EQ(ev("substr(\"AB\", 0, 1) & pad(3, 2)"), "'A03'");
+    CHECK_EQ(ev("find(\"ABC\", \"C\") >= 0"), "True");
+    CHECK_EQ(ev("str(7.0)"), "'7.0'");
+    CHECK_THROWS(ev("pad(\"7\", 2)"));
+    CHECK_THROWS(ev("substr(\"A\", \"1\")"));
+    CHECK_THROWS(ev("substr(\"A\")"));
+    CHECK_THROWS(ev("pad(1)"));
+    CHECK_THROWS(ev("find(\"A\")"));
+
+    SymbolTable symbols;
+    symbols.intern("v_s");
+    symbols.intern("v_arr");
+    ExprPtr e = compile_expression("len(v_s)", symbols);
+    Env env(symbols);
+    env.ensure_slots();
+    env.slots[static_cast<size_t>(symbols.find("v_s"))] = Value::str("HELLO");
+    CHECK_EQ(py_repr(eval(*e, env)), "5");
+    e = compile_expression("substr(v_s, 1, 2)", symbols);
+    CHECK_EQ(py_repr(eval(*e, env)), "'EL'");
+    e = compile_expression("find(v_s, \"L\")", symbols);
+    CHECK_EQ(py_repr(eval(*e, env)), "2");
+
+    auto arr = std::make_shared<PixArray>(2, ArrayType::Numeric);
+    env.slots[static_cast<size_t>(symbols.find("v_arr"))] = Value::array(arr);
+    e = compile_expression("len(v_arr)", symbols);
+    CHECK_THROWS(eval(*e, env));
+}

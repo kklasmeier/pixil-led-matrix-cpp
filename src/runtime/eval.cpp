@@ -51,6 +51,10 @@ constexpr BuiltinInfo kBuiltins[] = {
     {"random", Builtin::Random, 3, 3},   {"get_datetime", Builtin::GetDatetime, 1, 1},
     {"get_system", Builtin::GetSystem, 1, 1}, {"str", Builtin::Str, 1, 1},
     {"is_array", Builtin::IsArray, 1, 1},
+    {"len", Builtin::Len, 1, 1},
+    {"substr", Builtin::Substr, 2, 3},
+    {"find", Builtin::Find, 2, 3},
+    {"pad", Builtin::Pad, 2, 2},
     {"numpy_integers", Builtin::NumpyIntegers, 2, 2},
     {"numpy_reseed", Builtin::NumpyReseed, 0, 0},
 };
@@ -263,6 +267,18 @@ Value get_datetime(const std::string& format) {
     return Value::str(result);
 }
 
+std::string require_text(const Value& v, const char* fn) {
+    if (v.is_array()) {
+        throw PixilError(ErrorKind::Type,
+                         std::string(fn) + "(): must be text, not " + v.type_name());
+    }
+    return py_str(v);
+}
+
+int64_t trunc_toward_zero(const Value& v, const char* fn) {
+    return static_cast<int64_t>(std::trunc(require_number(v, fn)));
+}
+
 Value call_builtin(const Expr& e, std::vector<Value>& a, Env& env) {
     switch (e.builtin) {
         case Builtin::Cos:
@@ -312,6 +328,52 @@ Value call_builtin(const Expr& e, std::vector<Value>& a, Env& env) {
         case Builtin::Int: return py_int(a[0]);
         case Builtin::Str: return Value::str(py_str(a[0]));
         case Builtin::IsArray: return Value::integer(a[0].is_array() ? 1 : 0);
+        case Builtin::Len: {
+            std::string text = require_text(a[0], "len");
+            return Value::integer(static_cast<int64_t>(text.size()));
+        }
+        case Builtin::Substr: {
+            std::string text = require_text(a[0], "substr");
+            int64_t start = trunc_toward_zero(a[1], "substr");
+            if (start < 0) start = 0;
+            const int64_t n = static_cast<int64_t>(text.size());
+            if (start >= n) return Value::str("");
+            int64_t count = (a.size() >= 3) ? trunc_toward_zero(a[2], "substr") : (n - start);
+            if (count <= 0) return Value::str("");
+            const int64_t avail = n - start;
+            if (count > avail) count = avail;
+            return Value::str(text.substr(static_cast<size_t>(start), static_cast<size_t>(count)));
+        }
+        case Builtin::Find: {
+            std::string text = require_text(a[0], "find");
+            std::string search = require_text(a[1], "find");
+            int64_t start = (a.size() >= 3) ? trunc_toward_zero(a[2], "find") : 0;
+            if (start < 0) start = 0;
+            const int64_t n = static_cast<int64_t>(text.size());
+            if (start > n) return Value::integer(-1);
+            if (search.empty()) return Value::integer(start);
+            size_t pos = text.find(search, static_cast<size_t>(start));
+            if (pos == std::string::npos) return Value::integer(-1);
+            return Value::integer(static_cast<int64_t>(pos));
+        }
+        case Builtin::Pad: {
+            double raw = require_number(a[0], "pad");
+            int64_t width = trunc_toward_zero(a[1], "pad");
+            if (width < 0) width = 0;
+            int64_t whole = static_cast<int64_t>(std::trunc(raw));
+            const bool neg = whole < 0;
+            uint64_t mag = neg ? static_cast<uint64_t>(-(whole + 1)) + 1
+                               : static_cast<uint64_t>(whole);
+            std::string digits = std::to_string(mag);
+            int64_t digit_width = width - (neg ? 1 : 0);
+            if (digit_width < 0) digit_width = 0;
+            if (static_cast<int64_t>(digits.size()) < digit_width) {
+                digits.insert(0, static_cast<size_t>(digit_width - static_cast<int64_t>(digits.size())),
+                              '0');
+            }
+            if (neg) return Value::str("-" + digits);
+            return Value::str(digits);
+        }
         case Builtin::Atan2:
             return Value::real(std::atan2(require_number(a[0], "atan2"),
                                           require_number(a[1], "atan2")));
