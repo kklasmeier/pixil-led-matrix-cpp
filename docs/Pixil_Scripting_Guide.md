@@ -274,11 +274,47 @@ disposes all drawing layers so the next show starts clean.
 
 [↑ Table of Contents](#table-of-contents)
 
+## Color forms
+
+Every color argument accepts four forms (no extra keyword):
+
+| Form | Example | Meaning |
+| --- | --- | --- |
+| Named color | `blue` or `"blue"` | One of the 44 named colors below |
+| Spectral number | `20` | Saturated hue 0–99 (HSV S=V=1) |
+| Hex string | `"#FF8800"` | Exact 24-bit RGB |
+| `rgb()` | `rgb(v_r, v_g, v_b)` | Builds uppercase `"#RRGGBB"` |
+
+```text
+plot(v_i, 32, blue, 100, 500, fade)
+plot(v_i, 32, 20, 100, 500, fade)
+plot(v_i, 32, "#FF8800", 100, 500, fade)
+plot(v_i, 32, rgb(v_r, v_g, v_b), 100, 500, fade)
+
+v_rgb = rgb(v_r, v_g, v_b)
+print(v_rgb)                     # "#FF8800"
+plot(v_i, 32, v_rgb, 100, 500, fade)
+```
+
+**Hex must be quoted in scripts.** `strip_comment()` cuts a line at any `#`
+outside quotes, so bare `#FF8800` turns the rest of the line into a comment.
+Field-block options use the same rule: `fill_color "#FF8800"` or
+`fill_color v_c`.
+
+**Hex format:** exactly `#` plus 6 hex digits (either case). `rgb()` always
+returns uppercase, so `v_color == "#FF8800"` compares reliably against
+`rgb()` output. Color *drawing* ignores case; string comparison does not.
+Invalid forms (`"#F80"`, `"#FF880"`, `"FF8800"`) raise
+`Invalid hex color: … (expected "#RRGGBB")`.
+
+**`rgb()` clamps and rounds** each channel to the nearest integer in 0–255.
+Wrong arity or a non-numeric argument is an error.
+
 ## Named Colors (exactly 44)
 
-These are the **only** valid named colours. Names are case-insensitive.
-There is no `dark_green`, `dark_red`, `light_pink`, `cream`, or similar
-aliases — use a listed name or a spectral number 0–99.
+Names are case-insensitive. There is no `dark_green`, `dark_red`,
+`light_pink`, `cream`, or similar aliases — use a listed name, a spectral
+number, hex, or `rgb()`.
 
 ```text
 transparent    black         white         gray          light_gray
@@ -295,26 +331,10 @@ purple         violet        magenta       lavender
 (`forest_green` and `olive` are the dark greens; `maroon` / `crimson` for
 dark reds; `peach` / `salmon` / `rose` for light pinks.)
 
-## Using Colors
-```text
-# Direct color name
-plot(10, 20, red, 100)
-
-# Numeric color (0-99)
-plot(10, 20, 45, 100)
-
-# Color stored in variable (must use quotes when assigning)
-v_color = "blue"
-plot(10, 20, v_color, 100)
-
-# Numeric color in variable
-v_color = 45
-plot(10, 20, v_color, 100)
-```
-
 ## Intensity
 - Intended range: **1–100** (100 is full brightness)
 - Optional; omit it to get full brightness (100)
+- Intensity applies to **all** color forms the same way: base RGB × intensity / 100
 
 **Pitfall:** for normal drawing commands (`plot`, `draw_*`, …) inside a
 frame, intensity is truncated toward zero, and a packed value of **0 is
@@ -324,13 +344,15 @@ when you mean “barely lit.” (`mplot` keeps byte `0` as true zero.)
 
 Examples:
 ```text
-plot(10, 20, red, 100)         # Full brightness
-plot(10, 20, red, 50)          # Half brightness
-plot(10, 20, red, v_intensity) # Variable intensity — keep >= 1 if dimming
+plot(10, 20, red, 100)              # Full brightness
+plot(10, 20, "#FF8800", 50)         # Half brightness exact orange
+plot(10, 20, rgb(0, 128, 255), 80)
+plot(10, 20, red, v_intensity)      # keep >= 1 if dimming
 ```
 
 ## Transparent Color
 The transparent color erases pixels, allowing background layers to show through.
+Transparent is a named color only — there is no hex value for it.
 
 ```text
 plot(10, 20, transparent)

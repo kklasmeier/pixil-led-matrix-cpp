@@ -27,11 +27,15 @@ inline bool is_transparent(Rgb c) {
     return c.r == kTransparentR && c.g == kTransparentG && c.b == kTransparentB;
 }
 
-// Color as the dialect carries it: named word or spectral 0..99.
+// Resolved wire color: base RGB plus transparent flag (producer already looked up names).
 struct ColorArg {
-    bool named = false;
-    std::string name;
-    int spectral = 0;
+    uint8_t r = 0;
+    uint8_t g = 0;
+    uint8_t b = 0;
+    bool transparent = false;
+
+    static ColorArg rgb(uint8_t r, uint8_t g, uint8_t b) { return ColorArg{r, g, b, false}; }
+    static ColorArg make_transparent() { return ColorArg{0, 0, 0, true}; }
 };
 
 using Pixel = Rgb;

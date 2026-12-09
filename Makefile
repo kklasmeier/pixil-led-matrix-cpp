@@ -48,6 +48,7 @@ PIXIL := $(BUILD)/pixil
 PIXIL_CONSUMER := $(BUILD)/pixil-consumer
 PIXIL_EXPR := $(BUILD)/pixil-expr
 UNIT := $(BUILD)/unit_tests
+REGEN_GOLDENS := $(BUILD)/regen_draw_batch_goldens
 
 # Optional hardware matrix library (Pi 4). Headless builds work without it.
 RGBMATRIX_ROOT ?= $(HOME)/rpi-rgb-led-matrix
@@ -64,7 +65,7 @@ CONSUMER_OBJS := $(CONSUMER_LIB_OBJS) $(BUILD)/src/consumer/main.o
 
 .PHONY: all test crosscheck crosscheck-negative goldens check-docs \
         hello-headless c5-ops clean
-all: $(PIXIL) $(PIXIL_CONSUMER) $(PIXIL_EXPR) $(UNIT)
+all: $(PIXIL) $(PIXIL_CONSUMER) $(PIXIL_EXPR) $(UNIT) $(REGEN_GOLDENS)
 
 $(BUILD)/libpixil.a: $(LIB_OBJS)
 	@mkdir -p $(@D)
@@ -81,6 +82,9 @@ $(PIXIL_EXPR): $(BUILD)/src/tools/pixil_expr.o $(BUILD)/libpixil.a
 
 $(UNIT): $(TEST_OBJS) $(BUILD)/libpixil.a $(CONSUMER_LIB_OBJS)
 	$(CXX) $^ $(LDFLAGS) $(CONSUMER_LDFLAGS) -o $@
+
+$(REGEN_GOLDENS): $(BUILD)/tools/regen_draw_batch_goldens.o $(BUILD)/libpixil.a
+	$(CXX) $^ $(LDFLAGS) -o $@
 
 $(BUILD)/src/consumer/%.o: src/consumer/%.cpp
 	@mkdir -p $(@D)
@@ -104,9 +108,10 @@ crosscheck-negative: $(PIXIL_EXPR)
 	$(PYTHON) tools/expr_crosscheck.py --native $(PIXIL_EXPR) --native-arg=--inject-fault=c_mod --expect-failure
 
 # Regenerate checked-in dialect / golden artifacts (Pi).
-goldens:
+goldens: $(REGEN_GOLDENS)
 	$(PYTHON) tools/gen_expr_cases.py > tests/expr/cases.jsonl
-	$(PYTHON) tools/gen_draw_batch_goldens.py > tests/golden/draw_batch.jsonl
+	$(REGEN_GOLDENS) tests/golden/draw_batch.jsonl > $(BUILD)/draw_batch.jsonl.new
+	mv $(BUILD)/draw_batch.jsonl.new tests/golden/draw_batch.jsonl
 	$(PYTHON) tools/gen_command_dialect.py
 
 check-docs:

@@ -82,7 +82,7 @@ TEST(script_for_then_and_bare_clear) {
     machine.run(script, opt);
     CHECK_EQ(cmds.size(), 3u);
     CHECK_EQ(cmds[0], "clear");
-    CHECK_EQ(cmds[1], "plot(32, 32, 99, 100, 273)");
+    CHECK_EQ(cmds[1], "plot(32, 32, #FF0000, 100, 273)");
     CHECK_EQ(cmds[2], "rest(0)");
 
     cmds.clear();
@@ -117,8 +117,8 @@ TEST(script_draw_text_and_bare_procedure) {
     machine.run(script, opt);
     CHECK_EQ(cmds.size(), 3u);
     CHECK_EQ(cmds[0], "clear_text(2, 2)");
-    CHECK_EQ(cmds[1], "draw_text(9, -3, \"7\", \"piboto-regular\", 8, green, 82)");
-    CHECK_EQ(cmds[2], "draw_text(32, 8, \"PONG\", \"tiny64_font\", 14, white, 100, NORMAL, CENTER)");
+    CHECK_EQ(cmds[1], "draw_text(9, -3, \"7\", \"piboto-regular\", 8, #00FF00, 82)");
+    CHECK_EQ(cmds[2], "draw_text(32, 8, \"PONG\", \"tiny64_font\", 14, #FFFFFF, 100, NORMAL, CENTER)");
 }
 
 TEST(script_if_condition_evaluated_once) {
@@ -173,13 +173,13 @@ TEST(script_sprite_define_show_and_batch) {
     machine.run(script, opt);
     CHECK_EQ(cmds.size(), 13u);
     CHECK_EQ(cmds[0], "define_sprite(ball, 2, 2)");
-    CHECK_EQ(cmds[1], "sprite_draw(ball, draw_rectangle, 0, 0, 1, 1, \"white\", 100, \"true\")");
+    CHECK_EQ(cmds[1], "sprite_draw(ball, draw_rectangle, 0, 0, 1, 1, \"#FFFFFF\", 100, \"true\")");
     CHECK_EQ(cmds[2], "endsprite");
     CHECK_EQ(cmds[3], "define_sprite(left_paddle, 2, 12)");
-    CHECK_EQ(cmds[4], "sprite_draw(left_paddle, draw_rectangle, 0, 0, 1, 11, \"white\", 100, \"true\")");
+    CHECK_EQ(cmds[4], "sprite_draw(left_paddle, draw_rectangle, 0, 0, 1, 11, \"#FFFFFF\", 100, \"true\")");
     CHECK_EQ(cmds[5], "endsprite");
-    CHECK_EQ(cmds[6], "draw_rectangle(31, 0, 2, 4, white, 100, true)");
-    CHECK_EQ(cmds[7], "draw_rectangle(31, 8, 2, 4, white, 100, true)");
+    CHECK_EQ(cmds[6], "draw_rectangle(31, 0, 2, 4, #FFFFFF, 100, true)");
+    CHECK_EQ(cmds[7], "draw_rectangle(31, 8, 2, 4, #FFFFFF, 100, true)");
     CHECK_EQ(cmds[8], "show_sprite(ball, 32, 32)");
     CHECK_EQ(cmds[9], "begin_frame(true)");
     CHECK_EQ(cmds[10], "sprite_batch(\"AgtsZWZ0X3BhZGRsZQIAGgAA/wIMcmlnaHRfcGFkZGxlPAAbAAD/AgRiYWxsIQAgAAD/\")");
@@ -209,9 +209,9 @@ TEST(script_sprite_cel_and_print_are_not_commands) {
     CHECK_EQ(cmds.size(), 7u);
     CHECK_EQ(cmds[0], "define_sprite(ball, 4, 4)");
     CHECK_EQ(cmds[1], "sprite_cel(0)");
-    CHECK_EQ(cmds[2], "sprite_draw(ball, plot, 1, 1, \"red\", 80)");
+    CHECK_EQ(cmds[2], "sprite_draw(ball, plot, 1, 1, \"#FF0000\", 80)");
     CHECK_EQ(cmds[3], "sprite_cel()");
-    CHECK_EQ(cmds[4], "sprite_draw(ball, plot, 2, 2, \"white\", 40)");
+    CHECK_EQ(cmds[4], "sprite_draw(ball, plot, 2, 2, \"#FFFFFF\", 40)");
     CHECK_EQ(cmds[5], "endsprite");
     CHECK_EQ(cmds[6], "dispose_sprite(ball, 1)");
 }

@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""Generate draw_batch packing goldens from the legacy protocol (the oracle).
+"""Legacy golden generator (pre-RGB wire). Prefer the native regenerator:
 
-Writes JSONL: {"id", "cmd", "args", "hex"} or {"id", "cmd", "args", "error"}.
-The final line is {"id": "batch", "b64": ...}: encode_buffer() of every
-successful record concatenated in file order.
+    make goldens
+    # or: build/release/regen_draw_batch_goldens tests/golden/draw_batch.jsonl
 
-Usage: tools/gen_draw_batch_goldens.py [--legacy-root DIR] > tests/golden/draw_batch.jsonl
+This script still exists for historical case generation against the old
+int16 color-id wire. Native RGB goldens come from regen_draw_batch_goldens.
 """
 
 from __future__ import annotations

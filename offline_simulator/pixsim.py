@@ -57,11 +57,31 @@ def find_font(script_path, explicit=None):
             return c
     return None
 
-def rgb(color, inten):
+def parse_hex_color(s):
+    if not isinstance(s, str) or not s.startswith("#"):
+        return None
+    if len(s) != 7 or any(c not in "0123456789abcdefABCDEF" for c in s[1:]):
+        raise ValueError('Invalid hex color: %s (expected "#RRGGBB")' % s)
+    r, g, b = int(s[1:3], 16), int(s[3:5], 16), int(s[5:7], 16)
+    if (r, g, b) == (0, 0, 1):
+        return (0, 0, 0)  # never emit transparent sentinel as a real color
+    return (r, g, b)
+
+def rgb_literal(r, g, b):
+    """Builtin rgb(r,g,b) → uppercase '#RRGGBB' with clamp/round."""
+    def chan(v):
+        return max(0, min(255, int(round(float(v)))))
+    return "#%02X%02X%02X" % (chan(r), chan(g), chan(b))
+
+def resolve_rgb(color, inten):
     if isinstance(color, str):
-        if color.lower() not in NAMED: raise ValueError("bad color "+color)
-        base = NAMED[color.lower()]
-        if base is None: return None
+        hexed = parse_hex_color(color) if color.startswith("#") else None
+        if hexed is not None:
+            base = hexed
+        else:
+            if color.lower() not in NAMED: raise ValueError("bad color "+color)
+            base = NAMED[color.lower()]
+            if base is None: return None
     else:
         if isinstance(color, int) and not 0 <= color <= 99: raise ValueError(f"spectral out of range {color}")
         i = max(0, min(99, int(round(color))))
@@ -69,7 +89,14 @@ def rgb(color, inten):
     inten = int(inten)
     if inten <= 0: inten = 100
     s = min(inten, 100)/100
-    return (int(base[0]*s), int(base[1]*s), int(base[2]*s))
+    out = (int(base[0]*s), int(base[1]*s), int(base[2]*s))
+    # Dimming must not create the transparent sentinel (0,0,1).
+    if out == (0, 0, 1):
+        out = (0, 0, 0)
+    return out
+
+# Back-compat alias used by older call sites in this file.
+rgb = resolve_rgb
 
 def split_args(s):
     out, depth, cur, q = [], 0, "", False
@@ -105,7 +132,8 @@ class Sim:
         self.fn = dict(sin=math.sin, cos=math.cos, tan=math.tan, abs=abs, pow=math.pow, sqrt=math.sqrt,
             exp=math.exp, log=math.log, floor=math.floor, ceil=math.ceil, round=round, trunc=math.trunc,
             int=int, min=min, max=max, atan2=math.atan2, atan=math.atan, fmod=math.fmod, radians=math.radians,
-            degrees=math.degrees, random=self.rnd, get_system=lambda m: int(self.frame*1000/30))
+            degrees=math.degrees, random=self.rnd, get_system=lambda m: int(self.frame*1000/30),
+            rgb=rgb_literal)
         self.cache = {}
         self.body = self.parse(0, len(self.lines))
 
@@ -185,6 +213,12 @@ class Sim:
 
     def arg(self, a, scope):
         if re.fullmatch(r"[a-z_]+", a) and a.lower() in NAMED: return a.lower()
+        # Quoted or bare "#RRGGBB"
+        raw = a.strip()
+        if (raw.startswith('"') and raw.endswith('"')) or (raw.startswith("'") and raw.endswith("'")):
+            raw = raw[1:-1]
+        if raw.startswith("#"):
+            return raw
         if a in ("fade", "instant"): return a
         v = self.ev(a, scope)
         return v

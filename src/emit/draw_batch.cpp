@@ -7,6 +7,7 @@
 #include <optional>
 
 #include "emit/colors.h"
+#include "protocol/draw_wire.h"
 #include "runtime/python_ops.h"
 
 namespace pixil {
@@ -200,8 +201,15 @@ const Value* opt(const std::vector<Value>& args, size_t i) { return i < args.siz
 const Value kHundred = Value::integer(100);
 const Value kFalse = Value::boolean(false);
 
-void tail(Writer& w, int16_t color, const Value* intensity, const Value* burnout, const Value* mode, bool strip_mode) {
-    w.i16(color);
+void write_wire_color(Writer& w, WireColor c) {
+    w.u8(c.r);
+    w.u8(c.g);
+    w.u8(c.b);
+    w.u8(c.transparent ? wire::kColorFlagTransparent : 0);
+}
+
+void tail(Writer& w, WireColor color, const Value* intensity, const Value* burnout, const Value* mode, bool strip_mode) {
+    write_wire_color(w, color);
     w.u8(intensity_byte(intensity));
     w.u32(burnout_uint(burnout));
     w.u8(burnout_mode_byte(mode, strip_mode));
@@ -226,7 +234,7 @@ bool DrawBatch::append_record(std::string_view cmd, const std::vector<Value>& a)
     if (cmd == "plot" || cmd == "mplot") {
         need(a, 3, cmd);
         uint32_t x = coord_uint16(a[0]), y = coord_uint16(a[1]);
-        int16_t color = color_id_from_value(a[2]);
+        WireColor color = color_from_value(a[2]);
         std::optional<int64_t> intensity;
         if (a.size() > 3 && !a[3].is_none() && !(a[3].is_str() && a[3].as_str().empty())) {
             intensity = trunc_int(a[3]);
@@ -242,23 +250,23 @@ bool DrawBatch::append_record(std::string_view cmd, const std::vector<Value>& a)
         w.u8(OP_PLOT);
         w.u16(x);
         w.u16(y);
-        w.i16(color);
+        write_wire_color(w, color);
         w.u8(intensity ? static_cast<uint32_t>(*intensity) : kIntensityDefault);
         w.u32(burnout ? static_cast<uint32_t>(*burnout) : kBurnoutNone);
         w.u8(burnout_mode_byte(opt(a, 5), true));
-        w.pad(8);
+        w.pad(6);
     } else if (cmd == "draw_line") {
         need(a, 5, cmd);
         auto seg = clip_line(py_float(a[0]), py_float(a[1]), py_float(a[2]), py_float(a[3]));
         if (!seg) return false;
-        int16_t color = color_id_from_value(a[4]);
+        WireColor color = color_from_value(a[4]);
         w.u8(OP_LINE);
         w.u16(coord_uint16(seg->x0));
         w.u16(coord_uint16(seg->y0));
         w.u16(coord_uint16(seg->x1));
         w.u16(coord_uint16(seg->y1));
         tail(w, color, a.size() > 5 ? &a[5] : &kHundred, opt(a, 6), opt(a, 7), true);
-        w.pad(3);
+        w.pad(1);
     } else if (cmd == "draw_rectangle") {
         need(a, 5, cmd);
         int64_t left = trunc_int(a[0]), top = trunc_int(a[1]);
@@ -268,7 +276,7 @@ bool DrawBatch::append_record(std::string_view cmd, const std::vector<Value>& a)
         int64_t bottom = std::min<int64_t>(top + rh, kPanelHeight);
         int64_t cl = std::max<int64_t>(left, 0), ct = std::max<int64_t>(top, 0);
         if (right <= cl || bottom <= ct) return false;
-        int16_t color = color_id_from_value(a[4]);
+        WireColor color = color_from_value(a[4]);
         w.u8(OP_RECT);
         w.u16(coord_uint16(cl));
         w.u16(coord_uint16(ct));
@@ -276,23 +284,22 @@ bool DrawBatch::append_record(std::string_view cmd, const std::vector<Value>& a)
         w.u16(coord_uint16(bottom - ct));
         tail(w, color, a.size() > 5 ? &a[5] : &kHundred, opt(a, 7), opt(a, 8), false);
         w.u8(fill_byte(a.size() > 6 ? a[6] : kFalse));
-        w.pad(2);
     } else if (cmd == "draw_circle") {
         need(a, 4, cmd);
         if (!center_radius_visible(a[0], a[1], trunc_int(a[2]))) return false;
-        int16_t color = color_id_from_value(a[3]);
+        WireColor color = color_from_value(a[3]);
         w.u8(OP_CIRCLE);
         w.u16(coord_uint16(a[0]));
         w.u16(coord_uint16(a[1]));
         w.u16(coord_uint16(a[2]));
         tail(w, color, a.size() > 4 ? &a[4] : &kHundred, opt(a, 6), opt(a, 7), false);
         w.u8(fill_byte(a.size() > 5 ? a[5] : kFalse));
-        w.pad(3);
+        w.pad(1);
     } else if (cmd == "draw_polygon") {
         need(a, 5, cmd);
         double rotation = a.size() > 6 ? py_float(a[6]) : 0.0;
         if (!center_radius_visible(a[0], a[1], trunc_int(a[2]))) return false;
-        int16_t color = color_id_from_value(a[4]);
+        WireColor color = color_from_value(a[4]);
         w.u8(OP_POLYGON);
         w.u16(coord_uint16(a[0]));
         w.u16(coord_uint16(a[1]));
@@ -301,14 +308,14 @@ bool DrawBatch::append_record(std::string_view cmd, const std::vector<Value>& a)
         w.f32(rotation);
         tail(w, color, a.size() > 5 ? &a[5] : &kHundred, opt(a, 8), opt(a, 9), false);
         w.u8(fill_byte(a.size() > 7 ? a[7] : kFalse));
-        w.pad(3);
+        w.pad(1);
     } else if (cmd == "draw_ellipse") {
         need(a, 5, cmd);
         double rotation = a.size() > 7 ? py_float(a[7]) : 0.0;
         int64_t xr = trunc_int(a[2]), yr = trunc_int(a[3]);
         if (xr <= 0 && yr <= 0) return false;
         if (!center_radius_visible(a[0], a[1], std::max(xr, yr))) return false;
-        int16_t color = color_id_from_value(a[4]);
+        WireColor color = color_from_value(a[4]);
         w.u8(OP_ELLIPSE);
         w.u16(coord_uint16(a[0]));
         w.u16(coord_uint16(a[1]));
@@ -317,13 +324,13 @@ bool DrawBatch::append_record(std::string_view cmd, const std::vector<Value>& a)
         w.f32(rotation);
         tail(w, color, a.size() > 5 ? &a[5] : &kHundred, opt(a, 8), opt(a, 9), false);
         w.u8(fill_byte(a.size() > 6 ? a[6] : kFalse));
-        w.pad(3);
+        w.pad(1);
     } else if (cmd == "draw_arc") {
         need(a, 6, cmd);
         auto seg = clip_line(py_float(a[0]), py_float(a[1]), py_float(a[2]), py_float(a[3]));
         if (!seg) return false;
         double bulge = py_float(a[4]);
-        int16_t color = color_id_from_value(a[5]);
+        WireColor color = color_from_value(a[5]);
         w.u8(OP_ARC);
         w.u16(coord_uint16(seg->x0));
         w.u16(coord_uint16(seg->y0));
@@ -332,7 +339,7 @@ bool DrawBatch::append_record(std::string_view cmd, const std::vector<Value>& a)
         w.f32(bulge);
         tail(w, color, a.size() > 6 ? &a[6] : &kHundred, opt(a, 8), opt(a, 9), false);
         w.u8(fill_byte(a.size() > 7 ? a[7] : kFalse));
-        w.pad(3);
+        w.pad(1);
     } else if (cmd == "set_layer" || cmd == "clear_layer") {
         need(a, 1, cmd);
         int64_t layer = trunc_int(a[0]);

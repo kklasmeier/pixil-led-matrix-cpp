@@ -20,10 +20,13 @@ bare_verb = "clear" | "end_frame" | "sync_queue" | "dispose_all_sprites"
 arg       = number | bool | bare_word | '"' { char | '\"' } '"'
 ```
 
-* Named colors and modes travel as bare words (`draw_circle(32, 32, 5, red, 100, true)`).
-  Spectral colors are integers `0..99`.
+* Color tokens on the wire are resolved `#RRGGBB` (uppercase) or `transparent`.
+  The producer looks up named colors / spectral hues / script hex / `rgb()` and
+  emits the resolved token (bare hex is fine here — the consumer has no `#`
+  comments). Modes stay bare words (`fade`, `instant`).
 * Strings containing commas or spaces are double-quoted; the consumer keeps
-  backslash escapes.
+  backslash escapes. `sprite_draw` may quote hex because its formatter quotes
+  any token with a letter; the consumer accepts quoted or bare `#RRGGBB`.
 * `draw_batch("…")`, `plot_batch("…")`, `sprite_batch("…")` carry a base64 payload
   and use the executor's fast path (no quote walk).
 
@@ -59,20 +62,21 @@ arg       = number | bool | bare_word | '"' { char | '\"' } '"'
 
 ## 4. `draw_batch` binary records
 
-Little-endian. Each record = 1 op byte + payload. Shared tail fields:
-`color:int16` (spectral `0..99` or named id below), `intensity:uint8` (`255` =
-default), `burnout:uint32` (`0xFFFFFFFF` = none), `mode:uint8` (`0` instant,
-`1` fade).
+Layouts live in `src/protocol/draw_wire.h` (`DRAW_WIRE_VERSION` = 2). Little-endian.
+Each record = 1 op byte + payload. Shared color field is 4 bytes:
+`r:u8, g:u8, b:u8, flags:u8` (bit 0 = transparent with r=g=b=0; bits 1–7 reserved
+and must be 0). Then `intensity:uint8` (`255` = default), `burnout:uint32`
+(`0xFFFFFFFF` = none), `mode:uint8` (`0` instant, `1` fade).
 
-| Op | Name | Payload (`struct`) | Size incl. op |
+| Op | Name | Layout notes | Size incl. op |
 |---|---|---|---|
-| 1 | plot | `<HHhBIB8x` x, y, color, intensity, burnout, mode | 21 |
-| 2 | line | `<4HhBIB3x` x0, y0, x1, y1, tail | 20 |
-| 3 | rect | `<4HhBIBB2x` x, y, w, h, tail, fill | 20 |
-| 4 | circle | `<3HhBIBB3x` x, y, r, tail, fill | 19 |
-| 5 | polygon | `<4HfhBIBB3x` x, y, r, sides, rotation:f32, tail, fill | 25 |
-| 6 | ellipse | `<4HfhBIBB3x` x, y, rx, ry, rotation:f32, tail, fill | 25 |
-| 7 | arc | `<4HfhBIBB3x` x0, y0, x1, y1, bulge:f32, tail, fill | 25 |
+| 1 | plot | x:u16 y:u16 + color4 + inten + burnout + mode + pad6 | 21 |
+| 2 | line | 4×u16 + color4 + inten + burnout + mode + pad1 | 20 |
+| 3 | rect | 4×u16 + color4 + inten + burnout + mode + fill (no pad) | 20 |
+| 4 | circle | 3×u16 + color4 + inten + burnout + mode + fill + pad1 | 19 |
+| 5 | polygon | 4×u16 + rot:f32 + color4 + inten + burnout + mode + fill + pad1 | 25 |
+| 6 | ellipse | 4×u16 + rot:f32 + color4 + inten + burnout + mode + fill + pad1 | 25 |
+| 7 | arc | 4×u16 + bulge:f32 + color4 + inten + burnout + mode + fill + pad1 | 25 |
 | 8 | set_layer | `<H` layer (0..65535) | 3 |
 | 9 | clear_layer | `<H` layer (0..65535) | 3 |
 
@@ -86,18 +90,12 @@ Producer-side clipping (must match bit-for-bit; implemented in
 * Circle/polygon/ellipse: dropped when `r <= 0`, the centre is negative, or the
   shape is fully off-panel (ellipse uses `max(rx, ry)`).
 * Plot: intensity must be `0..100`, burnout `0..4294967294`.
-* Float colors round half-to-even and clamp to `0..99`; digit strings are spectral.
+* Colors are resolved in the producer (named / spectral / `"#RRGGBB"` / `rgb()`)
+  to base RGB before packing. `"#000001"` maps to `(0,0,0)` so it cannot collide
+  with the transparent sentinel.
 
-Named color ids: black −1, white −2, gray −3, light_gray −4, dark_gray −5,
-silver −6, red −7, crimson −8, maroon −9, rose −10, pink −11, salmon −12,
-coral −13, brown −14, standard_brown −15, dark_brown −16, wood_brown −17, tan −18,
-orange −19, gold −20, peach −21, bronze −22, yellow −23, lime −24, green −25,
-olive −26, spring_green −27, forest_green −28, mint −29, teal −30, turquoise −31,
-cyan −32, sky_blue −33, azure −34, blue −35, navy −36, royal_blue −37,
-ocean_blue −38, indigo −39, purple −40, violet −41, magenta −42, lavender −43,
-transparent −44.
-
-`plot_batch` payload = concatenated 20-byte `mplot` records (`<HHhBIB8x`, no op byte).
+`plot_batch` payload = concatenated 20-byte `mplot` records (same as plot payload
+without the op byte: x:u16 y:u16 + color4 + inten + burnout + mode + pad6).
 
 `sprite_batch` records: op `B` (1 show, 2 move, 3 hide, 4 move+z), `name_len:B`,
 `name` (UTF-8, ≤ 48 bytes), then for show/move `x:h, y:h, instance:B, cel:B`

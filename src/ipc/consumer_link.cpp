@@ -14,6 +14,8 @@
 #include <thread>
 #include <vector>
 
+#include "protocol/draw_wire.h"
+
 namespace pixil {
 
 namespace {
@@ -107,7 +109,32 @@ std::string ConsumerLink::start(const LinkOptions& opts) {
     set_nonblocking(control_fd_);
     set_nonblocking(reply_fd_);
 
-    return wait_reply('H', opts.ready_timeout_ms, "consumer ready").payload;
+    std::string ready = wait_reply('H', opts.ready_timeout_ms, "consumer ready").payload;
+
+    // Draw-wire version handshake (first data frame after ready).
+    {
+        uint16_t ver = wire::kDrawWireVersion;
+        char payload[2];
+        std::memcpy(payload, &ver, 2);
+        write_frame(data_fd_, 'V', std::string_view(payload, 2));
+        Reply vr;
+        try {
+            vr = wait_reply('V', 2000, "draw wire version");
+        } catch (const LinkError&) {
+            throw LinkError("draw wire version mismatch: producer " + std::to_string(wire::kDrawWireVersion) +
+                            ", consumer unknown. Rebuild both binaries.");
+        }
+        uint16_t consumer_ver = 0;
+        uint8_t status = 1;
+        if (vr.payload.size() >= 2) std::memcpy(&consumer_ver, vr.payload.data(), 2);
+        if (vr.payload.size() >= 3) status = static_cast<uint8_t>(vr.payload[2]);
+        if (status != 0 || consumer_ver != wire::kDrawWireVersion) {
+            throw LinkError("draw wire version mismatch: producer " + std::to_string(wire::kDrawWireVersion) +
+                            ", consumer " + std::to_string(consumer_ver) + ". Rebuild both binaries.");
+        }
+    }
+
+    return ready;
 }
 
 bool ConsumerLink::child_alive() {

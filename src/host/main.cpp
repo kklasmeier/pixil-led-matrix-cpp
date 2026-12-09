@@ -170,17 +170,18 @@ void hello(ConsumerLink& link, double seconds) {
     link.sync();
     std::cout << "[hello] consumer synced; drawing static scene\n";
 
-    link.send("draw_rectangle(0, 0, 64, 64, blue, 60, false)");
-    link.send("draw_rectangle(4, 4, 56, 56, navy, 100, true)");
-    link.send("draw_circle(32, 32, 20, gold, 100, false)");
-    link.send("draw_line(4, 4, 59, 59, red, 100)");
-    link.send("draw_line(59, 4, 4, 59, green, 100)");
+    // Consumer text path accepts only #RRGGBB / transparent (producer resolves names).
+    link.send("draw_rectangle(0, 0, 64, 64, #0000FF, 60, false)");
+    link.send("draw_rectangle(4, 4, 56, 56, #000080, 100, true)");
+    link.send("draw_circle(32, 32, 20, #FFAA00, 100, false)");
+    link.send("draw_line(4, 4, 59, 59, #FF0000, 100)");
+    link.send("draw_line(59, 4, 4, 59, #00FF00, 100)");
     link.send("rest(1.5)");
     link.sync();
 
     // Control plane: a drain must interrupt a long rest and discard the backlog.
     link.send("rest(10)");
-    for (int i = 0; i < 200; ++i) link.send("draw_circle(32, 32, 30, red, 100, true)");
+    for (int i = 0; i < 200; ++i) link.send("draw_circle(32, 32, 30, #FF0000, 100, true)");
     auto d0 = Clock::now();
     uint32_t swallowed = link.drain();
     double drain_ms = std::chrono::duration<double, std::milli>(Clock::now() - d0).count();

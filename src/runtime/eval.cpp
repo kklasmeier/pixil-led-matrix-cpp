@@ -3,6 +3,7 @@
 #include <algorithm>
 #include <cctype>
 #include <cmath>
+#include <cstdio>
 #include <ctime>
 #include <numbers>
 
@@ -57,6 +58,7 @@ constexpr BuiltinInfo kBuiltins[] = {
     {"pad", Builtin::Pad, 2, 2},
     {"numpy_integers", Builtin::NumpyIntegers, 2, 2},
     {"numpy_reseed", Builtin::NumpyReseed, 0, 0},
+    {"rgb", Builtin::Rgb, 3, 3},
 };
 
 const BuiltinInfo* find_builtin(const std::string& name) {
@@ -456,6 +458,15 @@ Value call_builtin(const Expr& e, std::vector<Value>& a, Env& env) {
             };
             return Value::integer(numpy_integers(as_int(a[0], "numpy_integers"),
                                                  as_int(a[1], "numpy_integers")));
+        }
+        case Builtin::Rgb: {
+            auto chan = [](const Value& v) -> int {
+                double d = require_number(v, "rgb");
+                return static_cast<int>(std::clamp(std::nearbyint(d), 0.0, 255.0));
+            };
+            char buf[8];
+            std::snprintf(buf, sizeof buf, "#%02X%02X%02X", chan(a[0]), chan(a[1]), chan(a[2]));
+            return Value::str(buf);
         }
         case Builtin::None: break;
     }

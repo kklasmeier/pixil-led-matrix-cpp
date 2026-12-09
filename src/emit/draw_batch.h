@@ -1,5 +1,4 @@
-// draw_batch record packing (wire format of shared/draw_batch_protocol.py and
-// shared/mplot_protocol.py). See docs/COMMAND_DIALECT.md §draw_batch.
+// draw_batch record packing. Layouts: protocol/draw_wire.h. See docs/COMMAND_DIALECT.md §draw_batch.
 #pragma once
 
 #include <cstdint>
@@ -7,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "protocol/draw_wire.h"
 #include "runtime/value.h"
 
 namespace pixil {
@@ -14,17 +14,16 @@ namespace pixil {
 inline constexpr int kPanelWidth = 64;
 inline constexpr int kPanelHeight = 64;
 
-enum DrawOp : uint8_t {
-    OP_PLOT = 1,
-    OP_LINE = 2,
-    OP_RECT = 3,
-    OP_CIRCLE = 4,
-    OP_POLYGON = 5,
-    OP_ELLIPSE = 6,
-    OP_ARC = 7,
-    OP_SET_LAYER = 8,
-    OP_CLEAR_LAYER = 9,
-};
+using wire::DrawOp;
+using wire::OP_ARC;
+using wire::OP_CIRCLE;
+using wire::OP_CLEAR_LAYER;
+using wire::OP_ELLIPSE;
+using wire::OP_LINE;
+using wire::OP_PLOT;
+using wire::OP_POLYGON;
+using wire::OP_RECT;
+using wire::OP_SET_LAYER;
 
 class DrawBatch {
 public:

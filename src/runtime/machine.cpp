@@ -10,6 +10,7 @@
 #include <unordered_map>
 #include <unordered_set>
 
+#include "emit/colors.h"
 #include "runtime/python_ops.h"
 #include "syntax/parser.h"
 
@@ -114,8 +115,11 @@ std::string format_arg(Arg type, const Value& v) {
             if (v.is_int() && v.as_int() >= 0) return std::to_string(v.as_int());
             return py_float_repr(v.to_double());
         case Arg::Color:
-            if (v.is_str()) return v.as_str();
-            return std::to_string(std::clamp<int64_t>(rounded_int(v), 0, 99));
+            // Text emit historically clamped spectral numbers; batch packing still
+            // validates via color_from_value (ints outside 0..99 error).
+            if (v.is_str()) return format_color_token(color_from_value(v));
+            return format_color_token(
+                spectral_rgb(static_cast<int>(std::clamp<int64_t>(rounded_int(v), 0, 99))));
         case Arg::Intensity: return std::to_string(std::clamp<int64_t>(rounded_int(v), 0, 100));
         case Arg::Bool: return param_bool(v) ? "true" : "false";
         case Arg::Burnout: {

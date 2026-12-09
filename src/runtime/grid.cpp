@@ -472,6 +472,15 @@ std::vector<std::string> block_body(const std::vector<std::string>& lines, size_
     throw PixilError(ErrorKind::Syntax, "unclosed grid block");
 }
 
+std::string strip_color_quotes(std::string s) {
+    auto strip = [&](char q) {
+        if (s.size() >= 2 && s.front() == q && s.back() == q) s = s.substr(1, s.size() - 2);
+    };
+    strip('"');
+    strip('\'');
+    return s;
+}
+
 DrawSpec parse_draw(const std::vector<std::string>& body) {
     DrawSpec spec;
     for (const auto& line : body) {
@@ -487,7 +496,7 @@ DrawSpec parse_draw(const std::vector<std::string>& body) {
         else if (key == "fill_field") {
             spec.mode = "fill";
             spec.fill_field = rest;
-        } else if (key == "fill_color") spec.fill_color = rest;
+        } else if (key == "fill_color") spec.fill_color = strip_color_quotes(rest);
         else if (key == "fill_intensity") spec.fill_intensity = rest;
         else if (key == "fire_field") {
             spec.mode = "fire";
@@ -579,8 +588,8 @@ FieldProgram compile_field(const std::string& name, const std::vector<std::strin
         else if (starts(line, "phases ")) program.phases = rest_of(line);
         else if (starts(line, "active ")) program.active = rest_of(line);
         else if (starts(line, "signed ")) program.signed_field = rest_of(line) == "true";
-        else if (starts(line, "peak_color ")) program.peak_color = rest_of(line);
-        else if (starts(line, "trough_color ")) program.trough_color = rest_of(line);
+        else if (starts(line, "peak_color ")) program.peak_color = strip_color_quotes(rest_of(line));
+        else if (starts(line, "trough_color ")) program.trough_color = strip_color_quotes(rest_of(line));
         else if (starts(line, "intensity_scale ")) program.intensity_scale = rest_of(line);
         else if (starts(line, "mode ")) program.mode = rest_of(line);
         else if (starts(line, "plot_if ")) {
@@ -595,7 +604,7 @@ FieldProgram compile_field(const std::string& name, const std::vector<std::strin
         } else if (starts(line, "edges ")) program.edges = rest_of(line) == "true";
         else if (starts(line, "edge_ratio ")) program.edge_ratio = rest_of(line);
         else if (starts(line, "site_colors ")) program.site_colors = rest_of(line);
-        else if (starts(line, "edge_color ")) program.edge_color = rest_of(line);
+        else if (starts(line, "edge_color ")) program.edge_color = strip_color_quotes(rest_of(line));
         else if (starts(line, "edge_opacity ")) program.edge_opacity = rest_of(line);
         else if (starts(line, "fill_opacity ")) program.fill_opacity = rest_of(line);
         else if (line == "value {" || starts(line, "value ")) {
@@ -667,13 +676,9 @@ double resolve_scalar(const std::string& text, const std::unordered_map<std::str
 std::string resolve_color(const std::string& text, Env& env) {
     if (text.rfind("v_", 0) == 0) {
         const Value& v = slot_value(env, text);
-        if (v.is_str()) {
-            std::string s = v.as_str();
-            if (s.size() >= 2 && s.front() == '"' && s.back() == '"') return s.substr(1, s.size() - 2);
-            return s;
-        }
+        if (v.is_str()) return strip_color_quotes(v.as_str());
     }
-    return text;
+    return strip_color_quotes(text);
 }
 
 struct EvalCtx {
@@ -1139,7 +1144,7 @@ void plot_cell(DrawBatch& batch, int x, int y, int cell, const Value& color, int
     }
 }
 
-void render_grid(const GridProgram& program, Runtime& rt, DrawBatch& batch,
+void render_grid(const GridProgram& program, Runtime& rt, Env& env, DrawBatch& batch,
                   const std::unordered_map<std::string, double>& scalars) {
     int cell = std::max(1, truncated(resolve_scalar(program.cell, scalars)));
     const DrawSpec& draw = program.draw;
@@ -1173,7 +1178,7 @@ void render_grid(const GridProgram& program, Runtime& rt, DrawBatch& batch,
     if (draw.mode == "fill") {
         std::string fname = draw.fill_field.empty() ? program.fields.front() : draw.fill_field;
         const auto& vals = field(fname);
-        Value color = Value::str(draw.fill_color);
+        Value color = Value::str(resolve_color(draw.fill_color, env));
         int intensity = truncated(resolve_scalar(draw.fill_intensity, scalars));
         for (int y = 0; y < side; ++y) {
             for (int x = 0; x < side; ++x) {
@@ -1288,8 +1293,26 @@ void render_voronoi(const FieldProgram& program, Env& env, int side, DrawBatch& 
     auto px = read_array(need_array(env, program.sites_x));
     auto py = read_array(need_array(env, program.sites_y));
     if (px.size() < 2) throw PixilError(ErrorKind::Value, "voronoi needs at least two sites");
-    std::vector<double> colors;
-    if (!program.site_colors.empty()) colors = read_array(need_array(env, program.site_colors));
+    std::vector<double> numeric_colors;
+    std::vector<std::string> string_colors;
+    bool string_site_colors = false;
+    if (!program.site_colors.empty()) {
+        Value& cv = slot_value(env, program.site_colors);
+        if (!cv.is_array()) throw PixilError(ErrorKind::Value, program.site_colors + " is not an array");
+        PixArray& carr = *cv.as_array();
+        if (carr.type == ArrayType::String) {
+            string_site_colors = true;
+            string_colors.resize(carr.data.size());
+            for (size_t i = 0; i < carr.data.size(); ++i) {
+                if (!carr.data[i].is_str()) {
+                    throw PixilError(ErrorKind::Value, "site_colors string array requires string values");
+                }
+                string_colors[i] = strip_color_quotes(carr.data[i].as_str());
+            }
+        } else {
+            numeric_colors = read_array(carr);
+        }
+    }
     double ratio = resolve_scalar(program.edge_ratio, scalars);
     int fill_op = truncated(resolve_scalar(program.fill_opacity, scalars));
     int edge_op = truncated(resolve_scalar(program.edge_opacity, scalars));
@@ -1312,8 +1335,12 @@ void render_voronoi(const FieldProgram& program, Env& env, int side, DrawBatch& 
             if (edge) {
                 batch.append("mplot", {Value::integer(x), Value::integer(y), Value::str(program.edge_color),
                                        Value::integer(edge_op)});
+            } else if (string_site_colors) {
+                const std::string& tok = string_colors[best % string_colors.size()];
+                batch.append("mplot", {Value::integer(x), Value::integer(y), Value::str(tok), Value::integer(fill_op)});
             } else {
-                int color = colors.empty() ? static_cast<int>((best * 17) % 99 + 1) : truncated(colors[best]);
+                int color = numeric_colors.empty() ? static_cast<int>((best * 17) % 99 + 1)
+                                                   : truncated(numeric_colors[best]);
                 batch.append("mplot", {Value::integer(x), Value::integer(y), Value::integer(color), Value::integer(fill_op)});
             }
         }
@@ -1435,7 +1462,7 @@ void run_step(const GridProgram& program, Runtime& rt, Env& env, DrawBatch& batc
         Buf& buf = rt.fields.at(fname);
         write_array(need_array(env, fname), buf.half[buf.active]);
     }
-    render_grid(program, rt, batch, scalars);
+    render_grid(program, rt, env, batch, scalars);
 }
 
 }  // namespace

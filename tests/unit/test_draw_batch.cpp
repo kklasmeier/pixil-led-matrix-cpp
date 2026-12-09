@@ -53,16 +53,40 @@ TEST(base64_vectors) {
     CHECK_EQ(enc("foobar"), "Zm9vYmFy");
 }
 
-TEST(color_ids) {
-    CHECK_EQ(color_id_from_value(Value::str("Red")), -7);
-    CHECK_EQ(color_id_from_value(Value::str("transparent")), -44);
-    CHECK_EQ(color_id_from_value(Value::str("042")), 42);
-    CHECK_EQ(color_id_from_value(Value::real(49.5)), 50);
-    CHECK_EQ(color_id_from_value(Value::real(48.5)), 48);
-    CHECK_EQ(color_id_from_value(Value::real(150.0)), 99);
-    CHECK_THROWS(color_id_from_value(Value::integer(100)));
-    CHECK_THROWS(color_id_from_value(Value::str("0000000000000000000000150")));
-    CHECK_THROWS(color_id_from_value(Value::str("nope")));
+TEST(color_resolve) {
+    auto red = color_from_value(Value::str("Red"));
+    CHECK_EQ(int(red.r), 255);
+    CHECK_EQ(int(red.g), 0);
+    CHECK_EQ(int(red.b), 0);
+    CHECK(!red.transparent);
+    auto tr = color_from_value(Value::str("transparent"));
+    CHECK(tr.transparent);
+    auto s42 = color_from_value(Value::str("042"));
+    auto s50 = spectral_rgb(50);
+    auto from_float = color_from_value(Value::real(49.5));
+    CHECK_EQ(int(from_float.r), int(s50.r));
+    CHECK_EQ(int(from_float.g), int(s50.g));
+    CHECK_EQ(int(from_float.b), int(s50.b));
+    auto from_48 = color_from_value(Value::real(48.5));
+    auto s48 = spectral_rgb(48);
+    CHECK_EQ(int(from_48.r), int(s48.r));
+    auto from_clamp = color_from_value(Value::real(150.0));
+    auto s99 = spectral_rgb(99);
+    CHECK_EQ(int(from_clamp.r), int(s99.r));
+    CHECK_EQ(int(s42.r), int(spectral_rgb(42).r));
+    CHECK_THROWS(color_from_value(Value::integer(100)));
+    CHECK_THROWS(color_from_value(Value::str("0000000000000000000000150")));
+    CHECK_THROWS(color_from_value(Value::str("nope")));
+    auto hex = color_from_value(Value::str("#FF8800"));
+    CHECK_EQ(int(hex.r), 255);
+    CHECK_EQ(int(hex.g), 136);
+    CHECK_EQ(int(hex.b), 0);
+    auto sentinel = color_from_value(Value::str("#000001"));
+    CHECK_EQ(int(sentinel.r), 0);
+    CHECK_EQ(int(sentinel.g), 0);
+    CHECK_EQ(int(sentinel.b), 0);
+    CHECK(!sentinel.transparent);
+    CHECK_EQ(format_color_token(red), std::string("#FF0000"));
 }
 
 TEST(draw_batch_failed_append_leaves_buffer_intact) {
@@ -103,16 +127,18 @@ TEST(draw_batch_goldens) {
         const size_t before = batch.bytes().size();
         const json::Node* hex = rec.get("hex");
         try {
-            batch.append(cmd, args);
+            bool appended = batch.append(cmd, args);
             if (!hex) {
-                ::pixil_test::report(__FILE__, __LINE__, id + ": legacy raised " + rec.get("error")->s +
+                ::pixil_test::report(__FILE__, __LINE__, id + ": expected error " + rec.get("error")->s +
                                                              ", native packed " + to_hex(batch.bytes(), before));
             } else if (to_hex(batch.bytes(), before) != hex->s) {
-                ::pixil_test::report(__FILE__, __LINE__, id + ": legacy " + hex->s + " native " +
+                ::pixil_test::report(__FILE__, __LINE__, id + ": golden " + hex->s + " native " +
                                                              to_hex(batch.bytes(), before));
+            } else if (!appended && !hex->s.empty()) {
+                ::pixil_test::report(__FILE__, __LINE__, id + ": expected bytes but append skipped");
             }
         } catch (const std::exception& e) {
-            if (hex) ::pixil_test::report(__FILE__, __LINE__, id + ": native threw " + e.what() + ", legacy " + hex->s);
+            if (hex) ::pixil_test::report(__FILE__, __LINE__, id + ": native threw " + e.what() + ", golden " + hex->s);
         }
     }
     CHECK(saw_batch);

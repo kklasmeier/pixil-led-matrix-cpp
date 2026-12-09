@@ -37,6 +37,7 @@ enum class Builtin {
     Random, GetDatetime, GetSystem, Str, IsArray,
     Len, Substr, Find, Pad,
     NumpyIntegers, NumpyReseed,
+    Rgb,
 };
 
 struct Expr;

@@ -28,6 +28,8 @@ Rgb apply_intensity(Rgb c, uint8_t inten) {
     c.r = static_cast<uint8_t>(static_cast<uint16_t>(c.r) * inten / 100);
     c.g = static_cast<uint8_t>(static_cast<uint16_t>(c.g) * inten / 100);
     c.b = static_cast<uint8_t>(static_cast<uint16_t>(c.b) * inten / 100);
+    // Dimming must not create the transparent sentinel.
+    if (is_transparent(c)) c = {0, 0, 0};
     return c;
 }
 

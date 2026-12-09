@@ -27,7 +27,7 @@ bool pixel_lit(MatrixApi& api, int x, int y) {
 TEST(sprite_transform_identity_matches_plain) {
     MatrixApi plain(make_headless_matrix());
     plain.execute_command("define_sprite(dot, 2, 2)");
-    plain.execute_command("sprite_draw(dot, plot, 0, 0, red, 100)");
+    plain.execute_command("sprite_draw(dot, plot, 0, 0, #FF0000, 100)");
     plain.execute_command("endsprite");
     plain.begin_frame(false);
     plain.show_sprite("dot", 10, 10, 0, 0, 0);
@@ -35,7 +35,7 @@ TEST(sprite_transform_identity_matches_plain) {
 
     MatrixApi with_api(make_headless_matrix());
     with_api.execute_command("define_sprite(dot, 2, 2)");
-    with_api.execute_command("sprite_draw(dot, plot, 0, 0, red, 100)");
+    with_api.execute_command("sprite_draw(dot, plot, 0, 0, #FF0000, 100)");
     with_api.execute_command("endsprite");
     with_api.begin_frame(false);
     with_api.show_sprite("dot", 10, 10, 0, 0, 0);
@@ -58,7 +58,7 @@ TEST(sprite_transform_identity_matches_plain) {
 TEST(sprite_transform_flip_h) {
     MatrixApi api(make_headless_matrix());
     api.execute_command("define_sprite(bar, 2, 1)");
-    api.execute_command("sprite_draw(bar, plot, 0, 0, red, 100)");
+    api.execute_command("sprite_draw(bar, plot, 0, 0, #FF0000, 100)");
     api.execute_command("endsprite");
 
     api.begin_frame(false);
@@ -73,7 +73,7 @@ TEST(sprite_transform_flip_h) {
 TEST(sprite_transform_scale_2_centre) {
     MatrixApi api(make_headless_matrix());
     api.execute_command("define_sprite(px, 1, 1)");
-    api.execute_command("sprite_draw(px, plot, 0, 0, yellow, 100)");
+    api.execute_command("sprite_draw(px, plot, 0, 0, #FFFF00, 100)");
     api.execute_command("endsprite");
 
     api.begin_frame(false);
@@ -92,7 +92,7 @@ TEST(sprite_transform_scale_2_centre) {
 TEST(sprite_transform_reset_keeps_anchor) {
     MatrixApi api(make_headless_matrix());
     api.execute_command("define_sprite(rock, 4, 4)");
-    api.execute_command("sprite_draw(rock, plot, 0, 0, blue, 100)");
+    api.execute_command("sprite_draw(rock, plot, 0, 0, #0000FF, 100)");
     api.execute_command("endsprite");
     api.begin_frame(false);
     api.show_sprite("rock", 20, 20, 0, 0, 0);
@@ -114,7 +114,7 @@ TEST(sprite_transform_wire_op) {
 
     MatrixApi api(make_headless_matrix());
     api.execute_command("define_sprite(ship, 2, 2)");
-    api.execute_command("sprite_draw(ship, plot, 0, 0, green, 100)");
+    api.execute_command("sprite_draw(ship, plot, 0, 0, #00FF00, 100)");
     api.execute_command("endsprite");
     api.show_sprite("ship", 8, 8, 0, 0, 0);
     api.sprite_batch_bytes(batch.bytes());
@@ -133,7 +133,7 @@ TEST(sprite_transform_move_sub_wire) {
 TEST(sprite_transform_scale_clamp_via_api) {
     MatrixApi api(make_headless_matrix());
     api.execute_command("define_sprite(big, 2, 2)");
-    api.execute_command("sprite_draw(big, plot, 0, 0, red, 100)");
+    api.execute_command("sprite_draw(big, plot, 0, 0, #FF0000, 100)");
     api.execute_command("endsprite");
     api.show_sprite("big", 30, 30, 0, 0, 0);
     api.set_sprite_scale("big", 100.f, 0);  // clamp to 8
@@ -149,7 +149,7 @@ TEST(sprite_transform_scale_clamp_via_api) {
 TEST(sprite_transform_rotate_90) {
     MatrixApi api(make_headless_matrix());
     api.execute_command("define_sprite(arm, 3, 1)");
-    api.execute_command("sprite_draw(arm, plot, 2, 0, red, 100)");  // tip on the right
+    api.execute_command("sprite_draw(arm, plot, 2, 0, #FF0000, 100)");  // tip on the right
     api.execute_command("endsprite");
     api.begin_frame(false);
     api.show_sprite("arm", 20, 20, 0, 0, 0);
@@ -164,7 +164,7 @@ TEST(sprite_transform_angle_neg90_equals_270) {
     MatrixApi b(make_headless_matrix());
     for (MatrixApi* api : {&a, &b}) {
         api->execute_command("define_sprite(arm, 3, 1)");
-        api->execute_command("sprite_draw(arm, plot, 2, 0, green, 100)");
+        api->execute_command("sprite_draw(arm, plot, 2, 0, #00FF00, 100)");
         api->execute_command("endsprite");
         api->begin_frame(false);
         api->show_sprite("arm", 30, 30, 0, 0, 0);
@@ -189,8 +189,8 @@ TEST(sprite_transform_angle_neg90_equals_270) {
 TEST(sprite_transform_tilt_edge_on) {
     MatrixApi api(make_headless_matrix());
     api.execute_command("define_sprite(coin, 8, 8)");
-    api.execute_command("sprite_draw(coin, plot, 3, 3, yellow, 100)");
-    api.execute_command("sprite_draw(coin, plot, 4, 4, yellow, 100)");
+    api.execute_command("sprite_draw(coin, plot, 3, 3, #FFFF00, 100)");
+    api.execute_command("sprite_draw(coin, plot, 4, 4, #FFFF00, 100)");
     api.execute_command("endsprite");
     api.begin_frame(false);
     api.show_sprite("coin", 32, 32, 0, 0, 0);
@@ -209,9 +209,9 @@ TEST(sprite_transform_back_cel) {
     MatrixApi api(make_headless_matrix());
     api.execute_command("define_sprite(card, 4, 4)");
     api.execute_command("sprite_cel(0)");
-    api.execute_command("sprite_draw(card, plot, 0, 0, red, 100)");
+    api.execute_command("sprite_draw(card, plot, 0, 0, #FF0000, 100)");
     api.execute_command("sprite_cel(1)");
-    api.execute_command("sprite_draw(card, plot, 0, 0, blue, 100)");
+    api.execute_command("sprite_draw(card, plot, 0, 0, #0000FF, 100)");
     api.execute_command("endsprite");
     api.execute_command("sprite_back_cel(card, 1)");
     api.begin_frame(false);
@@ -234,7 +234,7 @@ TEST(sprite_transform_back_cel) {
 TEST(sprite_transform_full_command) {
     MatrixApi api(make_headless_matrix());
     api.execute_command("define_sprite(rock, 4, 4)");
-    api.execute_command("sprite_draw(rock, plot, 1, 1, white, 100)");
+    api.execute_command("sprite_draw(rock, plot, 1, 1, #FFFFFF, 100)");
     api.execute_command("endsprite");
     api.begin_frame(false);
     api.show_sprite("rock", 40, 40, 0, 0, 0);
@@ -253,7 +253,7 @@ TEST(sprite_transform_cache_hit_matches_miss) {
     MatrixApi b(make_headless_matrix());
     for (MatrixApi* api : {&a, &b}) {
         api->execute_command("define_sprite(spin, 8, 8)");
-        api->execute_command("sprite_draw(spin, plot, 7, 3, red, 100)");
+        api->execute_command("sprite_draw(spin, plot, 7, 3, #FF0000, 100)");
         api->execute_command("endsprite");
         api->begin_frame(false);
         api->show_sprite("spin", 32, 32, 0, 0, 0);
@@ -303,7 +303,7 @@ TEST(sprite_transform_cache_evicts_at_cap) {
 TEST(sprite_transform_cache_invalidate_template) {
     MatrixApi api(make_headless_matrix());
     api.execute_command("define_sprite(spin, 4, 4)");
-    api.execute_command("sprite_draw(spin, plot, 0, 0, green, 100)");
+    api.execute_command("sprite_draw(spin, plot, 0, 0, #00FF00, 100)");
     api.execute_command("endsprite");
     api.begin_frame(false);
     api.show_sprite("spin", 10, 10, 0, 0, 0);

@@ -18,6 +18,8 @@
 #include <thread>
 #include <vector>
 
+#include "protocol/draw_wire.h"
+
 namespace pixil::consumer {
 namespace {
 
@@ -283,6 +285,22 @@ int run_consumer(MatrixApi& api, const ConsumerOptions& opts) {
             }
             log("snapshot", fp);
             replies.send('T', fp);
+            continue;
+        }
+        if (f.kind == 'V') {
+            uint16_t producer_ver = 0;
+            if (f.payload.size() >= 2) std::memcpy(&producer_ver, f.payload.data(), 2);
+            uint16_t ours = pixil::wire::kDrawWireVersion;
+            uint8_t status = (producer_ver == ours) ? 0 : 1;
+            char reply[3];
+            std::memcpy(reply, &ours, 2);
+            reply[2] = static_cast<char>(status);
+            replies.send('V', std::string_view(reply, 3));
+            if (status != 0) {
+                std::cerr << "[pixil-consumer] draw wire version mismatch: producer " << producer_ver
+                          << ", consumer " << ours << ". Rebuild both binaries.\n";
+                return blackout_and_exit(4);
+            }
             continue;
         }
         if (f.kind != 'C') {

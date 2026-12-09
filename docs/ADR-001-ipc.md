@@ -44,6 +44,7 @@ Frame = `type:u8` + `length:u32 LE` + payload.
 | `K` | drain marker (FIFO) | `K` + `u32` commands swallowed |
 | `R` | script reset | `R` |
 | `T` | test snapshot | `T` + fingerprint |
+| `V` | draw-wire version handshake: payload `u16` producer version | `V` + `u16` consumer version + `u8` status (`0` match, `1` mismatch). Sent once after ready `H`, before draws. Mismatch or no reply within 2s → producer exits with `draw wire version mismatch…`. Current version is `2` (`src/protocol/draw_wire.h`). |
 | `X` | graceful shutdown: finish queue, blackout, exit | `X` |
 
 | Control byte | Meaning |
