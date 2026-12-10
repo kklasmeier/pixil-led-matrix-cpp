@@ -49,117 +49,109 @@ sync_queue
 
 
 # ---------------- shaded bob renderer ----------------
-# Globals: v_rad, v_bright
-def draw_bob_cyan {
+# True-colour shading, worked out once per pixel and baked into the sprite
+# cels at startup (no per-frame cost):
+#   - diffuse light from the upper left on the bead's own colour
+#   - a rim light of a second colour on the grazing edge
+#   - a real specular highlight added on top (white, or warm for gold)
+#   - depth: far beads (low v_bright) are dimmer and lean toward a deep
+#     blue haze, so the twist reads as 3D
+#   - soft edges: each edge pixel is shaded by how much of it the bead
+#     covers (3 x 3 samples)
+# Globals in: v_rad, v_bright, and the colour set from the wrappers below.
+def draw_bob {
+    v_fog = (1 - min(max((v_bright - 0.35) / 0.62, 0), 1)) * 0.55
     for v_py in (0, 8, 1)
         for v_px in (0, 8, 1)
-            v_nx = (v_px + 0.5 - 4.5) / v_rad
-            v_ny = (v_py + 0.5 - 4.5) / v_rad
-            v_d2 = v_nx * v_nx + v_ny * v_ny
-            if v_d2 <= 1 then
+            v_cov = 0
+            for v_sy in (0, 2, 1)
+                for v_sx in (0, 2, 1)
+                    v_tx = (v_px + 0.1667 + v_sx * 0.3333 - 4.5) / v_rad
+                    v_ty = (v_py + 0.1667 + v_sy * 0.3333 - 4.5) / v_rad
+                    if v_tx * v_tx + v_ty * v_ty <= 1 then
+                        v_cov = v_cov + 1
+                    endif
+                endfor v_sx
+            endfor v_sy
+            if v_cov > 0 then
+                v_nx = (v_px + 0.5 - 4.5) / v_rad
+                v_ny = (v_py + 0.5 - 4.5) / v_rad
+                v_d2 = min(v_nx * v_nx + v_ny * v_ny, 1)
                 v_nz = sqrt(1 - v_d2)
-                v_dot = 0 - 0.42 * v_nx - 0.48 * v_ny + 0.76 * v_nz
-                if v_dot < 0 then
-                    v_dot = 0
-                endif
-                v_inten = int((18 + 78 * v_dot) * v_bright)
-                if v_inten < 10 then
-                    v_inten = 10
-                endif
-                if v_inten > 100 then
-                    v_inten = 100
-                endif
-                plot(v_px, v_py, cyan, v_inten)
-                if v_nz < 0.45 then
-                    v_rim = int((0.45 - v_nz) * 110 * v_bright)
-                    if v_rim > 100 then
-                        v_rim = 100
-                    endif
-                    if v_rim > 12 then
-                        plot(v_px, v_py, sky_blue, v_rim)
-                    endif
-                endif
-                if v_dot > 0.86 then
-                    v_spec = int((v_dot - 0.86) * 700 * v_bright)
-                    if v_spec > 100 then
-                        v_spec = 100
-                    endif
-                    plot(v_px, v_py, white, v_spec)
-                endif
+                v_dot = max(0 - 0.42 * v_nx - 0.48 * v_ny + 0.76 * v_nz, 0)
+                v_dif = 0.14 + 0.86 * v_dot
+                # the bead's colour, hazed toward deep blue with distance
+                v_r = (v_cr * (1 - v_fog) + 30 * v_fog) * v_dif
+                v_g = (v_cg * (1 - v_fog) + 60 * v_fog) * v_dif
+                v_b = (v_cb * (1 - v_fog) + 170 * v_fog) * v_dif
+                # rim light on the grazing edge
+                v_rim = pow(max(0.55 - v_nz, 0) / 0.55, 1.5) * v_rimk
+                v_r = v_r + v_rr * v_rim
+                v_g = v_g + v_rg * v_rim
+                v_b = v_b + v_rb * v_rim
+                # specular highlight
+                v_spec = pow(v_dot, v_shine) * v_speck * (1 - v_fog)
+                v_r = v_r + v_hr * v_spec
+                v_g = v_g + v_hg * v_spec
+                v_b = v_b + v_hb * v_spec
+                # depth dimming and edge coverage
+                v_k = (0.35 + 0.65 * v_bright) * v_cov / 9
+                plot(v_px, v_py, rgb(min(v_r * v_k, 255), min(v_g * v_k, 255), min(v_b * v_k, 255)), 100)
             endif
         endfor v_px
     endfor v_py
+}
+
+
+def draw_bob_cyan {
+    v_cr = 20
+    v_cg = 215
+    v_cb = 255
+    v_rr = 150
+    v_rg = 110
+    v_rb = 255
+    v_rimk = 0.8
+    v_hr = 255
+    v_hg = 255
+    v_hb = 255
+    v_shine = 24
+    v_speck = 1.0
+    call draw_bob
 }
 
 
 def draw_bob_magenta {
-    for v_py in (0, 8, 1)
-        for v_px in (0, 8, 1)
-            v_nx = (v_px + 0.5 - 4.5) / v_rad
-            v_ny = (v_py + 0.5 - 4.5) / v_rad
-            v_d2 = v_nx * v_nx + v_ny * v_ny
-            if v_d2 <= 1 then
-                v_nz = sqrt(1 - v_d2)
-                v_dot = 0 - 0.42 * v_nx - 0.48 * v_ny + 0.76 * v_nz
-                if v_dot < 0 then
-                    v_dot = 0
-                endif
-                v_inten = int((18 + 78 * v_dot) * v_bright)
-                if v_inten < 10 then
-                    v_inten = 10
-                endif
-                if v_inten > 100 then
-                    v_inten = 100
-                endif
-                plot(v_px, v_py, magenta, v_inten)
-                if v_nz < 0.45 then
-                    v_rim = int((0.45 - v_nz) * 110 * v_bright)
-                    if v_rim > 100 then
-                        v_rim = 100
-                    endif
-                    if v_rim > 12 then
-                        plot(v_px, v_py, pink, v_rim)
-                    endif
-                endif
-                if v_dot > 0.86 then
-                    v_spec = int((v_dot - 0.86) * 700 * v_bright)
-                    if v_spec > 100 then
-                        v_spec = 100
-                    endif
-                    plot(v_px, v_py, white, v_spec)
-                endif
-            endif
-        endfor v_px
-    endfor v_py
+    v_cr = 255
+    v_cg = 30
+    v_cb = 170
+    v_rr = 255
+    v_rg = 150
+    v_rb = 60
+    v_rimk = 0.7
+    v_hr = 255
+    v_hg = 255
+    v_hb = 255
+    v_shine = 24
+    v_speck = 1.0
+    call draw_bob
 }
 
 
 def draw_bob_gold {
-    for v_py in (0, 8, 1)
-        for v_px in (0, 8, 1)
-            v_nx = (v_px + 0.5 - 4.5) / v_rad
-            v_ny = (v_py + 0.5 - 4.5) / v_rad
-            v_d2 = v_nx * v_nx + v_ny * v_ny
-            if v_d2 <= 1 then
-                v_nz = sqrt(1 - v_d2)
-                v_dot = 0 - 0.42 * v_nx - 0.48 * v_ny + 0.76 * v_nz
-                if v_dot < 0 then
-                    v_dot = 0
-                endif
-                v_inten = int((16 + 70 * v_dot) * v_bright)
-                if v_inten < 8 then
-                    v_inten = 8
-                endif
-                if v_inten > 100 then
-                    v_inten = 100
-                endif
-                plot(v_px, v_py, gold, v_inten)
-                if v_dot > 0.88 then
-                    plot(v_px, v_py, white, int((v_dot - 0.88) * 600 * v_bright))
-                endif
-            endif
-        endfor v_px
-    endfor v_py
+    # metallic: warm highlight, broader shine, a deep orange rim
+    v_cr = 255
+    v_cg = 170
+    v_cb = 30
+    v_rr = 255
+    v_rg = 90
+    v_rb = 10
+    v_rimk = 0.5
+    v_hr = 255
+    v_hg = 245
+    v_hb = 210
+    v_shine = 14
+    v_speck = 1.1
+    call draw_bob
 }
 
 

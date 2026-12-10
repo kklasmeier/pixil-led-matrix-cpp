@@ -1,0 +1,1558 @@
+# Watercolor Bloom - wet-on-wet watercolour that spreads, blooms and dries
+#
+# A brush lays wet washes of watercolour on the sheet. The water creeps
+# outward with ragged, paper-grain edges, colours dropped into a wet wash
+# feather into it, and as the wash dries the pigment is pulled to the rim
+# and dries there as a crisp edge line - the signature look of real
+# watercolour. Clear water dropped into a half-dry wash pushes the pigment
+# back out into "cauliflower" blooms. When the painting is dry it is
+# admired for a moment, then a fresh sheet slides in.
+#
+# Every painting is different. Each one picks at random:
+#   PICTURE  one of 15, dealt from a shuffled deck so each is seen once
+#            (in a random order, fresh every start) before any repeats:
+#            blooms, flowers, landscape, seascape with sun, mountains, a
+#            big tree, rainbow, splatter, night sky, koi pond, city
+#            skyline, hot air balloons, mandala, tulips, butterflies
+#   PAINTS   a set of three: primaries, earth tones, sunset, or ocean
+#
+# How it works:
+#   - The sheet is a 64 x 64 grid, one cell per pixel. Each cell holds
+#     water, pigment still floating in the water (3 paints), and pigment
+#     already settled into the paper.
+#   - Water spreads between neighbouring cells by how wet each one is,
+#     through a paper "permeability" texture that makes edges ragged.
+#     Floating pigment rides along with the water.
+#   - Water evaporates, fastest at the edge of a wash. Water inside the
+#     wash flows out to replace it and carries pigment with it, so pigment
+#     piles up at the rim: edge darkening and blooms come from this one
+#     rule. Pigment settles into the paper faster as the water thins, and
+#     a grain texture makes some paints settle unevenly (granulation).
+#   - Colour: each paint mixes the way real pigment does (it filters
+#     light), then the mix is brought back up to full brightness so
+#     overlaps stay vivid instead of muddy. All 4096 mixes are built into
+#     a "#RRGGBB" lookup table once per painting.
+#   - Only the wet region is simulated and only changed rows are redrawn.
+#     Wet washes are heavy work; the runtime's run-ahead (on by default)
+#     lets the producer work ahead during the drying and hold, so the
+#     panel keeps a steady frame rate.
+
+fps(30)
+
+# ---------------- Settings ----------------
+v_black_paper = 1         # 1 = glowing paint on black, 0 = on white paper
+v_bright = 85             # panel brightness of the painting
+v_paper_r = 226           # paper colour (white paper only)
+v_paper_g = 216
+v_paper_b = 196
+v_sim_every = 2           # simulate every N frames (2 halves the work)
+v_flow = 0.11             # how fast water spreads (keep below 0.24)
+v_evap = 0.0045           # evaporation per step
+v_edge_evap = 0.0075      # extra evaporation per dry neighbour (edge darkening)
+v_settle = 0.012          # how fast pigment settles into the paper
+v_dry_at = 0.03           # water below this is dry
+v_hold_frames = 120       # frames to admire the finished painting
+v_sheet_frames = 40       # frames for the new sheet to slide in
+v_max_dry = 420           # longest wait for drying before moving on
+
+# ---------------- Sheet ----------------
+v_n = 64
+v_nn = v_n * v_n
+create_array(v_w, v_nn, numeric)      # water
+create_array(v_s1, v_nn, numeric)     # floating pigment, paints 1..3
+create_array(v_s2, v_nn, numeric)
+create_array(v_s3, v_nn, numeric)
+create_array(v_d1, v_nn, numeric)     # settled pigment
+create_array(v_d2, v_nn, numeric)
+create_array(v_d3, v_nn, numeric)
+create_array(v_qw, v_nn, numeric)     # snapshot of water for one step
+create_array(v_c1, v_nn, numeric)     # snapshot of pigment concentration
+create_array(v_c2, v_nn, numeric)
+create_array(v_c3, v_nn, numeric)
+create_array(v_perm, v_nn, numeric)   # paper permeability (0.45..1)
+create_array(v_grain, v_nn, numeric)  # paper grain for granulation
+create_array(v_off, 4, numeric)
+v_off[0] = -1
+v_off[1] = 1
+v_off[2] = 0 - v_n
+v_off[3] = v_n
+
+def clear_sheet {
+    for v_i in (0, v_nn - 1, 1)
+        v_w[v_i] = 0
+        v_s1[v_i] = 0
+        v_s2[v_i] = 0
+        v_s3[v_i] = 0
+        v_d1[v_i] = 0
+        v_d2[v_i] = 0
+        v_d3[v_i] = 0
+        v_qw[v_i] = 0
+        v_c1[v_i] = 0
+        v_c2[v_i] = 0
+        v_c3[v_i] = 0
+    endfor v_i
+}
+call clear_sheet
+
+# paper texture: smooth blotches (an 9 x 9 lattice of random values blended
+# between) plus fine fibre noise. Remade for every new sheet.
+create_array(v_lat, 81, numeric)
+def make_paper {
+    for v_i in (0, 80, 1)
+        v_lat[v_i] = random(0, 100, 0) / 100
+    endfor v_i
+    for v_y in (0, v_n - 1, 1)
+        v_gy = v_y / 8
+        v_ly = min(floor(v_gy), 7)
+        v_ty = v_gy - v_ly
+        v_ty = v_ty * v_ty * (3 - 2 * v_ty)
+        for v_x in (0, v_n - 1, 1)
+            v_gx = v_x / 8
+            v_lx = min(floor(v_gx), 7)
+            v_tx = v_gx - v_lx
+            v_tx = v_tx * v_tx * (3 - 2 * v_tx)
+            v_j = v_ly * 9 + v_lx
+            v_a = v_lat[v_j] + (v_lat[v_j + 1] - v_lat[v_j]) * v_tx
+            v_b = v_lat[v_j + 9] + (v_lat[v_j + 10] - v_lat[v_j + 9]) * v_tx
+            v_sm = v_a + (v_b - v_a) * v_ty
+            v_i = v_y * v_n + v_x
+            v_perm[v_i] = 0.45 + 0.4 * v_sm + random(0, 15, 0) / 100
+            v_grain[v_i] = 0.55 + random(0, 90, 0) / 100
+        endfor v_x
+    endfor v_y
+}
+
+# ---------------- Paint sets ----------------
+# each paint is the light it lets through (red, green, blue, 0..1)
+# set 0 primaries: ultramarine, alizarin crimson, gamboge
+# set 1 earth:     cerulean, burnt sienna, sap green
+# set 2 sunset:    violet, quinacridone rose, orange
+# set 3 ocean:     phthalo blue, turquoise, lemon
+create_array(v_set, 36, numeric)
+v_set[0] = 0.15
+v_set[1] = 0.3
+v_set[2] = 0.95
+v_set[3] = 0.95
+v_set[4] = 0.12
+v_set[5] = 0.3
+v_set[6] = 0.98
+v_set[7] = 0.82
+v_set[8] = 0.1
+v_set[9] = 0.2
+v_set[10] = 0.7
+v_set[11] = 0.98
+v_set[12] = 0.95
+v_set[13] = 0.45
+v_set[14] = 0.15
+v_set[15] = 0.35
+v_set[16] = 0.85
+v_set[17] = 0.15
+v_set[18] = 0.5
+v_set[19] = 0.2
+v_set[20] = 0.95
+v_set[21] = 0.98
+v_set[22] = 0.2
+v_set[23] = 0.6
+v_set[24] = 1.0
+v_set[25] = 0.6
+v_set[26] = 0.1
+v_set[27] = 0.1
+v_set[28] = 0.45
+v_set[29] = 0.98
+v_set[30] = 0.15
+v_set[31] = 0.95
+v_set[32] = 0.85
+v_set[33] = 0.95
+v_set[34] = 0.95
+v_set[35] = 0.3
+create_array(v_tr, 3, numeric)     # transmission of the current paints
+create_array(v_tg, 3, numeric)
+create_array(v_tb, 3, numeric)
+create_array(v_ar, 3, numeric)     # absorbance = -log(transmission)
+create_array(v_ag, 3, numeric)
+create_array(v_ab, 3, numeric)
+create_array(v_tm, 3, numeric)     # brightest channel of each paint
+create_array(v_pcol, 4, string)    # brush colour per paint (3 = clear water)
+v_pcol[3] = rgb(150, 190, 230)
+
+# ---------------- Colour lookup table ----------------
+# 16 levels per paint, spaced so faint washes still show: level L means an
+# amount of (L / 15) squared. Index = paint1 * 256 + paint2 * 16 + paint3.
+create_array(v_col, 4096, string)
+def build_colours {
+    for v_k in (0, 2, 1)
+        v_tr[v_k] = v_set[v_pset * 9 + v_k * 3]
+        v_tg[v_k] = v_set[v_pset * 9 + v_k * 3 + 1]
+        v_tb[v_k] = v_set[v_pset * 9 + v_k * 3 + 2]
+        v_ar[v_k] = 0 - log(v_tr[v_k])
+        v_ag[v_k] = 0 - log(v_tg[v_k])
+        v_ab[v_k] = 0 - log(v_tb[v_k])
+        v_tm[v_k] = max(v_tr[v_k], v_tg[v_k], v_tb[v_k])
+        v_pcol[v_k] = rgb(v_tr[v_k] * 255, v_tg[v_k] * 255, v_tb[v_k] * 255)
+    endfor v_k
+    for v_a in (0, 15, 1)
+        v_n1 = v_a * v_a / 225
+        for v_b in (0, 15, 1)
+            v_n2 = v_b * v_b / 225
+            for v_c in (0, 15, 1)
+                v_n3 = v_c * v_c / 225
+                v_ix = v_a * 256 + v_b * 16 + v_c
+                if v_black_paper == 1 then
+                    # glowing paint: the hue of the mix, kept bright, fading
+                    # into the black where the paint is thin
+                    v_mx = max(v_n1, v_n2, v_n3, 0.0001)
+                    v_u1 = v_n1 / v_mx
+                    v_u2 = v_n2 / v_mx
+                    v_u3 = v_n3 / v_mx
+                    v_r = exp(0 - v_u1 * v_ar[0] - v_u2 * v_ar[1] - v_u3 * v_ar[2])
+                    v_g = exp(0 - v_u1 * v_ag[0] - v_u2 * v_ag[1] - v_u3 * v_ag[2])
+                    v_bl = exp(0 - v_u1 * v_ab[0] - v_u2 * v_ab[1] - v_u3 * v_ab[2])
+                    v_hi = max(v_r, v_g, v_bl, 0.0001)
+                    v_lift = (v_u1 * v_tm[0] + v_u2 * v_tm[1] + v_u3 * v_tm[2]) / max(v_u1 + v_u2 + v_u3, 0.0001) / v_hi
+                    v_cov = pow(min(v_mx + (v_n1 + v_n2 + v_n3 - v_mx) * 0.3, 1), 0.7)
+                    v_col[v_ix] = rgb(255 * v_r * v_lift * v_cov, 255 * v_g * v_lift * v_cov, 255 * v_bl * v_lift * v_cov)
+                else
+                    # transparent paint on paper: each paint filters the light
+                    v_r = v_paper_r * exp(0 - 1.5 * (v_n1 * v_ar[0] + v_n2 * v_ar[1] + v_n3 * v_ar[2]))
+                    v_g = v_paper_g * exp(0 - 1.5 * (v_n1 * v_ag[0] + v_n2 * v_ag[1] + v_n3 * v_ag[2]))
+                    v_bl = v_paper_b * exp(0 - 1.5 * (v_n1 * v_ab[0] + v_n2 * v_ab[1] + v_n3 * v_ab[2]))
+                    v_col[v_ix] = rgb(v_r, v_g, v_bl)
+                endif
+            endfor v_c
+        endfor v_b
+    endfor v_a
+}
+
+# ---------------- Wet region ----------------
+# only cells inside this box (plus a margin) can change
+v_bx0 = v_n
+v_bx1 = -1
+v_by0 = v_n
+v_by1 = -1
+v_ry0 = v_n               # rows to redraw this frame
+v_ry1 = -1
+
+# ---------------- Simulation step ----------------
+def sim_step {
+    if v_bx1 >= v_bx0 then
+    # region that may change: the wet box grown by 1, kept off the border
+    v_x0 = max(v_bx0 - 1, 1)
+    v_x1 = min(v_bx1 + 1, v_n - 2)
+    v_y0 = max(v_by0 - 1, 1)
+    v_y1 = min(v_by1 + 1, v_n - 2)
+    # snapshot water and pigment concentration (region grown by 1 more)
+    for v_y in (v_y0 - 1, v_y1 + 1, 1)
+        for v_x in (v_x0 - 1, v_x1 + 1, 1)
+            v_i = v_y * v_n + v_x
+            v_wi = v_w[v_i]
+            v_qw[v_i] = v_wi
+            v_iw = 1 / max(v_wi, 0.05)
+            v_c1[v_i] = v_s1[v_i] * v_iw
+            v_c2[v_i] = v_s2[v_i] * v_iw
+            v_c3[v_i] = v_s3[v_i] * v_iw
+        endfor v_x
+    endfor v_y
+    v_bx0 = v_n
+    v_bx1 = -1
+    v_by0 = v_n
+    v_by1 = -1
+    for v_y in (v_y0, v_y1, 1)
+        v_row = v_y * v_n
+        for v_x in (v_x0, v_x1, 1)
+            v_i = v_row + v_x
+            v_wi = v_qw[v_i]
+            if v_wi > 0 or v_qw[v_i - 1] > 0 or v_qw[v_i + 1] > 0 or v_qw[v_i - v_n] > 0 or v_qw[v_i + v_n] > 0 then
+                v_pi = v_perm[v_i]
+                v_nw = v_wi
+                v_a1 = v_s1[v_i]
+                v_a2 = v_s2[v_i]
+                v_a3 = v_s3[v_i]
+                v_dryn = 0
+                for v_d in (0, 3, 1)
+                    v_j = v_i + v_off[v_d]
+                    v_wj = v_qw[v_j]
+                    if v_wj < v_dry_at then
+                        v_dryn = v_dryn + 1
+                    endif
+                    # water moving from cell j into this cell (negative = out)
+                    v_f = v_flow * min(v_pi, v_perm[v_j]) * (v_wj - v_wi)
+                    if v_f > 0 then
+                        v_a1 = v_a1 + v_f * v_c1[v_j]
+                        v_a2 = v_a2 + v_f * v_c2[v_j]
+                        v_a3 = v_a3 + v_f * v_c3[v_j]
+                    elseif v_f < 0 then
+                        v_a1 = v_a1 + v_f * v_c1[v_i]
+                        v_a2 = v_a2 + v_f * v_c2[v_i]
+                        v_a3 = v_a3 + v_f * v_c3[v_i]
+                    endif
+                    v_nw = v_nw + v_f
+                endfor v_d
+                if v_nw > 0 then
+                    v_nw = v_nw - v_evap - v_edge_evap * v_dryn
+                endif
+                v_a1 = max(v_a1, 0)
+                v_a2 = max(v_a2, 0)
+                v_a3 = max(v_a3, 0)
+                if v_nw < v_dry_at then
+                    # dry: everything still floating settles here
+                    v_nw = 0
+                    v_d1[v_i] = min(v_d1[v_i] + v_a1, 1)
+                    v_d2[v_i] = min(v_d2[v_i] + v_a2, 1)
+                    v_d3[v_i] = min(v_d3[v_i] + v_a3, 1)
+                    v_s1[v_i] = 0
+                    v_s2[v_i] = 0
+                    v_s3[v_i] = 0
+                else
+                    # settling speeds up as the water thins; paint 1 granulates
+                    v_rt = v_settle / (v_nw * 3 + 0.25)
+                    v_r1 = min(v_rt * v_grain[v_i] * 1.6, 1)
+                    v_d1[v_i] = min(v_d1[v_i] + v_a1 * v_r1, 1)
+                    v_d2[v_i] = min(v_d2[v_i] + v_a2 * v_rt, 1)
+                    v_d3[v_i] = min(v_d3[v_i] + v_a3 * v_rt, 1)
+                    v_s1[v_i] = v_a1 * (1 - v_r1)
+                    v_s2[v_i] = v_a2 * (1 - v_rt)
+                    v_s3[v_i] = v_a3 * (1 - v_rt)
+                    v_bx0 = min(v_bx0, v_x)
+                    v_bx1 = max(v_bx1, v_x)
+                    v_by0 = min(v_by0, v_y)
+                    v_by1 = max(v_by1, v_y)
+                endif
+                v_w[v_i] = v_nw
+            endif
+        endfor v_x
+    endfor v_y
+    v_ry0 = min(v_ry0, v_y0)
+    v_ry1 = max(v_ry1, v_y1)
+    endif
+}
+
+# ---------------- Brush ----------------
+# a dab of water and paint around (v_ex, v_ey), radius v_er; the edge is
+# ragged where the paper takes up water unevenly
+def dab {
+    v_x0 = max(floor(v_ex - v_er - 1), 1)
+    v_x1 = min(ceil(v_ex + v_er + 1), v_n - 2)
+    v_y0 = max(floor(v_ey - v_er - 1), 1)
+    v_y1 = min(ceil(v_ey + v_er + 1), v_n - 2)
+    if v_x1 >= v_x0 and v_y1 >= v_y0 then
+    v_rr = v_er * v_er
+    for v_y in (v_y0, v_y1, 1)
+        for v_x in (v_x0, v_x1, 1)
+            v_i = v_y * v_n + v_x
+            v_q = (pow(v_x - v_ex, 2) + pow(v_y - v_ey, 2)) / (v_rr * (0.7 + 0.45 * v_perm[v_i]))
+            if v_q < 1 then
+                v_fo = 1 - v_q * v_q
+                v_w[v_i] = max(v_w[v_i], v_ew * v_fo)
+                v_p = v_ep * v_fo
+                # a dab tops the paint up to its own strength rather than
+                # piling on, so overlapping dabs of a wash stay even
+                if v_ek == 0 then
+                    v_s1[v_i] = max(v_s1[v_i], v_p)
+                elseif v_ek == 1 then
+                    v_s2[v_i] = max(v_s2[v_i], v_p)
+                elseif v_ek == 2 then
+                    v_s3[v_i] = max(v_s3[v_i], v_p)
+                endif
+            endif
+        endfor v_x
+    endfor v_y
+    v_bx0 = min(v_bx0, v_x0)
+    v_bx1 = max(v_bx1, v_x1)
+    v_by0 = min(v_by0, v_y0)
+    v_by1 = max(v_by1, v_y1)
+    v_ry0 = min(v_ry0, v_y0)
+    v_ry1 = max(v_ry1, v_y1)
+    endif
+}
+
+# ---------------- Painting plans ----------------
+# a painting is a list of brush events: frame, x, y, radius, paint
+# (0..2, 3 = clear water), paint amount, water amount
+v_maxev = 900
+create_array(v_et, v_maxev, numeric)
+create_array(v_ex_, v_maxev, numeric)
+create_array(v_ey_, v_maxev, numeric)
+create_array(v_er_, v_maxev, numeric)
+create_array(v_ek_, v_maxev, numeric)
+create_array(v_ep_, v_maxev, numeric)
+create_array(v_ew_, v_maxev, numeric)
+v_nev = 0
+v_last_t = 0
+
+def add_event {
+    if v_nev < v_maxev then
+        v_et[v_nev] = v_at
+        v_ex_[v_nev] = v_ax
+        v_ey_[v_nev] = v_ay
+        v_er_[v_nev] = v_ar_
+        v_ek_[v_nev] = v_ak
+        v_ep_[v_nev] = v_ap
+        v_ew_[v_nev] = v_aw
+        v_nev = v_nev + 1
+        v_last_t = max(v_last_t, v_at)
+    endif
+}
+
+# picture 0: big washes, colours charged into them, then clear water drops
+def plan_blooms {
+    v_nb = random(3, 5, 0)
+    v_t = 5
+    for v_m in (1, v_nb, 1)
+        v_bx = random(14, 50, 0)
+        v_by = random(14, 50, 0)
+        v_br = random(8, 13, 0)
+        v_k0 = random(0, 2, 0)
+        # the wash, laid as a few overlapping dabs
+        for v_q in (0, 3, 1)
+            v_at = v_t + v_q * 3
+            v_ax = v_bx + random(-30, 30, 0) / 10
+            v_ay = v_by + random(-30, 30, 0) / 10
+            v_ar_ = v_br * random(70, 95, 0) / 100
+            v_ak = v_k0
+            v_ap = random(30, 50, 0) / 100
+            v_aw = 1
+            call add_event
+        endfor v_q
+        # another colour dropped into it while wet
+        for v_q in (1, random(1, 3, 0), 1)
+            v_at = v_t + 25 + v_q * 8
+            v_ax = v_bx + random(-60, 60, 0) / 10
+            v_ay = v_by + random(-60, 60, 0) / 10
+            v_ar_ = random(25, 45, 0) / 10
+            v_ak = (v_k0 + random(1, 2, 0)) % 3
+            v_ap = random(50, 80, 0) / 100
+            v_aw = 1
+            call add_event
+        endfor v_q
+        # clear water into the half-dry wash: a bloom
+        for v_q in (1, random(1, 2, 0), 1)
+            v_at = v_t + random(110, 170, 0)
+            v_ax = v_bx + random(-70, 70, 0) / 10
+            v_ay = v_by + random(-70, 70, 0) / 10
+            v_ar_ = random(25, 50, 0) / 10
+            v_ak = 3
+            v_ap = 0
+            v_aw = 1
+            call add_event
+        endfor v_q
+        v_t = v_t + random(20, 40, 0)
+    endfor v_m
+}
+
+# picture 1: flowers - petals, a centre charged in, a stem and a leaf
+def plan_flowers {
+    v_nf = random(2, 4, 0)
+    v_t = 5
+    v_kp = random(0, 2, 0)
+    v_kc = (v_kp + 1 + random(0, 1, 0)) % 3
+    v_ks = 3 - v_kp - v_kc
+    for v_m in (1, v_nf, 1)
+        v_fx = 8 + (v_m - 0.5) * 48 / v_nf + random(-30, 30, 0) / 10
+        v_fy = random(14, 30, 0)
+        v_np = random(5, 6, 0)
+        v_pd = random(50, 65, 0) / 10
+        v_pa = random(0, 628, 0) / 100
+        # stem first, so the petals sit on top of it
+        v_sl = 60 - v_fy
+        v_sway = random(-40, 40, 0) / 10
+        for v_q in (0, floor(v_sl / 2.5), 1)
+            v_f = v_q * 2.5 / v_sl
+            v_at = v_t + v_q
+            v_ax = v_fx + v_sway * v_f * v_f
+            v_ay = v_fy + 4 + v_q * 2.5
+            v_ar_ = 1.6
+            v_ak = v_ks
+            v_ap = 0.55
+            v_aw = 0.8
+            call add_event
+        endfor v_q
+        # a leaf partway down
+        v_side = random(0, 1, 0) * 2 - 1
+        for v_q in (0, 2, 1)
+            v_at = v_t + 12 + v_q * 2
+            v_ax = v_fx + v_sway * 0.4 + v_side * (1.5 + v_q * 1.8)
+            v_ay = v_fy + v_sl * 0.6 - v_q * 1.3
+            v_ar_ = 2.4 - v_q * 0.4
+            v_ak = v_ks
+            v_ap = 0.5
+            v_aw = 1
+            call add_event
+        endfor v_q
+        # petals
+        for v_q in (0, v_np - 1, 1)
+            v_an = v_pa + v_q * 6.283 / v_np
+            v_at = v_t + 22 + v_q * 4
+            v_ax = v_fx + cos(v_an) * v_pd
+            v_ay = v_fy + sin(v_an) * v_pd
+            v_ar_ = random(30, 40, 0) / 10
+            v_ak = v_kp
+            v_ap = random(35, 55, 0) / 100
+            v_aw = 1
+            call add_event
+        endfor v_q
+        # the centre, charged into the wet petals
+        v_at = v_t + 22 + v_np * 4 + 8
+        v_ax = v_fx
+        v_ay = v_fy
+        v_ar_ = random(22, 32, 0) / 10
+        v_ak = v_kc
+        v_ap = 0.85
+        v_aw = 1
+        call add_event
+        v_t = v_t + 22 + v_np * 4 + random(20, 35, 0)
+    endfor v_m
+}
+
+# picture 2: landscape - a graded sky wash, a glow charged in at the
+# horizon, then hills (each range drying before the next) and trees
+def plan_landscape {
+    v_hz = random(30, 40, 0)
+    v_ksky = 0
+    v_kglow = 1
+    v_khill = 2
+    if random(0, 1, 0) == 1 then
+        v_kglow = 2
+        v_khill = 1
+    endif
+    v_t = 5
+    # sky: rows of wet dabs, paint thinning toward the horizon
+    v_row = 0
+    for v_yy in (3, v_hz, 5)
+        for v_xx in (3, 61, 5)
+            v_at = v_t + v_row * 3 + floor(v_xx / 12)
+            v_ax = v_xx + random(-10, 10, 0) / 10
+            v_ay = v_yy + random(-10, 10, 0) / 10
+            v_ar_ = 6
+            v_ak = v_ksky
+            v_ap = 0.55 * (1 - (v_yy - 4) / (v_hz - 2)) + 0.03
+            v_aw = 1
+            call add_event
+        endfor v_xx
+        v_row = v_row + 1
+    endfor v_yy
+    # glow along the horizon, dropped into the wet sky
+    for v_xx in (4, 60, 6)
+        v_at = v_t + v_row * 3 + 4 + floor(v_xx / 8)
+        v_ax = v_xx + random(-15, 15, 0) / 10
+        v_ay = v_hz - random(4, 8, 0)
+        v_ar_ = random(55, 70, 0) / 10
+        v_ak = v_kglow
+        v_ap = random(22, 32, 0) / 100
+        v_aw = 1
+        call add_event
+    endfor v_xx
+    v_t = v_t + v_row * 3 + 130
+    # two ranges of hills, the far one paler
+    for v_hr in (0, 1, 1)
+        v_base = v_hz + 2 + v_hr * 9
+        v_ph = random(0, 628, 0) / 100
+        v_amp = random(30, 60, 0) / 10
+        for v_xx in (2, 62, 4)
+            v_top = v_base - v_amp * (0.5 + 0.5 * sin(v_xx * 0.11 + v_ph)) - v_hr * 2
+            # the far range is a band; the near range runs to the bottom
+            v_bot = 61
+            if v_hr == 0 then
+                v_bot = min(v_top + 12, 61)
+            endif
+            for v_yy in (v_top + 2, v_bot, 4)
+                v_at = v_t + floor(v_xx / 8) + floor((v_yy - v_top) / 8)
+                v_ax = v_xx + random(-10, 10, 0) / 10
+                v_ay = v_yy
+                v_ar_ = 4.5
+                v_ak = v_khill
+                # strongest along the ridge, paler toward the foreground
+                v_ap = (0.22 + v_hr * 0.3) * (1 - 0.55 * (v_yy - v_top) / max(v_bot - v_top, 1))
+                v_aw = 0.9
+                call add_event
+            endfor v_yy
+        endfor v_xx
+        v_t = v_t + 90
+    endfor v_hr
+    # a few trees on the near hills: a trunk stroke and a blob
+    for v_m in (1, random(2, 4, 0), 1)
+        v_tx = random(6, 58, 0)
+        v_ty = v_hz + random(10, 16, 0)
+        for v_q in (0, 3, 1)
+            v_at = v_t + v_m * 10 + v_q
+            v_ax = v_tx
+            v_ay = v_ty - v_q * 2
+            v_ar_ = 1.2
+            v_ak = v_khill
+            v_ap = 0.9
+            v_aw = 0.7
+            call add_event
+        endfor v_q
+        v_at = v_t + v_m * 10 + 5
+        v_ax = v_tx
+        v_ay = v_ty - 9
+        v_ar_ = random(30, 40, 0) / 10
+        v_ak = v_khill
+        v_ap = 0.8
+        v_aw = 1
+        call add_event
+    endfor v_m
+}
+
+# ---------------- Brush helpers ----------------
+# These take their settings from globals (v_st = start frame, v_sk paint,
+# v_sp paint amount, v_sw water, v_br dab radius, v_bs dab spacing) and add
+# brush events. They use their own loop variables (v_h...) so pictures can
+# call them from inside their own loops.
+
+# a stroke of dabs from (v_sx0, v_sy0) to (v_sx1, v_sy1), v_sdt frames apart
+def stroke {
+    v_hlen = sqrt(pow(v_sx1 - v_sx0, 2) + pow(v_sy1 - v_sy0, 2))
+    v_hcnt = max(ceil(v_hlen / max(v_br * 0.8, 0.6)), 1)
+    for v_hq in (0, v_hcnt, 1)
+        v_hf = v_hq / v_hcnt
+        v_at = v_st + floor(v_hq * v_sdt)
+        v_ax = v_sx0 + (v_sx1 - v_sx0) * v_hf
+        v_ay = v_sy0 + (v_sy1 - v_sy0) * v_hf
+        v_ar_ = v_br * (1 - v_taper * v_hf)
+        v_ak = v_sk
+        v_ap = v_sp
+        v_aw = v_sw
+        call add_event
+    endfor v_hq
+}
+
+# a box of dabs, laid row by row (v_bdt frames per row); the paint amount
+# goes from v_sp at the top to v_sp * v_bg at the bottom (a graded wash)
+def fill_box {
+    v_hrow = 0
+    for v_hy in (v_fy0, v_fy1, v_bs)
+        v_hgf = (v_hy - v_fy0) / max(v_fy1 - v_fy0, 1)
+        for v_hx in (v_hx0, v_hx1, v_bs)
+            v_at = v_st + v_hrow * v_bdt + floor((v_hx - v_hx0) / 16)
+            v_ax = v_hx + random(-8, 8, 0) / 10
+            v_ay = v_hy + random(-8, 8, 0) / 10
+            v_ar_ = v_br
+            v_ak = v_sk
+            v_ap = v_sp * (1 + (v_bg - 1) * v_hgf)
+            v_aw = v_sw
+            call add_event
+        endfor v_hx
+        v_hrow = v_hrow + 1
+    endfor v_hy
+    v_st_end = v_st + v_hrow * v_bdt + 4
+}
+
+# a disc of dabs centred (v_dcx, v_dcy), radius v_dcr. With v_dstripe > 0
+# the disc is painted in vertical stripes of v_sk and v_sk2.
+def fill_disk {
+    for v_hy in (floor(v_dcy - v_dcr), ceil(v_dcy + v_dcr), v_bs)
+        for v_hx in (floor(v_dcx - v_dcr), ceil(v_dcx + v_dcr), v_bs)
+            if pow(v_hx - v_dcx, 2) + pow(v_hy - v_dcy, 2) <= v_dcr * v_dcr then
+                v_at = v_st + floor((v_hy - v_dcy + v_dcr) / 3)
+                v_ax = v_hx + random(-5, 5, 0) / 10
+                v_ay = v_hy + random(-5, 5, 0) / 10
+                v_ar_ = v_br
+                v_ak = v_sk
+                if v_dstripe > 0 then
+                    if floor((v_hx - v_dcx + v_dcr) / v_dstripe) % 2 == 1 then
+                        v_ak = v_sk2
+                    endif
+                endif
+                v_ap = v_sp
+                v_aw = v_sw
+                call add_event
+            endif
+        endfor v_hx
+    endfor v_hy
+}
+
+# v_rn dabs evenly round a circle of radius v_rrad about (v_dcx, v_dcy),
+# alternating paints v_sk and v_sk2
+def ring_dabs {
+    for v_hq in (0, v_rn - 1, 1)
+        v_han = v_ra0 + v_hq * 6.283 / v_rn
+        v_at = v_st + floor(v_hq * v_sdt)
+        v_ax = v_dcx + cos(v_han) * v_rrad
+        v_ay = v_dcy + sin(v_han) * v_rrad
+        v_ar_ = v_br
+        v_ak = v_sk
+        if v_hq % 2 == 1 then
+            v_ak = v_sk2
+        endif
+        v_ap = v_sp
+        v_aw = v_sw
+        call add_event
+    endfor v_hq
+}
+
+# a graded sky wash from the top down to row v_hz, paint v_sk
+def sky_wash {
+    v_hx0 = 3
+    v_hx1 = 61
+    v_fy0 = 3
+    v_fy1 = v_hz
+    v_bs = 5
+    v_br = 6
+    v_bdt = 3
+    v_sp = 0.55
+    v_bg = 0.15
+    v_sw = 1
+    call fill_box
+}
+
+# reset helper settings to plain defaults
+def brush_defaults {
+    v_sw = 1
+    v_sdt = 1
+    v_taper = 0
+    v_dstripe = 0
+    v_bdt = 3
+    v_bg = 1
+}
+
+# ---------------- More pictures ----------------
+# 3: seascape - sky, a soft sun dropped into it, the sea, waves and the
+#    sun's reflection
+def plan_seascape {
+    call brush_defaults
+    v_hz = random(26, 34, 0)
+    v_st = 5
+    v_sk = 0
+    call sky_wash
+    # the sun, dropped into the wet sky so its edge feathers
+    v_dcx = random(16, 48, 0)
+    v_dcy = random(9, v_hz - 9, 0)
+    v_dcr = random(4, 6, 0)
+    v_st = v_st_end + 6
+    v_sk = 2
+    v_sp = 0.8
+    v_bs = 2
+    v_br = 2.4
+    call fill_disk
+    v_sunx = v_dcx
+    # the sea, once the sky has dried
+    v_st = v_st_end + 140
+    v_sk = 0
+    v_hx0 = 3
+    v_hx1 = 61
+    v_fy0 = v_hz + 3
+    v_fy1 = 61
+    v_bs = 4
+    v_br = 4.5
+    v_sp = 0.45
+    v_bg = 1.6
+    call fill_box
+    v_sea_t = v_st_end
+    # waves: short dark strokes
+    v_br = 1
+    v_sp = 0.95
+    v_sw = 0.6
+    for v_q in (1, random(8, 13, 0), 1)
+        v_sx0 = random(4, 52, 0)
+        v_sy0 = random(v_hz + 6, 60, 0)
+        v_sx1 = v_sx0 + random(5, 10, 0)
+        v_sy1 = v_sy0
+        v_st = v_sea_t + 60 + v_q * 3
+        call stroke
+    endfor v_q
+    # the sun's reflection, dropped into the wet sea
+    v_sk = 2
+    v_sp = 0.7
+    v_sw = 0.9
+    v_br = 1.2
+    for v_q in (0, 5, 1)
+        v_sy0 = v_hz + 5 + v_q * 4
+        v_sx0 = v_sunx - 5 + v_q * 0.6 + random(-10, 10, 0) / 10
+        v_sx1 = v_sunx + 5 - v_q * 0.6
+        v_sy1 = v_sy0
+        v_st = v_sea_t + 10 + v_q * 2
+        call stroke
+    endfor v_q
+}
+
+# 4: mountains - a sky and three ranges, each drying before the next
+def plan_mountains {
+    call brush_defaults
+    v_hz = 30
+    v_st = 5
+    v_sk = 0
+    call sky_wash
+    v_t = v_st_end + 120
+    for v_m in (0, 2, 1)
+        v_px1 = random(8, 56, 0)
+        v_px2 = random(8, 56, 0)
+        v_pk1 = 14 + v_m * 9 + random(-3, 3, 0)
+        v_slope = random(9, 14, 0) / 10
+        v_sk = 0
+        if v_m == 2 then
+            v_sk = 2
+        endif
+        v_sp = 0.18 + v_m * 0.22
+        v_br = 3.2
+        for v_xx in (2, 62, 3)
+            v_top = min(v_pk1 + abs(v_xx - v_px1) * v_slope, v_pk1 + 4 + abs(v_xx - v_px2) * v_slope)
+            v_bot = 61
+            if v_m < 2 then
+                v_bot = min(v_top + 14, 61)
+            endif
+            for v_yy in (v_top + 1, v_bot, 3)
+                v_at = v_t + floor(v_xx / 6) + floor((v_yy - v_top) / 6)
+                v_ax = v_xx
+                v_ay = v_yy
+                v_ar_ = v_br
+                v_ak = v_sk
+                # stronger on the ridge, paler below (mist in the valleys)
+                v_ap = v_sp * (1.3 - 0.7 * (v_yy - v_top) / max(v_bot - v_top, 1))
+                v_aw = 0.9
+                call add_event
+            endfor v_yy
+        endfor v_xx
+        v_t = v_t + 100
+    endfor v_m
+}
+
+# 5: a single big tree - ground, trunk and branches, a canopy with a second
+#    colour dropped in, and water blooms in the leaves
+def plan_tree {
+    call brush_defaults
+    v_tx = random(24, 40, 0)
+    # ground
+    v_st = 5
+    v_sk = 2
+    v_hx0 = 3
+    v_hx1 = 61
+    v_fy0 = 50
+    v_fy1 = 61
+    v_bs = 4
+    v_br = 4.5
+    v_sp = 0.3
+    v_bg = 1.5
+    call fill_box
+    # trunk and branches
+    v_st = v_st_end + 60
+    v_sk = 1
+    v_sp = 0.85
+    v_sw = 0.8
+    v_br = 2
+    v_taper = 0.45
+    v_sdt = 1
+    v_sx0 = v_tx
+    v_sy0 = 56
+    v_sx1 = v_tx + random(-20, 20, 0) / 10
+    v_sy1 = 30
+    call stroke
+    v_br = 1.2
+    for v_q in (0, 3, 1)
+        v_sx0 = v_tx
+        v_sy0 = 44 - v_q * 4
+        v_sx1 = v_tx + (v_q % 2 * 2 - 1) * random(8, 13, 0)
+        v_sy1 = v_sy0 - random(6, 10, 0)
+        v_st = v_st + 4
+        call stroke
+    endfor v_q
+    v_taper = 0
+    # canopy: overlapping discs of leaves
+    v_ct = v_st + 30
+    v_sk = 2
+    v_sp = 0.55
+    v_sw = 1
+    v_bs = 3
+    v_br = 3
+    for v_q in (0, 4, 1)
+        v_dcx = v_tx + random(-14, 14, 0)
+        v_dcy = random(14, 28, 0)
+        v_dcr = random(7, 11, 0)
+        v_st = v_ct + v_q * 6
+        call fill_disk
+    endfor v_q
+    # a second colour dropped into the wet leaves, then water blooms
+    v_sp = 0.6
+    for v_q in (0, 5, 1)
+        v_at = v_ct + 40 + v_q * 3
+        v_ax = v_tx + random(-16, 16, 0)
+        v_ay = random(10, 30, 0)
+        v_ar_ = random(25, 40, 0) / 10
+        v_ak = 0
+        v_ap = 0.5
+        v_aw = 1
+        call add_event
+    endfor v_q
+    for v_q in (0, 3, 1)
+        v_at = v_ct + 140 + v_q * 8
+        v_ax = v_tx + random(-14, 14, 0)
+        v_ay = random(12, 28, 0)
+        v_ar_ = random(25, 40, 0) / 10
+        v_ak = 3
+        v_ap = 0
+        v_aw = 1
+        call add_event
+    endfor v_q
+}
+
+# 6: rainbow - bands laid wet next to each other so they bleed and mix
+def plan_rainbow {
+    call brush_defaults
+    v_cx = random(28, 36, 0)
+    v_cy = random(54, 62, 0)
+    v_t = 5
+    v_br = 2.3
+    v_sp = 0.6
+    v_sw = 1
+    for v_b in (0, 5, 1)
+        v_rad = 29 - v_b * 3.2
+        v_sk = v_b % 3
+        v_cnt = floor(v_rad * 3.14 / 1.9)
+        for v_q in (0, v_cnt, 1)
+            v_an = 3.1416 + v_q * 3.1416 / v_cnt
+            v_at = v_t + v_q + v_b * 2
+            v_ax = v_cx + cos(v_an) * v_rad
+            v_ay = v_cy + sin(v_an) * v_rad
+            v_ar_ = v_br
+            v_ak = v_sk
+            v_ap = v_sp
+            v_aw = v_sw
+            call add_event
+        endfor v_q
+    endfor v_b
+    # clear water at the feet of the rainbow, like mist
+    for v_q in (0, 3, 1)
+        v_at = v_t + 90 + v_q * 6
+        v_ax = v_cx + (v_q % 2 * 2 - 1) * random(18, 28, 0)
+        v_ay = v_cy - random(2, 8, 0)
+        v_ar_ = 4
+        v_ak = 3
+        v_ap = 0
+        v_aw = 1
+        call add_event
+    endfor v_q
+}
+
+# 7: splatter - two pale washes, then flicked drops and spatter lines
+def plan_splatter {
+    call brush_defaults
+    for v_q in (0, 1, 1)
+        v_dcx = random(16, 48, 0)
+        v_dcy = random(16, 48, 0)
+        v_dcr = random(10, 16, 0)
+        v_st = 5 + v_q * 10
+        v_sk = random(0, 2, 0)
+        v_sp = 0.2
+        v_bs = 4
+        v_br = 4
+        call fill_disk
+    endfor v_q
+    for v_q in (0, random(30, 50, 0), 1)
+        v_at = 60 + floor(v_q * 2.5)
+        v_ax = random(3, 60, 0)
+        v_ay = random(3, 60, 0)
+        v_ar_ = random(6, 25, 0) / 10
+        v_ak = random(0, 2, 0)
+        v_ap = random(60, 100, 0) / 100
+        v_aw = 0.8
+        call add_event
+    endfor v_q
+    v_br = 0.7
+    v_sp = 0.9
+    v_sw = 0.7
+    v_sdt = 0.3
+    for v_q in (0, random(3, 6, 0), 1)
+        v_sx0 = random(4, 60, 0)
+        v_sy0 = random(4, 60, 0)
+        v_an = random(0, 628, 0) / 100
+        v_ln = random(10, 24, 0)
+        v_sx1 = v_sx0 + cos(v_an) * v_ln
+        v_sy1 = v_sy0 + sin(v_an) * v_ln
+        v_sk = random(0, 2, 0)
+        v_st = 80 + v_q * 15
+        call stroke
+    endfor v_q
+}
+
+# 8: night sky - a deep wash, glowing clouds dropped in, blooms, then stars
+def plan_nebula {
+    call brush_defaults
+    v_st = 5
+    v_sk = 0
+    v_hx0 = 3
+    v_hx1 = 61
+    v_fy0 = 3
+    v_fy1 = 61
+    v_bs = 6
+    v_br = 5
+    v_sp = 0.3
+    v_bg = 1
+    v_bdt = 2
+    call fill_box
+    v_t = v_st_end
+    for v_q in (0, random(6, 10, 0), 1)
+        v_at = v_t + 5 + v_q * 4
+        v_ax = random(10, 54, 0)
+        v_ay = random(10, 54, 0)
+        v_ar_ = random(40, 75, 0) / 10
+        v_ak = 1 + random(0, 1, 0)
+        v_ap = random(35, 60, 0) / 100
+        v_aw = 1
+        call add_event
+    endfor v_q
+    for v_q in (0, random(4, 7, 0), 1)
+        v_at = v_t + 100 + v_q * 7
+        v_ax = random(10, 54, 0)
+        v_ay = random(10, 54, 0)
+        v_ar_ = random(30, 55, 0) / 10
+        v_ak = 3
+        v_ap = 0
+        v_aw = 1
+        call add_event
+    endfor v_q
+    # stars, flicked on once the sky is nearly dry
+    for v_q in (0, random(18, 30, 0), 1)
+        v_at = v_t + 260 + v_q * 2
+        v_ax = random(3, 60, 0)
+        v_ay = random(3, 60, 0)
+        v_ar_ = 0.7
+        v_ak = 2
+        v_ap = 1
+        v_aw = 0.4
+        call add_event
+    endfor v_q
+}
+
+# 9: koi pond - a water wash, lily pads, then koi with spots
+def plan_koi {
+    call brush_defaults
+    v_st = 5
+    v_sk = 0
+    v_hx0 = 3
+    v_hx1 = 61
+    v_fy0 = 3
+    v_fy1 = 61
+    v_bs = 5
+    v_br = 5
+    v_sp = 0.3
+    v_bg = 1.4
+    v_bdt = 2
+    call fill_box
+    v_t = v_st_end + 130
+    # lily pads
+    v_sk = 2
+    v_sp = 0.55
+    v_bs = 2.5
+    v_br = 2.2
+    for v_q in (0, random(2, 4, 0), 1)
+        v_dcx = random(8, 56, 0)
+        v_dcy = random(8, 56, 0)
+        v_dcr = random(4, 6, 0)
+        v_st = v_t + v_q * 6
+        call fill_disk
+    endfor v_q
+    # koi: a tapering body along a gentle curve, tail fins, spots
+    for v_m in (0, random(1, 2, 0), 1)
+        v_kx = random(14, 50, 0)
+        v_ky = random(14, 50, 0)
+        v_ka = random(0, 628, 0) / 100
+        v_kb = random(-40, 40, 0) / 100
+        v_t2 = v_t + 40 + v_m * 30
+        for v_q in (0, 7, 1)
+            v_f = v_q / 7
+            v_an = v_ka + v_kb * v_f
+            v_at = v_t2 + v_q
+            v_ax = v_kx + cos(v_an) * (v_f - 0.4) * 16
+            v_ay = v_ky + sin(v_an) * (v_f - 0.4) * 16
+            v_ar_ = 2.6 - v_f * 1.8
+            v_ak = 1
+            v_ap = 0.85
+            v_aw = 0.9
+            call add_event
+            if v_q == 7 then
+                v_tailx = v_ax
+                v_taily = v_ay
+            endif
+        endfor v_q
+        for v_q in (0, 1, 1)
+            v_an = v_ka + v_kb + (v_q * 2 - 1) * 0.6
+            v_at = v_t2 + 10
+            v_ax = v_tailx + cos(v_an) * 2.5
+            v_ay = v_taily + sin(v_an) * 2.5
+            v_ar_ = 1.6
+            v_ak = 1
+            v_ap = 0.7
+            v_aw = 0.9
+            call add_event
+        endfor v_q
+        for v_q in (0, 2, 1)
+            v_f = random(5, 55, 0) / 100
+            v_at = v_t2 + 14 + v_q * 2
+            v_ax = v_kx + cos(v_ka) * (v_f - 0.4) * 16 + random(-8, 8, 0) / 10
+            v_ay = v_ky + sin(v_ka) * (v_f - 0.4) * 16 + random(-8, 8, 0) / 10
+            v_ar_ = 1.1
+            v_ak = 2
+            v_ap = 0.9
+            v_aw = 0.9
+            call add_event
+        endfor v_q
+    endfor v_m
+}
+
+# 10: city skyline - a dusk sky, buildings once it dries, then lit windows
+def plan_skyline {
+    call brush_defaults
+    v_st = 5
+    v_sk = 1
+    v_hz = 50
+    call sky_wash
+    v_t = v_st_end + 130
+    v_xx = random(0, 3, 0)
+    v_m = 0
+    while v_xx < 62 then
+        v_bw = random(5, 11, 0)
+        v_bt = random(18, 44, 0)
+        v_sk = 0
+        v_hx0 = v_xx + 1
+        v_hx1 = min(v_xx + v_bw - 1, 62)
+        v_fy0 = v_bt
+        v_fy1 = 61
+        v_bs = 3
+        v_br = 2.2
+        v_sp = 0.45 + random(0, 30, 0) / 100
+        v_bg = 1.2
+        v_bdt = 1
+        v_st = v_t + v_m * 5
+        call fill_box
+        # windows
+        if random(0, 99, 0) < 70 then
+            for v_wy in (v_bt + 3, 58, 4)
+                for v_wx in (v_xx + 2, v_xx + v_bw - 2, 3)
+                    if random(0, 99, 0) < 45 then
+                        v_at = v_t + 170 + v_m * 3 + floor((v_wy - v_bt) / 4)
+                        v_ax = v_wx
+                        v_ay = v_wy
+                        v_ar_ = 0.6
+                        v_ak = 2
+                        v_ap = 1
+                        v_aw = 0.4
+                        call add_event
+                    endif
+                endfor v_wx
+            endfor v_wy
+        endif
+        v_xx = v_xx + v_bw + random(0, 2, 0)
+        v_m = v_m + 1
+    endwhile
+}
+
+# 11: hot air balloons - a pale sky, striped balloons, baskets and ropes
+def plan_balloons {
+    call brush_defaults
+    v_st = 5
+    v_sk = 0
+    v_hz = 62
+    call sky_wash
+    v_t = v_st_end + 120
+    v_nb = random(2, 3, 0)
+    for v_m in (0, v_nb - 1, 1)
+        v_dcx = 10 + (v_m + 0.5) * 44 / v_nb + random(-4, 4, 0)
+        v_dcy = random(14, 34, 0)
+        v_dcr = random(6, 9, 0)
+        # two paints that both stand out from the sky (paint 0)
+        v_sk = 1 + random(0, 1, 0)
+        v_sk2 = 3 - v_sk
+        v_dstripe = random(3, 4, 0)
+        v_sp = 0.7
+        v_bs = 2
+        v_br = 1.8
+        v_st = v_t + v_m * 35
+        call fill_disk
+        v_dstripe = 0
+        # ropes and basket
+        v_sk = 0
+        v_sp = 0.8
+        v_br = 0.5
+        v_sw = 0.6
+        v_sdt = 0.5
+        for v_q in (0, 1, 1)
+            v_sx0 = v_dcx + (v_q * 2 - 1) * v_dcr * 0.6
+            v_sy0 = v_dcy + v_dcr * 0.8
+            v_sx1 = v_dcx + (v_q * 2 - 1) * 1.5
+            v_sy1 = v_dcy + v_dcr + 5
+            v_st = v_t + v_m * 35 + 60
+            call stroke
+        endfor v_q
+        v_at = v_t + v_m * 35 + 64
+        v_ax = v_dcx
+        v_ay = v_dcy + v_dcr + 6.5
+        v_ar_ = 1.6
+        v_ak = 1
+        v_ap = 0.9
+        v_aw = 0.7
+        call add_event
+        v_sw = 1
+        v_sdt = 1
+    endfor v_m
+}
+
+# 12: mandala - a centre bloom and rings of alternating dabs, with water
+#     dropped on the middle ring for blooms
+def plan_mandala {
+    call brush_defaults
+    v_dcx = 32
+    v_dcy = 32
+    v_dcr = 4
+    v_st = 5
+    v_sk = random(0, 2, 0)
+    v_sp = 0.8
+    v_bs = 2
+    v_br = 2.2
+    call fill_disk
+    v_k0 = v_sk
+    for v_b in (1, 3, 1)
+        v_rrad = v_b * 8.5
+        v_rn = 4 + v_b * 4
+        v_ra0 = random(0, 628, 0) / 100
+        v_sk = (v_k0 + v_b) % 3
+        v_sk2 = (v_k0 + v_b + 1) % 3
+        v_br = 4.2 - v_b * 0.7
+        v_sp = 0.6
+        v_sdt = 2
+        v_st = 15 + v_b * 22
+        call ring_dabs
+    endfor v_b
+    v_rrad = 17
+    v_rn = 6
+    v_ra0 = random(0, 628, 0) / 100
+    v_sk = 3
+    v_sk2 = 3
+    v_sp = 0
+    v_br = 2.2
+    v_st = 190
+    v_sdt = 5
+    call ring_dabs
+}
+
+# 13: tulips - a row of stems, leaves and cupped flowers on a green bank
+def plan_tulips {
+    call brush_defaults
+    v_st = 5
+    v_sk = 2
+    v_hx0 = 3
+    v_hx1 = 61
+    v_fy0 = 52
+    v_fy1 = 61
+    v_bs = 4
+    v_br = 4
+    v_sp = 0.3
+    v_bg = 1.4
+    call fill_box
+    v_nt = random(4, 7, 0)
+    for v_m in (0, v_nt - 1, 1)
+        v_tx = 5 + (v_m + 0.5) * 54 / v_nt + random(-15, 15, 0) / 10
+        v_ty = random(24, 40, 0)
+        v_t = 60 + v_m * 14
+        # stem and leaf
+        v_sk = 2
+        v_sp = 0.75
+        v_sw = 0.8
+        v_br = 0.9
+        v_sdt = 0.5
+        v_sx0 = v_tx
+        v_sy0 = 60
+        v_sx1 = v_tx + random(-20, 20, 0) / 10
+        v_sy1 = v_ty + 3
+        v_st = v_t
+        call stroke
+        v_br = 1.6
+        v_taper = 0.6
+        v_sx0 = v_tx
+        v_sy0 = 58
+        v_sx1 = v_tx + (v_m % 2 * 2 - 1) * random(4, 6, 0)
+        v_sy1 = v_sy0 - random(8, 12, 0)
+        v_st = v_t + 4
+        call stroke
+        v_taper = 0
+        # the cup: a narrow base, two side petals and pointed tips, laid
+        # with little water so the shape stays crisp
+        v_kf = random(0, 1, 0)
+        for v_q in (0, 5, 1)
+            v_at = v_t + 12 + v_q * 2
+            v_ax = v_tx
+            v_ay = v_ty + 1.2
+            v_ar_ = 1.8
+            if v_q == 1 or v_q == 2 then
+                v_ax = v_tx + (v_q * 2 - 3) * 1.4
+                v_ay = v_ty - 1
+                v_ar_ = 1.6
+            elseif v_q >= 3 then
+                v_ax = v_tx + (v_q - 4) * 1.7
+                v_ay = v_ty - 3.4 + (v_q == 4) * 0.6
+                v_ar_ = 0.8
+            endif
+            v_ak = v_kf
+            v_ap = 0.8
+            v_aw = 0.45
+            call add_event
+        endfor v_q
+    endfor v_m
+    v_sw = 1
+}
+
+# 14: butterflies - paired wings, spots dropped in, body and antennae
+def plan_butterflies {
+    call brush_defaults
+    v_nb = random(1, 3, 0)
+    for v_m in (0, v_nb - 1, 1)
+        v_bx = 12 + (v_m + 0.5) * 40 / v_nb + random(-4, 4, 0)
+        v_by = random(16, 46, 0)
+        v_sz = random(80, 120, 0) / 100
+        if v_nb == 1 then
+            v_sz = 1.5
+            v_bx = 32
+            v_by = 32
+        endif
+        v_t = 5 + v_m * 40
+        v_kw = random(0, 2, 0)
+        for v_q in (0, 1, 1)
+            v_sd = v_q * 2 - 1
+            # upper and lower wing
+            v_at = v_t + v_q * 3
+            v_ax = v_bx + v_sd * 5.5 * v_sz
+            v_ay = v_by - 3 * v_sz
+            v_ar_ = 5 * v_sz
+            v_ak = v_kw
+            v_ap = 0.55
+            v_aw = 1
+            call add_event
+            v_at = v_t + 6 + v_q * 3
+            v_ax = v_bx + v_sd * 4 * v_sz
+            v_ay = v_by + 4 * v_sz
+            v_ar_ = 3.4 * v_sz
+            call add_event
+            # a spot of another colour dropped into each wet wing
+            v_at = v_t + 20 + v_q * 2
+            v_ax = v_bx + v_sd * 6.5 * v_sz
+            v_ay = v_by - 3.5 * v_sz
+            v_ar_ = 1.8 * v_sz
+            v_ak = (v_kw + 1) % 3
+            v_ap = 0.8
+            call add_event
+        endfor v_q
+        # body and antennae once the wings have settled
+        v_sk = (v_kw + 2) % 3
+        v_sp = 1
+        v_sw = 0.6
+        v_br = 0.9 * v_sz
+        v_sdt = 1
+        v_sx0 = v_bx
+        v_sy0 = v_by - 4 * v_sz
+        v_sx1 = v_bx
+        v_sy1 = v_by + 6 * v_sz
+        v_st = v_t + 110
+        call stroke
+        v_br = 0.5
+        for v_q in (0, 1, 1)
+            v_sx0 = v_bx
+            v_sy0 = v_by - 4.5 * v_sz
+            v_sx1 = v_bx + (v_q * 2 - 1) * 3 * v_sz
+            v_sy1 = v_by - 9 * v_sz
+            v_st = v_t + 116
+            call stroke
+        endfor v_q
+        v_sw = 1
+    endfor v_m
+}
+
+# ---------------- Picture order ----------------
+# a shuffled deck: every picture is shown once (in a random order) before
+# any repeats, and a fresh shuffle never starts with the one just shown
+v_npics = 15
+create_array(v_deck, v_npics, numeric)
+v_deck_pos = v_npics
+v_prev_pic = -1
+def shuffle_deck {
+    for v_q in (0, v_npics - 1, 1)
+        v_deck[v_q] = v_q
+    endfor v_q
+    for v_q in (v_npics - 1, 1, -1)
+        v_j = random(0, v_q, 0)
+        v_tmp = v_deck[v_q]
+        v_deck[v_q] = v_deck[v_j]
+        v_deck[v_j] = v_tmp
+    endfor v_q
+    if v_deck[0] == v_prev_pic then
+        v_tmp = v_deck[0]
+        v_deck[0] = v_deck[v_npics - 1]
+        v_deck[v_npics - 1] = v_tmp
+    endif
+    v_deck_pos = 0
+}
+
+def new_painting {
+    call clear_sheet
+    call make_paper
+    v_pset = random(0, 3, 0)
+    call build_colours
+    v_nev = 0
+    v_last_t = 0
+    if v_deck_pos >= v_npics then
+        call shuffle_deck
+    endif
+    v_pic = v_deck[v_deck_pos]
+    v_deck_pos = v_deck_pos + 1
+    v_prev_pic = v_pic
+    if v_pic == 0 then
+        call plan_blooms
+    elseif v_pic == 1 then
+        call plan_flowers
+    elseif v_pic == 2 then
+        call plan_landscape
+    elseif v_pic == 3 then
+        call plan_seascape
+    elseif v_pic == 4 then
+        call plan_mountains
+    elseif v_pic == 5 then
+        call plan_tree
+    elseif v_pic == 6 then
+        call plan_rainbow
+    elseif v_pic == 7 then
+        call plan_splatter
+    elseif v_pic == 8 then
+        call plan_nebula
+    elseif v_pic == 9 then
+        call plan_koi
+    elseif v_pic == 10 then
+        call plan_skyline
+    elseif v_pic == 11 then
+        call plan_balloons
+    elseif v_pic == 12 then
+        call plan_mandala
+    elseif v_pic == 13 then
+        call plan_tulips
+    else
+        call plan_butterflies
+    endif
+    v_bx0 = v_n
+    v_bx1 = -1
+    v_by0 = v_n
+    v_by1 = -1
+    v_state = 0
+    v_timer = 0
+}
+
+# ---------------- Show ----------------
+v_state = 0               # 0 painting, 1 drying, 2 hold, 3 new sheet
+v_timer = 0
+v_pset = 0
+v_pic = 0
+v_brx = 70                # brush position (starts off the sheet)
+v_bry = 70
+v_btx = 70                # where the brush is heading
+v_bty = 70
+v_bk = 0
+v_bseen = 0               # frames since the last dab
+v_handle = rgb(150, 105, 62)
+v_ferrule = rgb(190, 195, 205)
+v_edge = rgb(90, 90, 96)
+if v_black_paper == 0 then
+    v_edge = rgb(150, 140, 120)
+endif
+v_full = 1                # 1 = redraw every row
+v_sx = 64                 # left edge of the new sheet
+call new_painting
+
+while true then
+    v_timer = v_timer + 1
+
+    if v_state == 0 then
+        # ---- brush events for this frame ----
+        for v_q in (0, v_nev - 1, 1)
+            if v_et[v_q] == v_timer then
+                v_ex = v_ex_[v_q]
+                v_ey = v_ey_[v_q]
+                v_er = v_er_[v_q]
+                v_ek = v_ek_[v_q]
+                v_ep = v_ep_[v_q]
+                v_ew = v_ew_[v_q]
+                call dab
+                v_btx = v_ex
+                v_bty = v_ey
+                v_bk = v_ek
+                v_bseen = 0
+            endif
+        endfor v_q
+        if v_timer > v_last_t then
+            v_state = 1
+            v_timer = 0
+        endif
+    elseif v_state == 1 then
+        # ---- let it dry ----
+        if v_bx1 < v_bx0 or v_timer >= v_max_dry then
+            v_state = 2
+            v_timer = 0
+        endif
+    elseif v_state == 2 then
+        if v_timer >= v_hold_frames then
+            v_state = 3
+            v_timer = 0
+            v_sx = 64
+        endif
+    else
+        # ---- a fresh sheet slides in from the right ----
+        v_sx = 64 - floor(v_timer / v_sheet_frames * 66)
+        if v_timer >= v_sheet_frames then
+            call new_painting
+            v_full = 1
+        endif
+    endif
+
+    if v_state <= 1 and v_timer % v_sim_every == 0 then
+        call sim_step
+    endif
+
+    # brush glides to its next dab and lifts away when the painting is done
+    v_bseen = v_bseen + 1
+    if v_state >= 1 or v_bseen > 25 then
+        v_btx = 72
+        v_bty = -10
+    endif
+    v_brx = v_brx + (v_btx - v_brx) * 0.35
+    v_bry = v_bry + (v_bty - v_bry) * 0.35
+
+    begin_frame(true)
+        set_layer(0)
+        if v_full == 1 then
+            v_ry0 = 0
+            v_ry1 = v_n - 1
+            v_full = 0
+        endif
+        if v_state == 3 then
+            # the new sheet covers the old painting from the right
+            if v_sx < 64 then
+                draw_rectangle(max(v_sx, 0), 0, 64 - max(v_sx, 0), 64, v_col[0], v_bright, true)
+            endif
+        elseif v_ry1 >= v_ry0 then
+            for v_y in (v_ry0, v_ry1, 1)
+                v_row = v_y * v_n
+                v_run = -1
+                v_x0 = 0
+                for v_x in (0, v_n - 1, 1)
+                    v_i = v_row + v_x
+                    v_kx = floor(sqrt(min(v_s1[v_i] + v_d1[v_i], 1)) * 15 + 0.5) * 256 + floor(sqrt(min(v_s2[v_i] + v_d2[v_i], 1)) * 15 + 0.5) * 16 + floor(sqrt(min(v_s3[v_i] + v_d3[v_i], 1)) * 15 + 0.5)
+                    if v_kx != v_run then
+                        if v_run >= 0 then
+                            draw_line(v_x0, v_y, v_x - 1, v_y, v_col[v_run], v_bright)
+                        endif
+                        v_run = v_kx
+                        v_x0 = v_x
+                    endif
+                endfor v_x
+                draw_line(v_x0, v_y, 63, v_y, v_col[v_run], v_bright)
+            endfor v_y
+            v_ry0 = v_n
+            v_ry1 = -1
+        endif
+        clear_layer(10)
+        set_layer(10)
+        if v_state == 3 and v_sx < 64 and v_sx >= 0 then
+            draw_line(v_sx, 0, v_sx, 63, v_edge, 80)
+        endif
+        if v_brx < 66 and v_bry > -6 then
+            # the brush: a wet tip in the current paint, ferrule and handle
+            draw_line(v_brx + 2, v_bry - 2, v_brx + 12, v_bry - 12, v_handle, 70)
+            draw_line(v_brx + 1, v_bry - 1, v_brx + 2, v_bry - 2, v_ferrule, 80)
+            draw_circle(v_brx, v_bry, 1, v_pcol[v_bk], 95, true)
+        endif
+    end_frame
+endwhile

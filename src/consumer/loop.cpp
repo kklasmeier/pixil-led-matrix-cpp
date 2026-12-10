@@ -122,6 +122,26 @@ public:
         return bytes_;
     }
 
+    // Drop queued draw commands only. Keep fences/control frames (K/F/R/X/T/V):
+    // a late D must not wipe a K that already reached the inbox (empty-inbox
+    // drain used to time out when D's purge raced ahead of the fence).
+    size_t discard_commands() {
+        std::lock_guard lock(mu_);
+        size_t n = 0;
+        std::deque<Frame> keep;
+        for (auto& f : q_) {
+            if (f.kind == 'C') {
+                bytes_ -= f.payload.size();
+                ++n;
+            } else {
+                keep.push_back(std::move(f));
+            }
+        }
+        q_ = std::move(keep);
+        if (n) cv_full_.notify_all();
+        return n;
+    }
+
     void close() {
         std::lock_guard lock(mu_);
         closed_ = true;
@@ -150,7 +170,7 @@ int run_consumer(MatrixApi& api, const ConsumerOptions& opts) {
     Inbox inbox(inbox_cap, inbox_bytes);
     std::atomic<bool> drain_requested{false};
     std::atomic<bool> force_shutdown{false};
-    uint32_t swallowed = 0;
+    std::atomic<uint32_t> swallowed{0};
 
     api.set_drain_checker([&] { return drain_requested.load(); });
     api.set_shutdown_checker([&] { return force_shutdown.load(); });
@@ -194,11 +214,16 @@ int run_consumer(MatrixApi& api, const ConsumerOptions& opts) {
                 if (errno == EINTR) continue;
                 return;
             }
-            // D arms swallow-until-K (and interrupts rest). d clears it.
-            // D is control-plane and can lag the data-plane K when this thread
-            // is busy answering Q; a late D after K would stick forever without d.
-            if (b == 'D') drain_requested.store(true);
-            else if (b == 'd') drain_requested.store(false);
+            // D arms swallow-until-K (and interrupts rest). Purge queued 'C'
+            // frames immediately so a full run-ahead backlog does not have to
+            // be popped one entry at a time before K can be enqueued. Fence
+            // frames are kept so a K that beat D to the inbox still completes.
+            // d clears it. A late D after K is cleared by the producer's d.
+            if (b == 'D') {
+                swallowed.fetch_add(static_cast<uint32_t>(inbox.discard_commands()),
+                                    std::memory_order_relaxed);
+                drain_requested.store(true);
+            } else if (b == 'd') drain_requested.store(false);
             else if (b == 'X') force_shutdown.store(true);
             else if (b == 'Q') {
                 uint32_t depth = static_cast<uint32_t>(inbox.size());
@@ -280,12 +305,15 @@ int run_consumer(MatrixApi& api, const ConsumerOptions& opts) {
         if (f.kind == 'K') {
             // Control D can still be unread; producer follows the K reply with
             // control d so a late D cannot leave drain_requested stuck true.
+            // Discard any draw commands still queued (not fences).
+            swallowed.fetch_add(static_cast<uint32_t>(inbox.discard_commands()),
+                                std::memory_order_relaxed);
             drain_requested.store(false);
+            const uint32_t n = swallowed.exchange(0, std::memory_order_relaxed);
             char payload[4];
-            std::memcpy(payload, &swallowed, 4);
+            std::memcpy(payload, &n, 4);
             log("drain");
             replies.send('K', std::string_view(payload, 4));
-            swallowed = 0;
             continue;
         }
         if (f.kind == 'F') {
@@ -324,7 +352,7 @@ int run_consumer(MatrixApi& api, const ConsumerOptions& opts) {
             return blackout_and_exit(2);
         }
         if (drain_requested.load()) {
-            ++swallowed;
+            swallowed.fetch_add(1, std::memory_order_relaxed);
             continue;
         }
         std::string command(f.payload.begin(), f.payload.end());

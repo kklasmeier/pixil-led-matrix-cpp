@@ -1,18 +1,22 @@
 import agent
 # Lightning Roots
 # Mode sticks for 3 strikes, then randomly rolls a new variation + palette.
+# Runs on a full 64 x 64 charge grid (one cell per pixel). Tips take two
+# 1-cell steps per frame so they cover the same ground as the old 32 x 32
+# version while leaving unbroken 1-pixel trails.
 
 throttle(0)
 fps(48)
 
-v_size = 32
-v_cells = 1024
-v_max = 31
-v_cell = 2
+v_size = 64
+v_cells = 4096
+v_max = 63
+v_cell = 1
+v_substeps = 2            # chemotaxis steps per frame
 
-v_n = 28
+v_n = 42
 v_step = 1.0
-v_sensor_dist = 3
+v_sensor_dist = 6
 v_deposit = 0.62
 v_mix = 0.03
 v_evap = 0.935
@@ -23,18 +27,18 @@ v_smooth = 0.55
 # Life range for tip respawns
 v_life_lo = 10
 v_life_hi = 28
-v_jitter = 1.2
+v_jitter = 2.4
 v_wipe = 0.15
 v_dual = 0
 v_leader = 0
 v_fork = 0
 v_pulse = 0
-v_active_n = 28
+v_active_n = 42
 
-v_seed_x = 16
-v_seed_y = 16
-v_seed2_x = 20
-v_seed2_y = 12
+v_seed_x = 32
+v_seed_y = 32
+v_seed2_x = 40
+v_seed2_y = 24
 v_seed_phase = 0
 v_strike_timer = 90
 v_strike_age = 0
@@ -129,43 +133,43 @@ def apply_style_pack {
         v_mode_name = "Style: Long Tendrils"
         v_deposit_base = 0.34
         v_deposit = 0.34
-        v_sensor_dist = 5
+        v_sensor_dist = 10
         v_step = 1.15
         v_mix = 0.02
         v_evap_base = 0.95
         v_evap = 0.95
         v_life_lo = 22
         v_life_hi = 48
-        v_jitter = 0.8
-        v_active_n = 22
+        v_jitter = 1.6
+        v_active_n = 33
     elseif v_sub == 1 then
         # Fat bursts
         v_mode_name = "Style: Fat Bursts"
         v_deposit_base = 0.9
         v_deposit = 0.9
-        v_sensor_dist = 2
+        v_sensor_dist = 4
         v_step = 0.85
         v_mix = 0.05
         v_evap_base = 0.92
         v_evap = 0.92
         v_life_lo = 6
         v_life_hi = 14
-        v_jitter = 1.6
-        v_active_n = 28
+        v_jitter = 3.2
+        v_active_n = 42
     else
         # Sheet flash
         v_mode_name = "Style: Sheet Flash"
         v_deposit_base = 0.55
         v_deposit = 0.55
-        v_sensor_dist = 4
+        v_sensor_dist = 8
         v_step = 1.2
         v_mix = 0.04
         v_evap_base = 0.9
         v_evap = 0.9
         v_life_lo = 4
         v_life_hi = 11
-        v_jitter = 3.5
-        v_active_n = 28
+        v_jitter = 7
+        v_active_n = 42
     endif
 }
 
@@ -179,13 +183,13 @@ def pick_strike_mode {
     v_fork = 0
     v_pulse = 0
     v_wipe = 0.15
-    v_active_n = 28
-    v_jitter = 1.2
+    v_active_n = 42
+    v_jitter = 2.4
     v_life_lo = 10
     v_life_hi = 28
     v_deposit_base = 0.62
     v_deposit = 0.62
-    v_sensor_dist = 3
+    v_sensor_dist = 6
     v_step = 1.0
     v_mix = 0.03
     v_evap_base = 0.935
@@ -242,15 +246,15 @@ def spawn_at_seed {
 
     v_x[v_i] = v_sx + random(0 - v_jitter, v_jitter, 1)
     v_y[v_i] = v_sy + random(0 - v_jitter, v_jitter, 1)
-    if v_x[v_i] < 1 then
-        v_x[v_i] = 1
-    elseif v_x[v_i] > 30 then
-        v_x[v_i] = 30
+    if v_x[v_i] < 2 then
+        v_x[v_i] = 2
+    elseif v_x[v_i] > 61 then
+        v_x[v_i] = 61
     endif
-    if v_y[v_i] < 1 then
-        v_y[v_i] = 1
-    elseif v_y[v_i] > 30 then
-        v_y[v_i] = 30
+    if v_y[v_i] < 2 then
+        v_y[v_i] = 2
+    elseif v_y[v_i] > 61 then
+        v_y[v_i] = 61
     endif
     v_dir[v_i] = int(random(0, 7, 0))
     v_life[v_i] = int(random(v_life_lo, v_life_hi, 0))
@@ -262,15 +266,15 @@ def spawn_at_seed {
 }
 
 def place_seeds {
-    v_seed_x = random(8, 23, 1)
-    v_seed_y = random(8, 23, 1)
+    v_seed_x = random(16, 47, 1)
+    v_seed_y = random(16, 47, 1)
     if v_dual == 1 then
-        v_seed2_x = random(8, 23, 1)
-        v_seed2_y = random(8, 23, 1)
+        v_seed2_x = random(16, 47, 1)
+        v_seed2_y = random(16, 47, 1)
         # Keep seeds apart
-        if abs(v_seed2_x - v_seed_x) + abs(v_seed2_y - v_seed_y) < 8 then
-            v_seed2_x = 31 - v_seed_x
-            v_seed2_y = 31 - v_seed_y
+        if abs(v_seed2_x - v_seed_x) + abs(v_seed2_y - v_seed_y) < 16 then
+            v_seed2_x = 63 - v_seed_x
+            v_seed2_y = 63 - v_seed_y
         endif
     endif
 }
@@ -378,34 +382,34 @@ def update_seed {
         v_life[0] = 200
     else
         v_seed_phase = v_seed_phase + 0.04
-        v_seed_x = v_seed_x + cos(v_seed_phase) * 0.04
-        v_seed_y = v_seed_y + sin(v_seed_phase * 1.3) * 0.04
+        v_seed_x = v_seed_x + cos(v_seed_phase) * 0.08
+        v_seed_y = v_seed_y + sin(v_seed_phase * 1.3) * 0.08
         if v_dual == 1 then
-            v_seed2_x = v_seed2_x + cos(v_seed_phase + 2) * 0.05
-            v_seed2_y = v_seed2_y + sin(v_seed_phase * 1.1) * 0.05
+            v_seed2_x = v_seed2_x + cos(v_seed_phase + 2) * 0.1
+            v_seed2_y = v_seed2_y + sin(v_seed_phase * 1.1) * 0.1
         endif
     endif
 
-    if v_seed_x < 6 then
-        v_seed_x = 6
-    elseif v_seed_x > 25 then
-        v_seed_x = 25
+    if v_seed_x < 12 then
+        v_seed_x = 12
+    elseif v_seed_x > 51 then
+        v_seed_x = 51
     endif
-    if v_seed_y < 6 then
-        v_seed_y = 6
-    elseif v_seed_y > 25 then
-        v_seed_y = 25
+    if v_seed_y < 12 then
+        v_seed_y = 12
+    elseif v_seed_y > 51 then
+        v_seed_y = 51
     endif
     if v_dual == 1 then
-        if v_seed2_x < 6 then
-            v_seed2_x = 6
-        elseif v_seed2_x > 25 then
-            v_seed2_x = 25
+        if v_seed2_x < 12 then
+            v_seed2_x = 12
+        elseif v_seed2_x > 51 then
+            v_seed2_x = 51
         endif
-        if v_seed2_y < 6 then
-            v_seed2_y = 6
-        elseif v_seed2_y > 25 then
-            v_seed2_y = 25
+        if v_seed2_y < 12 then
+            v_seed2_y = 12
+        elseif v_seed2_y > 51 then
+            v_seed2_y = 51
         endif
     endif
 
@@ -426,14 +430,14 @@ def refresh_tips {
     for v_i in (0, v_active_n - 1, 1)
         if v_leader == 1 and v_i == 0 then
             # Leader never expires from life; rim bounce back via respawn offset
-            if v_x[v_i] <= 0.5 or v_x[v_i] >= 30.5 or v_y[v_i] <= 0.5 or v_y[v_i] >= 30.5 then
+            if v_x[v_i] <= 1 or v_x[v_i] >= 62 or v_y[v_i] <= 1 or v_y[v_i] >= 62 then
                 v_x[v_i] = v_seed_x
                 v_y[v_i] = v_seed_y
                 v_dir[v_i] = int(random(0, 7, 0))
             endif
         else
             v_life[v_i] = v_life[v_i] - 1
-            if v_life[v_i] <= 0 or v_x[v_i] <= 0.5 or v_x[v_i] >= 30.5 or v_y[v_i] <= 0.5 or v_y[v_i] >= 30.5 then
+            if v_life[v_i] <= 0 or v_x[v_i] <= 1 or v_x[v_i] >= 62 or v_y[v_i] <= 1 or v_y[v_i] >= 62 then
                 call spawn_at_seed
             endif
         endif
@@ -471,7 +475,9 @@ while true then
     call refresh_tips
     call fork_tips
 
-    call agent.chemotaxis(v_x, v_y, v_dir, v_charge, v_size, v_sensor_dist, v_step, v_deposit, v_active_n, 0)
+    for v_ss in (1, v_substeps, 1)
+        call agent.chemotaxis(v_x, v_y, v_dir, v_charge, v_size, v_sensor_dist, v_step, v_deposit, v_active_n, 0)
+    endfor v_ss
     call smooth_tips
 
     begin_frame

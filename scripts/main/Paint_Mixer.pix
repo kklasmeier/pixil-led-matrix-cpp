@@ -18,8 +18,11 @@
 #           straight through, or a twist followed by a comb
 #
 # How it works:
-#   - The paper is a 32 x 32 grid of paint cells (each 2 x 2 pixels). Every
-#     cell holds an amount (0..1) of cyan, magenta and yellow pigment.
+#   - The paper is a 64 x 64 grid of paint cells, one per pixel, so the
+#     panel's full resolution is used. Every cell holds an amount (0..1) of
+#     cyan, magenta and yellow pigment. All sizes (drops, swirls, spoon
+#     paths) are written for a 32-cell design and scaled by v_sc, so a
+#     smaller v_n still works on a slower machine.
 #   - Colour is worked out the way real paint mixes (subtractive): cyan
 #     soaks up red light, magenta soaks up green, yellow soaks up blue.
 #     On ivory paper the colour is the paper with each channel reduced by
@@ -35,9 +38,13 @@
 #   - True-colour: every mixed colour comes from a lookup table of
 #     "#RRGGBB" colours built once at startup, so no colours are computed
 #     per frame.
-#   - Drawing is full 64 x 64: each pixel blends the 4 nearest paint cells,
-#     so edges and gradients are smooth rather than 2 x 2 blocks. Flat areas
-#     skip the blending, and each row is drawn as runs of one colour.
+#   - Drawing: at 64 cells each cell is one pixel, drawn row by row as runs
+#     of one colour. With a coarser grid (v_n = 32) each pixel instead
+#     blends the 4 nearest cells so edges stay smooth.
+#   - Stirring at 64 x 64 is the heavy part (4096 cells per update). The
+#     runtime's run-ahead (on by default) lets the producer work ahead
+#     during the cheap drops, hold and wipe, and spend that lead while
+#     stirring, so the panel keeps a steady 30 fps.
 #   - The paint sits on layer 0 and is only redrawn when it changes (a
 #     splash, a stir, the wipe); the spoon, drops and squeegee sit on
 #     layer 10, which is cleared and redrawn every frame.
@@ -50,7 +57,8 @@ throttle(0)
 
 # ---------------- Settings ----------------
 v_black_canvas = 1        # 1 = paint on a black canvas, 0 = on ivory paper
-v_n = 32                  # paint grid size (cells)
+v_n = 64                  # paint grid size (cells): 64 = one cell per pixel,
+                          # 32 = 2 x 2 pixel cells for a slower machine
 v_bright = 60             # brightness of bare paper (paper canvas only)
 v_paint_bright = 90       # brightness of heavily painted areas
 v_paper_r = 228           # paper colour: a soft ivory rather than pure white
@@ -65,6 +73,9 @@ v_wipe_frames = 40        # frames for the squeegee
 
 # ---------------- Paint grid ----------------
 v_nn = v_n * v_n
+v_sc = v_n / 32            # design sizes below are in 32-cell units
+v_px = 64 / v_n            # pixels per cell
+v_mid = (v_n - 1) / 2      # centre of the grid
 create_array(v_pc, v_nn, numeric)     # cyan
 create_array(v_pm, v_nn, numeric)     # magenta
 create_array(v_py, v_nn, numeric)     # yellow
@@ -137,7 +148,8 @@ for v_wl in (0, v_nwl - 1, 1)
 endfor v_wl
 
 # ---------------- Drawing ----------------
-# one row at a time, merging runs of cells that share a colour
+# one row at a time, merging runs of cells that share a colour (at 64 x 64
+# every cell is one pixel, so this is already full resolution)
 def draw_paint {
     for v_y in (0, v_n - 1, 1)
         v_row = v_y * v_n
@@ -148,19 +160,19 @@ def draw_paint {
             v_k = floor(min(v_pw[v_i], 1) * 3 + 0.5) * 4096 + floor(min(v_pc[v_i], 1) * 15 + 0.5) * 256 + floor(min(v_pm[v_i], 1) * 15 + 0.5) * 16 + floor(min(v_py[v_i], 1) * 15 + 0.5)
             if v_k != v_run then
                 if v_run >= 0 then
-                    draw_rectangle(v_x0 * 2, v_y * 2, (v_x - v_x0) * 2, 2, v_col[v_run], v_cbri[v_run], true)
+                    draw_rectangle(v_x0 * v_px, v_y * v_px, (v_x - v_x0) * v_px, v_px, v_col[v_run], v_cbri[v_run], true)
                 endif
                 v_run = v_k
                 v_x0 = v_x
             endif
         endfor v_x
-        draw_rectangle(v_x0 * 2, v_y * 2, (v_n - v_x0) * 2, 2, v_col[v_run], v_cbri[v_run], true)
+        draw_rectangle(v_x0 * v_px, v_y * v_px, (v_n - v_x0) * v_px, v_px, v_col[v_run], v_cbri[v_run], true)
     endfor v_y
 }
 
-# full 64 x 64 drawing: each pixel blends the paint of the 4 nearest cells
+# for a 32 x 32 grid: each pixel blends the paint of the 4 nearest cells
 # (bilinear), so edges and colour changes are smooth at full resolution
-# even though the paint itself moves on the 32 x 32 grid. Cells whose
+# even though the paint itself moves on the coarser grid. Cells whose
 # neighbours all share their colour are flat and skip the blending, so
 # empty canvas and solid paint cost little.
 create_array(v_cix, v_nn, numeric)     # each cell's colour index
@@ -346,9 +358,9 @@ if v_black_canvas == 1 then
 endif
 
 def draw_spoon {
-    v_hx = v_spx * 2 + 1
-    v_hy = v_spy * 2 + 1
-    v_ha = atan2(v_spy - 15.5, v_spx - 15.5) + 0.5
+    v_hx = (v_spx + 0.5) * v_px
+    v_hy = (v_spy + 0.5) * v_px
+    v_ha = atan2(v_spy - v_mid, v_spx - v_mid) + 0.5
     draw_line(v_hx, v_hy, v_hx + cos(v_ha) * 60, v_hy + sin(v_ha) * 60, v_spoon, 75)
     draw_circle(v_hx, v_hy, 2, v_spoon_bowl, 80, true)
     plot(v_hx - 1, v_hy - 1, v_spoon, 100)
@@ -401,31 +413,31 @@ def start_stroke {
     v_stype = 0
     if v_sstyle == 0 then
         # one big, slow whirlpool
-        v_sx = random(135, 180, 0) / 10
-        v_sy = random(135, 180, 0) / 10
-        v_srad = random(110, 150, 0) / 10
+        v_sx = random(135, 180, 0) / 10 * v_sc
+        v_sy = random(135, 180, 0) / 10 * v_sc
+        v_srad = random(110, 150, 0) / 10 * v_sc
         v_twist = random(60, 90, 0) / 10
         v_sfr = 110
     elseif v_sstyle == 1 then
         # two opposing swirls
-        v_sx = random(110, 205, 0) / 10
-        v_sy = random(110, 205, 0) / 10
-        v_srad = random(70, 105, 0) / 10
+        v_sx = random(110, 205, 0) / 10 * v_sc
+        v_sy = random(110, 205, 0) / 10 * v_sc
+        v_srad = random(70, 105, 0) / 10 * v_sc
         v_twist = random(40, 75, 0) / 10
         v_sfr = 80
     elseif v_sstyle == 2 then
         # small, tight whirlpools dotted around
-        v_sx = random(60, 255, 0) / 10
-        v_sy = random(60, 255, 0) / 10
-        v_srad = random(45, 65, 0) / 10
+        v_sx = random(60, 255, 0) / 10 * v_sc
+        v_sy = random(60, 255, 0) / 10 * v_sc
+        v_srad = random(45, 65, 0) / 10 * v_sc
         v_twist = random(50, 80, 0) / 10
         v_sfr = 50
     elseif v_sstyle == 3 or (v_sstyle == 5 and v_stroke == 1) then
         # a wave comb: first across, then down (or a single pass after a twist)
         v_stype = 1
         v_waxis = (v_stroke + random(0, 1, 0)) % 2
-        v_wamp = random(20, 40, 0) / 10
-        v_wk = 6.283 / random(6, 12, 0)
+        v_wamp = random(20, 40, 0) / 10 * v_sc
+        v_wk = 6.283 / (random(6, 12, 0) * v_sc)
         v_wph = random(0, 628, 0) / 100
         v_sfr = 70
     elseif v_sstyle == 4 then
@@ -434,16 +446,16 @@ def start_stroke {
         v_ang = random(0, 628, 0) / 100
         v_ddx = cos(v_ang)
         v_ddy = sin(v_ang)
-        v_sx = random(100, 215, 0) / 10
-        v_sy = random(100, 215, 0) / 10
-        v_dlen = random(80, 140, 0) / 10
-        v_dwid = random(20, 35, 0) / 10
+        v_sx = random(100, 215, 0) / 10 * v_sc
+        v_sy = random(100, 215, 0) / 10 * v_sc
+        v_dlen = random(80, 140, 0) / 10 * v_sc
+        v_dwid = random(20, 35, 0) / 10 * v_sc
         v_sfr = 45
     else
         # style 5, first stroke: a big twist
-        v_sx = random(130, 185, 0) / 10
-        v_sy = random(130, 185, 0) / 10
-        v_srad = random(90, 130, 0) / 10
+        v_sx = random(130, 185, 0) / 10 * v_sc
+        v_sy = random(130, 185, 0) / 10 * v_sc
+        v_srad = random(90, 130, 0) / 10 * v_sc
         v_twist = random(50, 80, 0) / 10
         v_sfr = 90
     endif
@@ -499,8 +511,8 @@ def plan_drops {
     endif
     v_alt = 0
     v_last_ch = -1
-    v_cx = random(100, 215, 0) / 10
-    v_cy = random(100, 215, 0) / 10
+    v_cx = random(100, 215, 0) / 10 * v_sc
+    v_cy = random(100, 215, 0) / 10 * v_sc
     if v_dpat == 0 then
         v_ndrops = random(3, 14, 0)
     elseif v_dpat == 1 then
@@ -515,9 +527,9 @@ def plan_drops {
     else
         v_ndrops = random(6, 12, 0)
         v_alt = 1
-        v_cx = random(140, 175, 0) / 10
-        v_cy = random(140, 175, 0) / 10
-        v_rng = random(80, 110, 0) / 10
+        v_cx = random(140, 175, 0) / 10 * v_sc
+        v_cy = random(140, 175, 0) / 10 * v_sc
+        v_rng = random(80, 110, 0) / 10 * v_sc
         v_ang = random(0, 628, 0) / 100
     endif
     for v_k in (0, v_ndrops - 1, 1)
@@ -525,29 +537,29 @@ def plan_drops {
         v_plc[v_k] = v_pk
         v_f = v_k / max(v_ndrops - 1, 1)
         if v_dpat == 0 then
-            v_plx[v_k] = random(40, 275, 0) / 10
-            v_ply[v_k] = random(40, 275, 0) / 10
-            v_plr[v_k] = random(25, 60, 0) / 10
+            v_plx[v_k] = random(40, 275, 0) / 10 * v_sc
+            v_ply[v_k] = random(40, 275, 0) / 10 * v_sc
+            v_plr[v_k] = random(25, 60, 0) / 10 * v_sc
         elseif v_dpat == 1 then
-            v_plx[v_k] = v_cx + random(-60, 60, 0) / 10
-            v_ply[v_k] = v_cy + random(-60, 60, 0) / 10
-            v_plr[v_k] = random(20, 45, 0) / 10
+            v_plx[v_k] = v_cx + random(-60, 60, 0) / 10 * v_sc
+            v_ply[v_k] = v_cy + random(-60, 60, 0) / 10 * v_sc
+            v_plr[v_k] = random(20, 45, 0) / 10 * v_sc
         elseif v_dpat == 2 then
             # same spot, each drop smaller than the last
-            v_plx[v_k] = v_cx + random(-5, 5, 0) / 10
-            v_ply[v_k] = v_cy + random(-5, 5, 0) / 10
-            v_plr[v_k] = 9.5 - v_f * 7
+            v_plx[v_k] = v_cx + random(-5, 5, 0) / 10 * v_sc
+            v_ply[v_k] = v_cy + random(-5, 5, 0) / 10 * v_sc
+            v_plr[v_k] = (9.5 - v_f * 7) * v_sc
         elseif v_dpat == 3 then
             # evenly spaced along a line through the middle
-            v_plx[v_k] = 15.5 + cos(v_ang) * (v_f - 0.5) * 24
-            v_ply[v_k] = 15.5 + sin(v_ang) * (v_f - 0.5) * 24
-            v_plr[v_k] = random(25, 40, 0) / 10
+            v_plx[v_k] = v_mid + cos(v_ang) * (v_f - 0.5) * 24 * v_sc
+            v_ply[v_k] = v_mid + sin(v_ang) * (v_f - 0.5) * 24 * v_sc
+            v_plr[v_k] = random(25, 40, 0) / 10 * v_sc
         else
             # evenly spaced around a ring
             v_ra = v_ang + v_k * 6.283 / v_ndrops
             v_plx[v_k] = v_cx + cos(v_ra) * v_rng
             v_ply[v_k] = v_cy + sin(v_ra) * v_rng
-            v_plr[v_k] = random(25, 40, 0) / 10
+            v_plr[v_k] = random(25, 40, 0) / 10 * v_sc
         endif
     endfor v_k
 }
@@ -561,12 +573,12 @@ v_falling = 0         # 1 while a drop is in the air
 v_fy = 0
 v_dir = 1
 v_sph = 0
-v_sx = 15.5
-v_sy = 15.5
-v_spx = 20
-v_spy = 15.5
+v_sx = v_mid
+v_sy = v_mid
+v_spx = v_mid
+v_spy = v_mid
 v_sang = 0
-v_srad = 8
+v_srad = 8 * v_sc
 v_twist = 5
 v_turn = 1
 v_stroke = 0
@@ -608,8 +620,8 @@ while true then
         if v_falling == 0 and v_timer >= v_drop_gap then
             if v_dleft > 0 then
                 v_dch = v_plc[v_dnext]
-                v_dx0 = min(max(v_plx[v_dnext], 1), 30)
-                v_dy0 = min(max(v_ply[v_dnext], 1), 30)
+                v_dx0 = min(max(v_plx[v_dnext], v_sc), v_n - 1 - v_sc)
+                v_dy0 = min(max(v_ply[v_dnext], v_sc), v_n - 1 - v_sc)
                 v_dr0 = v_plr[v_dnext]
                 v_dst0 = random(75, 100, 0) / 100
                 v_dnext = v_dnext + 1
@@ -624,7 +636,7 @@ while true then
         endif
         if v_falling == 1 then
             v_fy = v_fy + 3
-            if v_fy >= v_dy0 * 2 then
+            if v_fy >= v_dy0 * v_px then
                 # splash: the main splat plus a few satellite spatters
                 call splat
                 v_mx = v_dx0
@@ -663,8 +675,8 @@ while true then
             v_spy = v_sy + sin(v_spa) * v_srad * 0.55
         elseif v_stype == 2 then
             # the spoon travels along its line
-            v_spx = v_sx + v_ddx * (v_e - 0.5) * 26
-            v_spy = v_sy + v_ddy * (v_e - 0.5) * 26
+            v_spx = v_sx + v_ddx * (v_e - 0.5) * 26 * v_sc
+            v_spy = v_sy + v_ddy * (v_e - 0.5) * 26 * v_sc
         endif
         if v_timer >= v_sfr then
             v_stroke = v_stroke + 1
@@ -705,14 +717,18 @@ while true then
 
     begin_frame(true)
         if v_dirty == 1 then
-            call draw_paint_hi
+            if v_px == 1 then
+                call draw_paint
+            else
+                call draw_paint_hi
+            endif
             v_dirty = 0
         endif
         clear_layer(10)
         set_layer(10)
         if v_state == 0 and v_falling == 1 then
-            draw_circle(v_dx0 * 2 + 1, v_fy, 1.5, v_dropc[v_dch], 90, true)
-            draw_line(v_dx0 * 2 + 1, v_fy - 4, v_dx0 * 2 + 1, v_fy - 2, v_dropc[v_dch], 40)
+            draw_circle((v_dx0 + 0.5) * v_px, v_fy, 1.5, v_dropc[v_dch], 90, true)
+            draw_line((v_dx0 + 0.5) * v_px, v_fy - 4, (v_dx0 + 0.5) * v_px, v_fy - 2, v_dropc[v_dch], 40)
         endif
         if v_state == 1 then
             if v_stype == 1 then

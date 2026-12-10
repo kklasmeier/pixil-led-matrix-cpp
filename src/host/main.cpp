@@ -574,12 +574,19 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
     const bool early = failed || machine.stopped || g_stop.load() || g_advance != Advance::None ||
                        Clock::now() >= deadline;
     if (!opt.dry_run) {
+        // Once next/reload/-t has decided to leave the script, stop treating
+        // that advance as a link interrupt. Otherwise drain()/script_reset()
+        // immediately throw LinkInterrupted and main exits as if Ctrl-C.
+        // Ctrl-C (g_stop) still aborts cleanup.
+        auto ctrl_c_only = [] { return g_stop.load(); };
         // drain discards the old script's backlog but leaves its sprites on the
         // panel. clear does not remove sprites; script_reset does.
         // Fingerprint needs every emitted command applied (ADR-001 T is drawing-
         // buffer only). Drain before T races mid-frame clears → empty hashes.
-        if (early && !opt.fingerprint) link.drain();
-        else {
+        if (early && !opt.fingerprint) {
+            link.set_stop_requested(ctrl_c_only);
+            link.drain();
+        } else {
             // A full inbox of paced frames + rest can take minutes to play out.
             // Cap 10 min; -t / next / reload / Ctrl-C interrupt via script_stop.
             int sync_ms = 30000;
@@ -594,6 +601,7 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
             } catch (const LinkInterrupted&) {
                 if (g_stop.load()) throw;
                 // Slot ended during play-out: discard remaining lead and move on.
+                link.set_stop_requested(ctrl_c_only);
                 link.drain();
             }
         }
@@ -606,9 +614,8 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
                 std::cerr << "[pixil] fingerprint failed: " << e.what() << "\n";
             }
         }
+        link.set_stop_requested(ctrl_c_only);
         if (!g_stop.load()) link.script_reset();
-        // Restore Ctrl-C-only stop between scripts so hello / idle waits stay simple.
-        link.set_stop_requested([] { return g_stop.load(); });
     }
     std::cout << "[pixil] " << script_path.string() << " frames=" << machine.frames << " commands=" << emitted
               << "\n";

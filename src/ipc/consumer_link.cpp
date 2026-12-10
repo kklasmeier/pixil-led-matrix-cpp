@@ -242,6 +242,9 @@ ConsumerLink::Reply ConsumerLink::wait_reply(char kind, int timeout_ms, const ch
 
 void ConsumerLink::write_frame(int fd, char kind, std::string_view payload) {
     if (!running()) throw LinkError("consumer is not running");
+    // Interrupt only between frames. A partial frame write corrupts the pipe
+    // so the next drain/sync fence never matches.
+    check_stop();
     std::string frame(kHeaderSize, '\0');
     frame[0] = kind;
     auto len = static_cast<uint32_t>(payload.size());
@@ -249,6 +252,7 @@ void ConsumerLink::write_frame(int fd, char kind, std::string_view payload) {
     frame.append(payload);
 
     size_t off = 0;
+    bool stop_after = false;
     while (off < frame.size()) {
         ssize_t n = write(fd, frame.data() + off, frame.size() - off);
         if (n > 0) {
@@ -257,8 +261,12 @@ void ConsumerLink::write_frame(int fd, char kind, std::string_view payload) {
         }
         if (n < 0 && errno == EINTR) continue;
         if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            // Backpressure: consumer is behind. Keep reading replies so errors surface.
-            check_stop();
+            // Full inbox under run-ahead: purge so this frame can finish, then
+            // surface the interrupt. Throwing mid-frame would desync the pipe.
+            if (!stop_after && opts_.stop_requested && opts_.stop_requested()) {
+                write_control('D');
+                stop_after = true;
+            }
             pollfd p[2] = {{fd, POLLOUT, 0}, {reply_fd_, POLLIN, 0}};
             if (poll(p, 2, 100) < 0 && errno != EINTR) throw LinkError(sys_error("poll"));
             if (p[1].revents) read_replies(0);
@@ -268,14 +276,25 @@ void ConsumerLink::write_frame(int fd, char kind, std::string_view payload) {
         if (n < 0 && errno == EPIPE) throw LinkError("consumer exited (data pipe closed)");
         throw LinkError(sys_error("write"));
     }
+    if (stop_after) throw LinkInterrupted();
 }
 
 void ConsumerLink::write_control(char byte) {
     if (control_fd_ < 0) return;
-    ssize_t n;
-    do {
-        n = write(control_fd_, &byte, 1);
-    } while (n < 0 && errno == EINTR);
+    // Control bytes must get through even when stop_requested is set (drain D
+    // is how a full-inbox interrupt unblocks). Do not check_stop here.
+    for (;;) {
+        ssize_t n = write(control_fd_, &byte, 1);
+        if (n == 1) return;
+        if (n < 0 && errno == EINTR) continue;
+        if (n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            pollfd p{control_fd_, POLLOUT, 0};
+            if (poll(&p, 1, 100) < 0 && errno != EINTR) throw LinkError(sys_error("poll"));
+            continue;
+        }
+        if (n < 0 && errno == EPIPE) throw LinkError("consumer exited (control pipe closed)");
+        throw LinkError(sys_error("write control"));
+    }
 }
 
 ConsumerLink::QueueSample ConsumerLink::sample_queue() {
