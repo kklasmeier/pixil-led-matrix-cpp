@@ -1,17 +1,32 @@
 import particle
-# Swaying Meadow Grass
+# Swaying Meadow Grass (enhanced)
 # Short Verlet chains are rooted in three depth rows. Upward growth force keeps
 # each blade standing while layered wind bends it like the seaweed and lanterns.
+#
+# True-color version of Swaying_Meadow_Grass.pix: a smooth sky gradient,
+# natural meadow greens instead of lime / green / spring_green, distant
+# blades tinted toward a soft blue-green haze for depth, and softer
+# wildflower colors.
 
 throttle(0)
 fps(30)
 
+# ---------------- True-color palette ----------------
+v_meadow_base = rgb(55, 150, 35)
+v_hill_dark = rgb(35, 135, 40)
+v_hill = rgb(75, 185, 45)
+v_hill_blade = rgb(150, 220, 55)
+v_soil_grass = rgb(35, 120, 25)
+v_flower_eye = rgb(255, 215, 60)
+
 # Static sky. Clouds live on wrapping layers in front of it.
 define_sprite(grass_meadow_sky, 64, 64)
-    draw_rectangle(0, 0, 64, 14, azure, 76, true)
-    draw_rectangle(0, 14, 64, 14, sky_blue, 72, true)
-    draw_rectangle(0, 28, 64, 12, cyan, 28, true)
-    draw_rectangle(0, 40, 64, 24, green, 50, true)
+    # summer blue overhead -> lighter blue -> pale haze above the hills
+    for v_y in (0, 39, 1)
+        v_f = v_y / 39
+        draw_line(0, v_y, 63, v_y, rgb(35 + v_f * 95, 115 + v_f * 85, 230 + v_f * 15), 88)
+    endfor v_y
+    draw_rectangle(0, 40, 64, 24, v_meadow_base, 65, true)
 endsprite
 
 # Two copies of each puff so a 128-wide layer wraps without a gap.
@@ -32,12 +47,12 @@ define_sprite(grass_near_clouds, 128, 64)
 endsprite
 
 define_sprite(grass_meadow_hills, 64, 64)
-    draw_circle(7, 44, 12, forest_green, 55, true)
-    draw_circle(28, 43, 15, green, 55, true)
-    draw_circle(51, 44, 13, forest_green, 58, true)
-    draw_circle(66, 42, 15, green, 52, true)
+    draw_circle(7, 44, 12, v_hill_dark, 65, true)
+    draw_circle(28, 43, 15, v_hill, 65, true)
+    draw_circle(51, 44, 13, v_hill_dark, 68, true)
+    draw_circle(66, 42, 15, v_hill, 62, true)
     for v_x in (1, 62, 4)
-        draw_line(v_x, 55, v_x + 1, 52 - v_x % 3, lime, 36)
+        draw_line(v_x, 55, v_x + 1, 52 - v_x % 3, v_hill_blade, 45)
     endfor v_x
 endsprite
 
@@ -93,13 +108,22 @@ for v_blade in (0, v_blade_count - 1, 1)
         v_rest = 4 + v_front % 2
     endif
 
+    # three natural greens, blended toward a blue-green haze with distance
     if v_blade % 3 == 0 then
-        v_blade_color[v_blade] = "lime"
+        v_cr = 130
+        v_cg = 215
+        v_cb = 40
     elseif v_blade % 3 == 1 then
-        v_blade_color[v_blade] = "green"
+        v_cr = 45
+        v_cg = 170
+        v_cb = 35
     else
-        v_blade_color[v_blade] = "spring_green"
+        v_cr = 70
+        v_cg = 205
+        v_cb = 65
     endif
+    v_haze = (2 - v_depth[v_blade]) * 0.1
+    v_blade_color[v_blade] = rgb(v_cr + (90 - v_cr) * v_haze, v_cg + (170 - v_cg) * v_haze, v_cb + (130 - v_cb) * v_haze)
 
     # Flowers only on the front row so their stems stay visible.
     v_has_flower[v_blade] = 0
@@ -107,11 +131,11 @@ for v_blade in (0, v_blade_count - 1, 1)
         v_has_flower[v_blade] = 1
     endif
     if v_blade == 12 then
-        v_flower_color[v_blade] = "red"
+        v_flower_color[v_blade] = rgb(235, 50, 50)
     elseif v_blade == 14 then
-        v_flower_color[v_blade] = "pink"
+        v_flower_color[v_blade] = rgb(255, 130, 180)
     else
-        v_flower_color[v_blade] = "yellow"
+        v_flower_color[v_blade] = rgb(255, 225, 90)
     endif
 
     v_base = v_blade * v_points_per_blade
@@ -183,7 +207,7 @@ while true then
             for v_blade in (0, v_blade_count - 1, 1)
                 if v_depth[v_blade] == v_pass then
                     v_base = v_blade * v_points_per_blade
-                    v_intensity = 38 + v_pass * 26
+                    v_intensity = 50 + v_pass * 25
                     for v_point in (0, v_points_per_blade - 2, 1)
                         v_from = v_base + v_point
                         v_to = v_from + 1
@@ -195,13 +219,13 @@ while true then
                         v_neck = v_tip - 1
                         draw_line(v_px[v_neck], v_py[v_neck], v_px[v_tip], v_py[v_tip], v_blade_color[v_blade], v_intensity)
                         draw_circle(v_px[v_tip], v_py[v_tip], 1, v_flower_color[v_blade], 100, true)
-                        plot(v_px[v_tip], v_py[v_tip], yellow, 100)
+                        plot(v_px[v_tip], v_py[v_tip], v_flower_eye, 100)
                     endif
                 endif
             endfor v_blade
         endfor v_pass
 
-        draw_rectangle(0, 62, 64, 2, forest_green, 82, true)
+        draw_rectangle(0, 62, 64, 2, v_soil_grass, 85, true)
     end_frame
 
     v_frame = v_frame + 1

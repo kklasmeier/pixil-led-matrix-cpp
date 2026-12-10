@@ -21,8 +21,26 @@
 #     shake.
 #   - The glass has a rim and a moving glint, and the cottage window
 #     flickers like firelight.
+#
+# True-color version of Snow_Globe.pix: a walnut base with a brass band, deep
+# winter-blue water, a pine-green tree with a warm gold star, a timber cottage
+# with a red roof and a glowing window, and glass with a faint icy-blue tint.
 
 fps(60)
+
+# ---------------- True-color palette ----------------
+v_walnut = rgb(130, 85, 50)
+v_brass = rgb(235, 185, 70)
+v_water = rgb(20, 45, 120)
+v_pine = rgb(25, 115, 55)
+v_star_core = rgb(255, 215, 80)
+v_star_glow = rgb(255, 240, 150)
+v_timber = rgb(205, 160, 110)
+v_roof = rgb(180, 30, 40)
+v_chimney = rgb(90, 82, 85)
+v_window = rgb(255, 190, 80)
+v_glass = rgb(185, 215, 240)
+
 throttle(0)
 
 # ---------------- Settings ----------------
@@ -171,14 +189,14 @@ def draw_base {
     # wooden base, wider at the bottom, with a gold band
     for v_r in (0, 9, 1)
         v_w = 17 + v_r * 0.7
-        draw_line(v_gcx + v_ox * 0.3 - v_w, v_gcy + v_grad - 2 + v_r, v_gcx + v_ox * 0.3 + v_w, v_gcy + v_grad - 2 + v_r, wood_brown, 30 + v_r * 2)
+        draw_line(v_gcx + v_ox * 0.3 - v_w, v_gcy + v_grad - 2 + v_r, v_gcx + v_ox * 0.3 + v_w, v_gcy + v_grad - 2 + v_r, v_walnut, 30 + v_r * 2)
     endfor v_r
-    draw_line(v_gcx + v_ox * 0.3 - 17, v_gcy + v_grad - 1, v_gcx + v_ox * 0.3 + 17, v_gcy + v_grad - 1, gold, 70)
-    draw_line(v_gcx + v_ox * 0.3 - 22, v_gcy + v_grad + 6, v_gcx + v_ox * 0.3 + 22, v_gcy + v_grad + 6, gold, 45)
+    draw_line(v_gcx + v_ox * 0.3 - 17, v_gcy + v_grad - 1, v_gcx + v_ox * 0.3 + 17, v_gcy + v_grad - 1, v_brass, 70)
+    draw_line(v_gcx + v_ox * 0.3 - 22, v_gcy + v_grad + 6, v_gcx + v_ox * 0.3 + 22, v_gcy + v_grad + 6, v_brass, 45)
 }
 
 def draw_water {
-    draw_circle(v_gcx + v_ox, v_gcy, v_grad - 0.5, navy, 22, true)
+    draw_circle(v_gcx + v_ox, v_gcy, v_grad - 0.5, v_water, 25, true)
 }
 
 def draw_scene {
@@ -191,40 +209,40 @@ def draw_scene {
     # pine tree
     v_tx = v_cx + 9
     v_ty = v_gcy + v_ground
-    draw_rectangle(v_tx - 1, v_ty - 3, 2, 3, wood_brown, 60, true)
+    draw_rectangle(v_tx - 1, v_ty - 3, 2, 3, v_walnut, 60, true)
     for v_layer in (0, 2, 1)
         v_base_y = v_ty - 3 - v_layer * 4
         v_half = 6 - v_layer * 1.5
         for v_r in (0, 5, 1)
             v_hw = v_half * (1 - v_r / 6)
-            draw_line(v_tx - v_hw, v_base_y - v_r, v_tx + v_hw, v_base_y - v_r, forest_green, 55 + v_r * 4)
+            draw_line(v_tx - v_hw, v_base_y - v_r, v_tx + v_hw, v_base_y - v_r, v_pine, 55 + v_r * 4)
         endfor v_r
     endfor v_layer
     v_star = 70 + 30 * sin(v_frame * 0.1)
-    mplot(v_tx, v_ty - 19, gold, v_star)
-    mplot(v_tx - 1, v_ty - 19, yellow, v_star * 0.5)
-    mplot(v_tx + 1, v_ty - 19, yellow, v_star * 0.5)
-    mplot(v_tx, v_ty - 20, yellow, v_star * 0.5)
+    mplot(v_tx, v_ty - 19, v_star_core, v_star)
+    mplot(v_tx - 1, v_ty - 19, v_star_glow, v_star * 0.5)
+    mplot(v_tx + 1, v_ty - 19, v_star_glow, v_star * 0.5)
+    mplot(v_tx, v_ty - 20, v_star_glow, v_star * 0.5)
     # cottage
     v_hx = v_cx + v_house_x
     v_hy = v_gcy + v_ground
-    draw_rectangle(v_hx - 5, v_hy - 7, 11, 7, tan, 55, true)
+    draw_rectangle(v_hx - 5, v_hy - 7, 11, 7, v_timber, 55, true)
     # roof
     for v_r in (0, 6, 1)
         v_hw = v_roof_half - v_r * 1.15
-        draw_line(v_hx - v_hw, v_gcy + v_roof_peak + 6 - v_r, v_hx + v_hw, v_gcy + v_roof_peak + 6 - v_r, crimson, 60)
+        draw_line(v_hx - v_hw, v_gcy + v_roof_peak + 6 - v_r, v_hx + v_hw, v_gcy + v_roof_peak + 6 - v_r, v_roof, 60)
     endfor v_r
     # chimney
-    draw_rectangle(v_hx + 2, v_gcy + v_roof_peak + 1, 2, 3, dark_gray, 60, true)
+    draw_rectangle(v_hx + 2, v_gcy + v_roof_peak + 1, 2, 3, v_chimney, 60, true)
     # door and flickering window
-    draw_rectangle(v_hx - 3, v_hy - 4, 2, 4, wood_brown, 50, true)
+    draw_rectangle(v_hx - 3, v_hy - 4, 2, 4, v_walnut, 50, true)
     v_fire = 70 + 20 * sin(v_frame * 0.31) + 10 * sin(v_frame * 0.77)
-    draw_rectangle(v_hx + 1, v_hy - 5, 3, 2, gold, v_fire, true)
+    draw_rectangle(v_hx + 1, v_hy - 5, 3, 2, v_window, v_fire, true)
 }
 
 def draw_glass {
     v_cx = v_gcx + v_ox
-    draw_circle(v_cx, v_gcy, v_grad, light_gray, 30, false)
+    draw_circle(v_cx, v_gcy, v_grad, v_glass, 30, false)
     # glint: a short bright arc on the upper left that slides a little
     v_g0 = 3.6 + 0.15 * sin(v_frame * 0.01) + v_ox * 0.03
     for v_k in (0, 7, 1)

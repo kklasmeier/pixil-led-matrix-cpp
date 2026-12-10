@@ -18,6 +18,16 @@
 #   - Barrels and torches are sprites, hidden behind nearer walls.
 #   - The camera glides along a smooth spline path, rising and falling with
 #     the floor as it climbs stairs.
+#
+# Colour (true-colour palette, built once into lookup tables at startup):
+#   - Every material has its own Doom-style earthy hue (steel, stone, block,
+#     brick, wood, gunmetal) so surfaces stay recognisable even when dim.
+#   - Mortar and panel joints are a darker shade of their own material.
+#   - Walls facing the other way are cooler as well as darker, so corners
+#     read clearly at 64x64.
+#   - The top edge of every step catches a lighter lip, so stairs read.
+#   - Torches warm and flicker the walls and floors around them.
+#   - The dusk sky is a smooth gradient, drawn row by row.
 
 fps(60)
 throttle(0)
@@ -43,52 +53,143 @@ create_array(v_cc, v_n, numeric)     # ceiling colour (palette index)
 create_array(v_sky, v_n, numeric)    # 1 = open to the sky
 create_array(v_flk, v_n, numeric)    # 1 = flickering light
 
-create_array(v_pal, 8, string)
-v_pal[0] = "dark_gray"
-v_pal[1] = "gray"
-v_pal[2] = "dark_brown"
-v_pal[3] = "maroon"
-v_pal[4] = "lime"
-v_pal[5] = "olive"
-v_pal[6] = "standard_brown"
-v_pal[7] = "silver"
+# Floor / ceiling base colours (r, g, b), by palette index
+#   0 dark concrete  1 grey concrete  2 dark earth  3 blood-red stone
+#   4 acid (nukage)  5 olive slime    6 brown dirt  7 steel plate
+create_array(v_bfr, 8, numeric)
+create_array(v_bfg, 8, numeric)
+create_array(v_bfb, 8, numeric)
+def setfl(v_q, v_qr, v_qg, v_qb) {
+    v_bfr[v_q] = v_qr
+    v_bfg[v_q] = v_qg
+    v_bfb[v_q] = v_qb
+}
+call setfl(0, 62, 60, 56)
+call setfl(1, 112, 106, 98)
+call setfl(2, 88, 64, 42)
+call setfl(3, 115, 38, 32)
+call setfl(4, 125, 205, 40)
+call setfl(5, 108, 112, 55)
+call setfl(6, 128, 88, 52)
+call setfl(7, 165, 170, 178)
 
 # Materials: main colour, joint colour, course height, block width, stagger
-create_array(v_mc1, 7, string)
-create_array(v_mc2, 7, string)
 create_array(v_mco, 7, numeric)
 create_array(v_mw, 7, numeric)
 create_array(v_mst, 7, numeric)
-v_mc1[1] = "silver"
-v_mc2[1] = "dark_gray"
 v_mco[1] = 0.5
 v_mw[1] = 0.5
 v_mst[1] = 0
-v_mc1[2] = "standard_brown"
-v_mc2[2] = "dark_brown"
 v_mco[2] = 0.33
 v_mw[2] = 0.5
 v_mst[2] = 0.5
-v_mc1[3] = "gray"
-v_mc2[3] = "dark_gray"
 v_mco[3] = 0.5
 v_mw[3] = 1.0
 v_mst[3] = 0.5
-v_mc1[4] = "crimson"
-v_mc2[4] = "maroon"
 v_mco[4] = 0.25
 v_mw[4] = 0.5
 v_mst[4] = 0.5
-v_mc1[5] = "bronze"
-v_mc2[5] = "dark_brown"
 v_mco[5] = 1.0
 v_mw[5] = 1.0
 v_mst[5] = 0
-v_mc1[6] = "dark_gray"
-v_mc2[6] = "black"
 v_mco[6] = 0.3
 v_mw[6] = 0.25
 v_mst[6] = 0
+
+# Material base colours: main face (bm) and joint / mortar (bj)
+#   1 tech panels: cool steel     2 brown stone      3 grey blocks
+#   4 red brick                   5 wooden risers    6 gunmetal duct
+create_array(v_bmr, 7, numeric)
+create_array(v_bmg, 7, numeric)
+create_array(v_bmb, 7, numeric)
+create_array(v_bjr, 7, numeric)
+create_array(v_bjg, 7, numeric)
+create_array(v_bjb, 7, numeric)
+def setmat(v_q, v_qr, v_qg, v_qb, v_jr, v_jg, v_jb) {
+    v_bmr[v_q] = v_qr
+    v_bmg[v_q] = v_qg
+    v_bmb[v_q] = v_qb
+    v_bjr[v_q] = v_jr
+    v_bjg[v_q] = v_jg
+    v_bjb[v_q] = v_jb
+}
+call setmat(0, 100, 100, 100, 40, 40, 40)
+call setmat(1, 160, 170, 182, 58, 64, 76)
+call setmat(2, 158, 104, 58, 74, 46, 26)
+call setmat(3, 128, 125, 116, 58, 56, 52)
+call setmat(4, 172, 62, 46, 74, 30, 24)
+call setmat(5, 175, 115, 52, 88, 56, 24)
+call setmat(6, 92, 102, 90, 28, 32, 28)
+
+# ---------------- Colour tables ----------------
+# Torchlight warmth has 6 levels (0 = none .. 5 = full). A warm colour is
+# the base pulled toward a torch-lit tint (red up, blue down).
+v_nwl = 6
+# walls: index ((material * 2 + side) * 6 + level); side 1 is a touch cooler
+create_array(v_wallc, 7 * 2 * 6, string)
+# joints and step lips: index (material * 6 + level)
+create_array(v_jointc, 7 * 6, string)
+create_array(v_lipc, 7 * 6, string)
+# floors / ceilings: index (palette * 6 + level)
+create_array(v_flc, 8 * 6, string)
+# warmed: reads v_qr, v_qg, v_qb (base colour) and v_qwm (warmth 0..1),
+# writes v_cr, v_cg, v_cb. No parameters, so its results stay global.
+def warmed {
+    v_cr = min(v_qr * (1 + v_qwm * 0.55) + v_qwm * 25, 255)
+    v_cg = min(v_qg * (1 + v_qwm * 0.05), 255)
+    v_cb = v_qb * (1 - v_qwm * 0.45)
+}
+for v_q in (0, 6, 1)
+    for v_tw in (0, 5, 1)
+        v_wlv = v_tw / 5
+        v_qr = v_bmr[v_q]
+        v_qg = v_bmg[v_q]
+        v_qb = v_bmb[v_q]
+        v_qwm = v_wlv
+        call warmed
+        v_wallc[(v_q * 2) * 6 + v_tw] = rgb(v_cr, v_cg, v_cb)
+        v_wallc[(v_q * 2 + 1) * 6 + v_tw] = rgb(v_cr * 0.9, v_cg * 0.95, min(v_cb * 1.06 + 6, 255))
+        v_lipc[v_q * 6 + v_tw] = rgb(v_cr + (255 - v_cr) * 0.35, v_cg + (240 - v_cg) * 0.35, v_cb + (215 - v_cb) * 0.35)
+        v_qr = v_bjr[v_q]
+        v_qg = v_bjg[v_q]
+        v_qb = v_bjb[v_q]
+        call warmed
+        v_jointc[v_q * 6 + v_tw] = rgb(v_cr, v_cg, v_cb)
+    endfor v_tw
+endfor v_q
+for v_q in (0, 7, 1)
+    for v_tw in (0, 5, 1)
+        v_qr = v_bfr[v_q]
+        v_qg = v_bfg[v_q]
+        v_qb = v_bfb[v_q]
+        v_qwm = v_tw / 5
+        call warmed
+        v_flc[v_q * 6 + v_tw] = rgb(v_cr, v_cg, v_cb)
+    endfor v_tw
+endfor v_q
+
+# Dusk sky: one colour and brightness per screen row (relative to horizon)
+create_array(v_skyc, 41, string)
+create_array(v_skyi, 41, numeric)
+for v_q in (0, 40, 1)
+    if v_q < 12 then
+        v_wlv = v_q / 12
+        v_skyc[v_q] = rgb(22 + v_wlv * 50, 24 + v_wlv * 14, 78 + v_wlv * 45)
+    elseif v_q < 21 then
+        v_wlv = (v_q - 12) / 9
+        v_skyc[v_q] = rgb(72 + v_wlv * 85, 38 + v_wlv * 22, 123 + v_wlv * 5)
+    elseif v_q < 27 then
+        v_wlv = (v_q - 21) / 6
+        v_skyc[v_q] = rgb(157 + v_wlv * 83, 60 + v_wlv * 35, 128 - v_wlv * 33)
+    elseif v_q < 31 then
+        v_wlv = (v_q - 27) / 4
+        v_skyc[v_q] = rgb(240 + v_wlv * 15, 95 + v_wlv * 55, 95 - v_wlv * 25)
+    else
+        v_wlv = min((v_q - 31) / 6, 1)
+        v_skyc[v_q] = rgb(255, 150 + v_wlv * 45, 70 + v_wlv * 50)
+    endif
+    v_skyi[v_q] = 34 + min(v_q / 32, 1) * 46
+endfor v_q
 
 # Fill a rectangle of cells (v_ax0..v_ax1, v_ay0..v_ay1) with the current
 # room settings v_af (floor), v_ac (ceiling), v_al (light), v_am (material),
@@ -449,6 +550,27 @@ v_qx = 26.4
 v_qy = 25.6
 call add_sprite
 
+# ---------------- Torchlight warmth map ----------------
+# Each cell gets a warmth 0..1 from its nearest torch (falls off over ~3.5
+# cells). Worked out once; the torches' flicker scales it every frame.
+create_array(v_warm, v_n, numeric)
+for v_q in (0, v_n - 1, 1)
+    v_warm[v_q] = 0
+endfor v_q
+for v_k in (0, v_nspr - 1, 1)
+    if v_spt[v_k] == 2 then
+        for v_yy in (max(int(v_spy[v_k]) - 4, 0), min(int(v_spy[v_k]) + 4, v_h - 1), 1)
+            for v_xx in (max(int(v_spx[v_k]) - 4, 0), min(int(v_spx[v_k]) + 4, v_w - 1), 1)
+                v_cr = sqrt(pow(v_xx + 0.5 - v_spx[v_k], 2) + pow(v_yy + 0.5 - v_spy[v_k], 2))
+                v_cg = pow(max(1 - v_cr / 3.5, 0), 1.4)
+                v_q = v_yy * v_w + v_xx
+                v_warm[v_q] = max(v_warm[v_q], v_cg)
+            endfor v_xx
+        endfor v_yy
+    endif
+endfor v_k
+v_tflk = 1
+
 # ---------------- Tour path ----------------
 v_np = 39
 create_array(v_wpx, v_np, numeric)
@@ -738,11 +860,16 @@ def draw_face {
             v_bu = v_fu / v_mw[v_fm] + v_mst[v_fm] * (v_fk % 2)
             v_tone = 0.84 + ((floor(v_bu) * 3 + v_fk * 5) % 3) * 0.07
             if v_bu - floor(v_bu) < 0.07 then
-                draw_line(v_x, v_r0, v_x, v_r1, v_mc2[v_fm], v_fi * 0.55)
+                draw_line(v_x, v_r0, v_x, v_r1, v_jointc[v_fm * 6 + v_wl], v_fi * 0.7)
             else
-                draw_line(v_x, v_r0, v_x, v_r1, v_mc1[v_fm], v_fi * v_tone)
+                draw_line(v_x, v_r0, v_x, v_r1, v_wallc[(v_fm * 2 + v_side) * 6 + v_wl], v_fi * v_tone)
                 if v_r0 == ceil(v_ya) and v_r1 > v_r0 then
-                    mplot(v_x, v_r0, v_mc2[v_fm], v_fi * 0.55)
+                    if v_lip == 1 and v_fk == v_k1 then
+                        # lit nose of a step
+                        mplot(v_x, v_r0, v_lipc[v_fm * 6 + v_wl], min(v_fi * 1.1, 100))
+                    else
+                        mplot(v_x, v_r0, v_jointc[v_fm * 6 + v_wl], v_fi * 0.7)
+                    endif
                 endif
             endif
         endif
@@ -762,6 +889,8 @@ def render {
         v_flick = 0.3
     endif
     v_acid = 0.8 + sin(v_t * 0.05) * 0.2
+    # torchlight flicker, shared by every torch-lit surface
+    v_tflk = 0.82 + sin(v_t * 0.9) * 0.1 + sin(v_t * 2.3) * 0.08
     for v_x in (0, 63, 1)
         v_cx = (v_x + 0.5) / 32 - 1
         v_rdx = v_dirx + v_plx * v_cx
@@ -827,11 +956,14 @@ def render {
                 v_r1 = min(ceil(v_hz + (v_ez - v_pf) * v_sc / v_dprev) - 1, v_wb)
                 if v_r0 <= v_r1 then
                     v_fcol = v_fc[v_pc]
-                    v_fi = v_light * v_fog * (88 - ((v_mx + v_my) % 2) * 14)
+                    v_tw = v_warm[v_pc] * v_tflk
+                    v_wl = min(floor(v_tw * 5 + 0.5), 5)
+                    v_fi = min(v_light * v_fog * (88 - ((v_mx + v_my) % 2) * 14) * (1 + v_tw * 0.3), 100)
                     if v_fcol == 4 then
                         v_fi = 100 * v_acid * max(v_fog, 0.5)
+                        v_wl = 0
                     endif
-                    draw_line(v_x, v_r0, v_x, v_r1, v_pal[v_fcol], v_fi)
+                    draw_line(v_x, v_r0, v_x, v_r1, v_flc[v_fcol * 6 + v_wl], v_fi)
                 endif
                 v_wb = min(v_wb, ceil(v_ya) - 1)
             endif
@@ -842,22 +974,15 @@ def render {
                 v_r1 = min(ceil(v_yb) - 1, v_wb)
                 if v_r0 <= v_r1 then
                     if v_sky[v_pc] == 1 then
-                        v_my2 = (v_r0 + v_r1) * 0.5 - v_hz + 32
-                        if v_my2 < 9 then
-                            draw_line(v_x, v_r0, v_x, v_r1, navy, 30)
-                        elseif v_my2 < 16 then
-                            draw_line(v_x, v_r0, v_x, v_r1, indigo, 40)
-                        elseif v_my2 < 22 then
-                            draw_line(v_x, v_r0, v_x, v_r1, purple, 50)
-                        elseif v_my2 < 26 then
-                            draw_line(v_x, v_r0, v_x, v_r1, rose, 55)
-                        elseif v_my2 < 29 then
-                            draw_line(v_x, v_r0, v_x, v_r1, orange, 68)
-                        else
-                            draw_line(v_x, v_r0, v_x, v_r1, peach, 78)
-                        endif
+                        # smooth dusk gradient, one pixel per row
+                        for v_sr in (v_r0, v_r1, 1)
+                            v_si2 = min(max(int(v_sr - v_hz + 32), 0), 40)
+                            mplot(v_x, v_sr, v_skyc[v_si2], v_skyi[v_si2])
+                        endfor v_sr
                     else
-                        draw_line(v_x, v_r0, v_x, v_r1, v_pal[v_cc[v_pc]], v_light * v_fog * 60)
+                        v_tw = v_warm[v_pc] * v_tflk
+                        v_wl = min(floor(v_tw * 5 + 0.5), 5)
+                        draw_line(v_x, v_r0, v_x, v_r1, v_flc[v_cc[v_pc] * 6 + v_wl], min(v_light * v_fog * 60 * (1 + v_tw * 0.3), 100))
                     endif
                 endif
                 v_wt = max(v_wt, ceil(v_yb))
@@ -874,7 +999,10 @@ def render {
                 v_fu = v_fu - floor(v_fu)
                 v_fm = v_mat[v_nc]
                 v_fd = v_d / v_maxd
-                v_fi = min(v_light * 1.15, 1) * (1 - v_fd * 0.75 - v_fd * v_fd * 0.25) * (100 - v_side * 22)
+                v_tw = max(v_warm[v_pc], v_warm[v_nc]) * v_tflk
+                v_wl = min(floor(v_tw * 5 + 0.5), 5)
+                v_fi = min(min(v_light * 1.15, 1) * (1 - v_fd * 0.75 - v_fd * v_fd * 0.25) * (100 - v_side * 22) * (1 + v_tw * 0.3), 100)
+                v_lip = 0
                 if v_ncl <= v_nf then
                     # solid wall: fills the rest of the window
                     v_h0 = v_pf
@@ -884,10 +1012,12 @@ def render {
                     v_zcl = v_d
                 else
                     if v_nf > v_pf then
-                        # step up
+                        # step up: its top edge gets a lit lip
                         v_h0 = v_pf
                         v_h1 = v_nf
+                        v_lip = 1
                         call draw_face
+                        v_lip = 0
                         v_wb = min(v_wb, ceil(v_hz - (v_nf - v_ez) * v_sc / v_d) - 1)
                     endif
                     if v_ncl < v_pcl then
@@ -930,24 +1060,32 @@ def draw_sprites {
                         # barrel
                         v_bw = max(v_s * 0.36, 1)
                         v_bh = max(v_s * 0.5, 1)
-                        draw_rectangle(v_sx - v_bw / 2, v_base - v_bh, v_bw, v_bh, olive, v_si * 0.9, true)
-                        draw_rectangle(v_sx - v_bw / 2, v_base - v_bh * 0.72, v_bw, max(v_bh * 0.1, 1), dark_gray, v_si, true)
-                        draw_rectangle(v_sx - v_bw / 2, v_base - v_bh * 0.32, v_bw, max(v_bh * 0.1, 1), dark_gray, v_si, true)
-                        draw_rectangle(v_sx - v_bw / 2, v_base - v_bh, v_bw, max(v_bh * 0.08, 1), lime, v_si, true)
+                        draw_rectangle(v_sx - v_bw / 2, v_base - v_bh, v_bw, v_bh, v_barrel, v_si * 0.9, true)
+                        draw_rectangle(v_sx - v_bw / 2, v_base - v_bh * 0.72, v_bw, max(v_bh * 0.1, 1), v_barrel_band, v_si, true)
+                        draw_rectangle(v_sx - v_bw / 2, v_base - v_bh * 0.32, v_bw, max(v_bh * 0.1, 1), v_barrel_band, v_si, true)
+                        draw_rectangle(v_sx - v_bw / 2, v_base - v_bh, v_bw, max(v_bh * 0.08, 1), v_barrel_ooze, v_si, true)
                     else
                         # torch: pole and a flickering flame
                         v_top = v_base - v_s * 0.75
-                        draw_line(v_sx, v_base, v_sx, v_top, dark_gray, v_si)
+                        draw_line(v_sx, v_base, v_sx, v_top, v_torch_pole, v_si)
                         v_fl = 0.8 + sin(v_t * 0.9 + v_k * 3) * 0.2
                         v_fr = max(v_s * 0.07, 1)
-                        draw_circle(v_sx, v_top - v_fr, v_fr * 1.6, orange, 55 * v_fl, true)
-                        draw_circle(v_sx, v_top - v_fr, v_fr, yellow, 100 * v_fl, true)
+                        draw_circle(v_sx, v_top - v_fr, v_fr * 1.6, v_flame_out, 55 * v_fl, true)
+                        draw_circle(v_sx, v_top - v_fr, v_fr, v_flame_in, 100 * v_fl, true)
                     endif
                 endif
             endif
         endif
     endfor v_k
 }
+
+# sprite colours
+v_barrel = rgb(88, 108, 62)
+v_barrel_band = rgb(48, 50, 44)
+v_barrel_ooze = rgb(140, 225, 50)
+v_torch_pole = rgb(72, 66, 60)
+v_flame_out = rgb(255, 115, 25)
+v_flame_in = rgb(255, 220, 120)
 
 # ---------------- Main loop ----------------
 while true then

@@ -13,9 +13,25 @@
 # Extras: cloud bands, day/night terminator, city lights on the dark side and
 # a thin atmosphere halo.
 # ==============================================================================
+#
+# True-color version of Spinning_Earth.pix: the globe uses natural ocean
+# blue, meadow and forest greens, sandy deserts, khaki highlands and a
+# real earth brown (old brown was brick red), with a soft blue atmosphere
+# and pale violet stars.
 
 clear()
 fps(45)
+
+
+# ---------------- True-color palette ----------------
+v_se_ocean = rgb(20, 70, 185)
+v_se_land = rgb(95, 175, 60)
+v_se_forest = rgb(35, 120, 50)
+v_se_desert = rgb(215, 185, 120)
+v_se_highland = rgb(135, 130, 70)
+v_se_earth = rgb(130, 90, 55)
+v_se_atmo = rgb(100, 180, 255)
+v_se_star = rgb(200, 170, 255)
 
 # ---------------- tunable settings ----------------
 v_radius = 24            # planet radius in pixels (sprite is 52x52)
@@ -42,7 +58,7 @@ def show_loading {
     v_pctn = int(v_pct)
     v_bw = int(46 * v_pct / 100)
     begin_frame
-        draw_text(32, 4, "EARTH", tiny64_font, v_fs + 2, sky_blue, 100, NORMAL, CENTER)
+        draw_text(32, 4, "EARTH", tiny64_font, v_fs + 2, v_se_atmo, 100, NORMAL, CENTER)
         draw_text(32, 20, v_status, tiny64_font, v_fs, white, 100, NORMAL, CENTER)
         draw_text(32, 29, v_detail, tiny64_font, v_fs, gray, 80, NORMAL, CENTER)
         draw_text(30, 40, v_pctn, tiny64_font, v_fs, yellow, 100, NORMAL, RIGHT)
@@ -453,19 +469,19 @@ v_clon[37] = -80.2
 # Plot a surface class at (v_xx, v_yy) with shade v_s (used for thin clouds)
 def plot_class {
     if v_kk == 0 then
-        plot(v_xx, v_yy, royal_blue, v_s)
+        plot(v_xx, v_yy, v_se_ocean, v_s)
     elseif v_kk == 1 then
-        plot(v_xx, v_yy, green, v_s)
+        plot(v_xx, v_yy, v_se_land, v_s)
     elseif v_kk == 2 then
-        plot(v_xx, v_yy, forest_green, v_s)
+        plot(v_xx, v_yy, v_se_forest, v_s)
     elseif v_kk == 3 then
-        plot(v_xx, v_yy, tan, v_s)
+        plot(v_xx, v_yy, v_se_desert, v_s)
     elseif v_kk == 4 then
         plot(v_xx, v_yy, white, v_s)
     elseif v_kk == 5 then
-        plot(v_xx, v_yy, olive, v_s)
+        plot(v_xx, v_yy, v_se_highland, v_s)
     else
-        plot(v_xx, v_yy, brown, v_s)
+        plot(v_xx, v_yy, v_se_earth, v_s)
     endif
 }
 
@@ -477,19 +493,19 @@ def draw_earth {
         v_k = v_map[v_m]
         v_s = v_sh[v_i]
         if v_k == 0 then
-            plot(v_gx[v_i], v_gy[v_i], royal_blue, v_s)
+            plot(v_gx[v_i], v_gy[v_i], v_se_ocean, v_s)
         elseif v_k == 1 then
-            plot(v_gx[v_i], v_gy[v_i], green, v_s)
+            plot(v_gx[v_i], v_gy[v_i], v_se_land, v_s)
         elseif v_k == 2 then
-            plot(v_gx[v_i], v_gy[v_i], forest_green, v_s)
+            plot(v_gx[v_i], v_gy[v_i], v_se_forest, v_s)
         elseif v_k == 3 then
-            plot(v_gx[v_i], v_gy[v_i], tan, v_s)
+            plot(v_gx[v_i], v_gy[v_i], v_se_desert, v_s)
         elseif v_k == 4 then
             plot(v_gx[v_i], v_gy[v_i], white, v_s)
         elseif v_k == 5 then
-            plot(v_gx[v_i], v_gy[v_i], olive, v_s)
+            plot(v_gx[v_i], v_gy[v_i], v_se_highland, v_s)
         elseif v_k == 6 then
-            plot(v_gx[v_i], v_gy[v_i], brown, v_s)
+            plot(v_gx[v_i], v_gy[v_i], v_se_earth, v_s)
         elseif v_k == 99 then
             plot(v_gx[v_i], v_gy[v_i], white, v_s)
         else
@@ -508,7 +524,7 @@ def draw_earth {
     # Atmosphere halo
     for v_j in (0, v_nh - 1, 1)
         v_t = v_hi[v_j]
-        plot(v_hx_p[v_j], v_hy_p[v_j], sky_blue, v_t)
+        plot(v_hx_p[v_j], v_hy_p[v_j], v_se_atmo, v_t)
     endfor v_j
 
     # City lights on the night side
@@ -881,9 +897,9 @@ for v_i in (0, 79, 1)
     v_sb = random(12, 65, 0)
     v_sc = random(0, 3, 0)
     if v_sc == 0 then
-        plot(v_sx, v_sy, sky_blue, v_sb)
+        plot(v_sx, v_sy, v_se_atmo, v_sb)
     elseif v_sc == 1 then
-        plot(v_sx, v_sy, lavender, v_sb)
+        plot(v_sx, v_sy, v_se_star, v_sb)
     else
         plot(v_sx, v_sy, white, v_sb)
     endif

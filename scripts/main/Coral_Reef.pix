@@ -17,8 +17,42 @@
 #     ripples are a sum of moving sine waves where the peaks light up.
 #   - Fish are drawn from ellipses and lines. Their tails beat while they
 #     swim, and they squash flat as they turn around.
+#
+# True-color version of Coral_Reef.pix: the water blends turquoise near the
+# surface to deep ocean blue (no more spectral hue steps), the corals use
+# living-coral pinks, oranges, golds and violets (old lavender was really
+# magenta), the reef fish have true tang / damsel colors, the sand is warm
+# beige, and the turtle, seaweed, jellyfish and silver school are tinted
+# naturally.
 
 fps(60)
+
+# ---------------- True-color palette ----------------
+v_sand_col = rgb(215, 190, 140)
+v_sand_hi = rgb(240, 215, 170)
+v_rock = rgb(110, 115, 122)
+v_rock_hi = rgb(160, 165, 168)
+v_seagrass_patch = rgb(40, 150, 130)
+v_weed_stem = rgb(40, 135, 60)
+v_weed_leaf = rgb(95, 175, 70)
+v_jelly_tent = rgb(195, 145, 245)
+v_jelly_body = rgb(170, 90, 235)
+v_jelly_top = rgb(255, 140, 205)
+v_flipper = rgb(125, 145, 60)
+v_shell = rgb(70, 115, 55)
+v_shell_spot = rgb(175, 125, 60)
+v_silver = rgb(205, 220, 235)
+v_school_tail = rgb(130, 145, 160)
+v_bubble = rgb(150, 220, 255)
+v_speck = rgb(190, 205, 215)
+
+# water colour per row: turquoise near the surface -> deep ocean blue
+create_array(v_wtab, 64, string)
+for v_y in (0, 63, 1)
+    v_f = min(v_y / 55, 1)
+    v_wtab[v_y] = rgb(30 - v_f * 20, 215 - v_f * 140, 235 - v_f * 50)
+endfor v_y
+
 throttle(0)
 
 v_pace = 1.7
@@ -82,14 +116,14 @@ create_array(v_qbl, 40, numeric)
 create_array(v_qbd, 40, numeric)
 
 create_array(v_palette, 8, string)
-v_palette[0] = "magenta"
-v_palette[1] = "coral"
-v_palette[2] = "orange"
-v_palette[3] = "violet"
-v_palette[4] = "pink"
-v_palette[5] = "gold"
-v_palette[6] = "salmon"
-v_palette[7] = "lavender"
+v_palette[0] = rgb(235, 60, 170)
+v_palette[1] = rgb(255, 110, 85)
+v_palette[2] = rgb(255, 145, 40)
+v_palette[3] = rgb(160, 80, 235)
+v_palette[4] = rgb(255, 120, 170)
+v_palette[5] = rgb(250, 200, 60)
+v_palette[6] = rgb(255, 150, 115)
+v_palette[7] = rgb(190, 130, 240)
 
 def grow_branches {
     # grow one branching coral of size v_gsz into the segment list
@@ -198,37 +232,37 @@ for v_k in (0, v_nfish - 1, 1)
     if v_kd == 0 then
         v_fsl[v_k] = 3.5
         v_fsh[v_k] = 3
-        v_fcb[v_k] = "yellow"
+        v_fcb[v_k] = rgb(255, 220, 40)
         v_fcs[v_k] = "black"
-        v_fct[v_k] = "gold"
+        v_fct[v_k] = rgb(255, 175, 30)
         v_fsv[v_k] = 0.12
     elseif v_kd == 1 then
         v_fsl[v_k] = 4
         v_fsh[v_k] = 2.5
-        v_fcb[v_k] = "royal_blue"
-        v_fcs[v_k] = "gold"
-        v_fct[v_k] = "azure"
+        v_fcb[v_k] = rgb(40, 90, 235)
+        v_fcs[v_k] = rgb(255, 205, 40)
+        v_fct[v_k] = rgb(90, 195, 255)
         v_fsv[v_k] = 0.15
     elseif v_kd == 2 then
         v_fsl[v_k] = 5
         v_fsh[v_k] = 1.8
-        v_fcb[v_k] = "crimson"
-        v_fcs[v_k] = "salmon"
-        v_fct[v_k] = "red"
+        v_fcb[v_k] = rgb(215, 40, 55)
+        v_fcs[v_k] = rgb(255, 145, 115)
+        v_fct[v_k] = rgb(235, 55, 40)
         v_fsv[v_k] = 0.2
     elseif v_kd == 3 then
         v_fsl[v_k] = 2.2
         v_fsh[v_k] = 1.4
-        v_fcb[v_k] = "azure"
-        v_fcs[v_k] = "cyan"
-        v_fct[v_k] = "sky_blue"
+        v_fcb[v_k] = rgb(80, 200, 255)
+        v_fcs[v_k] = rgb(110, 240, 255)
+        v_fct[v_k] = rgb(60, 150, 255)
         v_fsv[v_k] = 0.18
     else
         v_fsl[v_k] = 6
         v_fsh[v_k] = 2.8
-        v_fcb[v_k] = "turquoise"
-        v_fcs[v_k] = "magenta"
-        v_fct[v_k] = "pink"
+        v_fcb[v_k] = rgb(40, 220, 200)
+        v_fcs[v_k] = rgb(225, 60, 190)
+        v_fct[v_k] = rgb(255, 130, 180)
         v_fsv[v_k] = 0.1
     endif
 endfor v_k
@@ -289,7 +323,7 @@ def draw_water {
     # sunlight shafts: slanted bands that sway; drawn row by row as brighter water
     for v_y in (0, v_sandy + 4, 1)
         # hue shifts from turquoise-blue near the surface to deep blue
-        v_wc = 52 + int(v_y * 0.16)
+        v_wc = v_wtab[v_y]
         v_wi = 48 - v_y * 0.55
         draw_line(0, v_y, 63, v_y, v_wc, v_wi)
         v_rb = 16 * (1 - v_y / 62)
@@ -309,7 +343,7 @@ def draw_water {
         if v_sv > 1.1 then
             mplot(v_x, 0, white, 70)
         elseif v_sv > 0.3 then
-            mplot(v_x, 0, sky_blue, 60)
+            mplot(v_x, 0, v_bubble, 60)
         endif
     endfor v_x
 }
@@ -319,7 +353,7 @@ def draw_far_reef {
     for v_k in (0, v_nfar - 1, 1)
         v_xx = v_fx[v_k] - v_off
         if v_xx > -12 and v_xx < 76 then
-            draw_ellipse(v_xx, v_sandy - 1, v_fw[v_k], v_fh[v_k], teal, 18, true, 0)
+            draw_ellipse(v_xx, v_sandy - 1, v_fw[v_k], v_fh[v_k], v_seagrass_patch, 18, true, 0)
         endif
     endfor v_k
 }
@@ -328,8 +362,8 @@ def draw_sand {
     for v_x in (0, 63, 1)
         v_wx = v_x + v_cam
         v_top = v_sand[int(v_wx)]
-        draw_line(v_x, v_top, v_x, 63, tan, 34)
-        mplot(v_x, v_top, peach, 45)
+        draw_line(v_x, v_top, v_x, 63, v_sand_col, 34)
+        mplot(v_x, v_top, v_sand_hi, 45)
     endfor v_x
     # rippling light on the sand
     for v_y in (v_sandy - 1, 63, 1)
@@ -338,7 +372,7 @@ def draw_sand {
             if v_y > v_sand[int(v_wx)] then
                 v_cv = sin(v_wx * 0.35 + v_y * 0.6 + v_t * 0.05) + sin(v_wx * 0.22 - v_y * 0.9 - v_t * 0.04) + sin((v_wx + v_y) * 0.13 + v_t * 0.03)
                 if v_cv > 1.5 then
-                    draw_line(v_x, v_y, v_x + 1, v_y, peach, 62 - (v_y - v_sandy) * 2)
+                    draw_line(v_x, v_y, v_x + 1, v_y, v_sand_hi, 62 - (v_y - v_sandy) * 2)
                 endif
             endif
         endfor v_x
@@ -362,8 +396,8 @@ def draw_reef {
     for v_k in (0, v_nrock - 1, 1)
         v_xx = v_rkx[v_k] - v_off
         if v_xx > -12 and v_xx < 76 then
-            draw_ellipse(v_xx, v_sandy, v_rkw[v_k], v_rkh[v_k], gray, 26, true, 0)
-            draw_ellipse(v_xx - 1, v_sandy - 1, v_rkw[v_k] * 0.6, v_rkh[v_k] * 0.5, light_gray, 22, true, 0)
+            draw_ellipse(v_xx, v_sandy, v_rkw[v_k], v_rkh[v_k], v_rock, 26, true, 0)
+            draw_ellipse(v_xx - 1, v_sandy - 1, v_rkw[v_k] * 0.6, v_rkh[v_k] * 0.5, v_rock_hi, 22, true, 0)
         endif
     endfor v_k
     for v_k in (0, v_ncor - 1, 1)
@@ -419,11 +453,11 @@ def draw_plants {
                 v_ang = -1.5708 + sin(v_t * 0.03 + v_kph[v_k] + v_g * 0.45) * 0.08 * v_g
                 v_nx = v_px + cos(v_ang) * 3
                 v_ny = v_py + sin(v_ang) * 3
-                draw_line(v_px, v_py, v_nx, v_ny, forest_green, 70)
+                draw_line(v_px, v_py, v_nx, v_ny, v_weed_stem, 70)
                 if v_g % 2 == 0 then
-                    draw_line(v_nx, v_ny, v_nx + 2, v_ny - 1, green, 55)
+                    draw_line(v_nx, v_ny, v_nx + 2, v_ny - 1, v_weed_leaf, 55)
                 else
-                    draw_line(v_nx, v_ny, v_nx - 2, v_ny - 1, green, 55)
+                    draw_line(v_nx, v_ny, v_nx - 2, v_ny - 1, v_weed_leaf, 55)
                 endif
                 v_px = v_nx
                 v_py = v_ny
@@ -536,8 +570,8 @@ def draw_school {
             if (int(v_t * 0.3) + v_k) % 7 == 0 then
                 v_glint = 100
             endif
-            draw_line(v_xx - v_sldir, v_scy[v_k], v_xx + v_sldir, v_scy[v_k], silver, v_glint)
-            mplot(v_xx - v_sldir * 2, v_scy[v_k], gray, 50)
+            draw_line(v_xx - v_sldir, v_scy[v_k], v_xx + v_sldir, v_scy[v_k], v_silver, v_glint)
+            mplot(v_xx - v_sldir * 2, v_scy[v_k], v_school_tail, 50)
         endif
     endfor v_k
 }
@@ -563,10 +597,10 @@ def draw_jellies {
             for v_g in (0, 3, 1)
                 v_gx = v_xx - 2 + v_g * 1.3
                 v_wv = sin(v_t * 0.05 + v_g + v_k) * 1.2
-                draw_line(v_gx, v_yy + 1, v_gx + v_wv, v_yy + 6 + v_g % 2, lavender, 35)
+                draw_line(v_gx, v_yy + 1, v_gx + v_wv, v_yy + 6 + v_g % 2, v_jelly_tent, 40)
             endfor v_g
-            draw_ellipse(v_xx, v_yy, v_bw, v_bh, violet, 45, true, 0)
-            draw_ellipse(v_xx, v_yy - 0.5, v_bw * 0.6, v_bh * 0.5, pink, 45, true, 0)
+            draw_ellipse(v_xx, v_yy, v_bw, v_bh, v_jelly_body, 50, true, 0)
+            draw_ellipse(v_xx, v_yy - 0.5, v_bw * 0.6, v_bh * 0.5, v_jelly_top, 50, true, 0)
         endif
     endfor v_k
 }
@@ -590,16 +624,16 @@ def draw_turtle {
         endif
         v_fl = sin(v_t * 0.05) * 2.5
         # flippers
-        draw_line(v_xx + v_tud * 2, v_tuy, v_xx + v_tud * 5, v_tuy - 2 - v_fl, olive, 45)
-        draw_line(v_xx + v_tud * 2, v_tuy + 1, v_xx + v_tud * 5, v_tuy + 3 + v_fl, olive, 45)
-        draw_line(v_xx - v_tud * 3, v_tuy + 1, v_xx - v_tud * 5, v_tuy + 3 - v_fl * 0.5, olive, 40)
+        draw_line(v_xx + v_tud * 2, v_tuy, v_xx + v_tud * 5, v_tuy - 2 - v_fl, v_flipper, 45)
+        draw_line(v_xx + v_tud * 2, v_tuy + 1, v_xx + v_tud * 5, v_tuy + 3 + v_fl, v_flipper, 45)
+        draw_line(v_xx - v_tud * 3, v_tuy + 1, v_xx - v_tud * 5, v_tuy + 3 - v_fl * 0.5, v_flipper, 40)
         # head
-        draw_circle(v_xx + v_tud * 6, v_tuy - 0.5, 1.2, olive, 50, true)
+        draw_circle(v_xx + v_tud * 6, v_tuy - 0.5, 1.2, v_flipper, 50, true)
         # shell with plates
-        draw_ellipse(v_xx, v_tuy, 5, 2.6, forest_green, 50, true, 0)
-        draw_ellipse(v_xx, v_tuy - 0.5, 3, 1.5, olive, 45, true, 0)
-        mplot(v_xx - 2, v_tuy, bronze, 50)
-        mplot(v_xx + 2, v_tuy, bronze, 50)
+        draw_ellipse(v_xx, v_tuy, 5, 2.6, v_shell, 55, true, 0)
+        draw_ellipse(v_xx, v_tuy - 0.5, 3, 1.5, v_flipper, 45, true, 0)
+        mplot(v_xx - 2, v_tuy, v_shell_spot, 55)
+        mplot(v_xx + 2, v_tuy, v_shell_spot, 55)
     endif
 }
 
@@ -614,7 +648,7 @@ def draw_particles {
         if v_xx >= 0 and v_xx <= 63 then
             mplot(v_xx, v_by[v_k], white, 70)
             if v_k % 3 == 0 then
-                mplot(v_xx, v_by[v_k] - 1, sky_blue, 50)
+                mplot(v_xx, v_by[v_k] - 1, v_bubble, 50)
             endif
         endif
     endfor v_k
@@ -623,7 +657,7 @@ def draw_particles {
         v_spy[v_k] = v_spy[v_k] + sin(v_t * 0.02 + v_k) * 0.02
         v_xx = v_spx[v_k] - v_cam * 0.95
         v_xx = v_xx - floor(v_xx / 64) * 64
-        mplot(v_xx, v_spy[v_k], light_gray, 22)
+        mplot(v_xx, v_spy[v_k], v_speck, 22)
     endfor v_k
 }
 

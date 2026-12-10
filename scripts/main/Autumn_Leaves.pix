@@ -1,4 +1,10 @@
-# Autumn Leaves - leaves tumbling down through a park at golden hour
+# Autumn Leaves (enhanced) - leaves tumbling down through a park at golden hour
+#
+# True-color version of Autumn_Leaves.pix: leaves, trees and leaf litter use
+# real fall colours (rust, burnt orange, ochre, butter yellow, crimson,
+# amber) instead of bright spectral hues, the sky blends soft blue -> dusty
+# rose -> orange -> gold, the grass is a dry olive-gold, and the sun and
+# lamp glow warm.
 #
 # A quiet park in autumn sunlight: a big old tree in front, glowing orange
 # and gold trees behind, a lamp post and a bench on the grass. Leaves of
@@ -27,62 +33,86 @@ v_pace = 1.7
 v_k = 1.7 / v_pace
 v_ground = 50
 
+# ---------------- True-color palette ----------------
+# fall colours for trees and leaf litter, with a lighter highlight of each
+create_array(v_fall, 6, string)
+create_array(v_fall_hi, 6, string)
+v_fall[0] = rgb(190, 70, 30)       # rust
+v_fall[1] = rgb(220, 110, 30)      # burnt orange
+v_fall[2] = rgb(200, 150, 40)      # ochre
+v_fall[3] = rgb(230, 180, 60)      # golden
+v_fall[4] = rgb(170, 40, 40)       # crimson
+v_fall[5] = rgb(240, 140, 50)      # amber
+v_fall_hi[0] = rgb(230, 120, 60)
+v_fall_hi[1] = rgb(250, 160, 70)
+v_fall_hi[2] = rgb(235, 195, 90)
+v_fall_hi[3] = rgb(250, 220, 120)
+v_fall_hi[4] = rgb(215, 80, 70)
+v_fall_hi[5] = rgb(255, 190, 100)
+v_bark = rgb(90, 60, 40)
+v_bark_hi = rgb(140, 95, 60)
+v_stem = rgb(110, 70, 40)
+v_grass = rgb(135, 150, 55)        # dry olive-gold autumn grass
+v_lamp = rgb(255, 205, 120)
+v_sun_outer = rgb(255, 170, 70)
+v_sun_inner = rgb(255, 225, 140)
+
 # ---------------- Leaf sprites (front cel 0, paler back cel 1) ----------------
 define_sprite(maple, 9, 9)
     sprite_cel(0)
-        draw_line(4, 0, 4, 8, 8, 95)
-        draw_line(1, 2, 7, 2, 8, 95)
-        draw_line(0, 4, 8, 4, 8, 95)
-        draw_line(2, 6, 6, 6, 8, 95)
-        draw_line(1, 3, 7, 3, 6, 95)
-        draw_line(2, 5, 6, 5, 6, 95)
-        plot(4, 1, 6, 95)
-        draw_line(4, 1, 4, 7, 2, 70)
-        plot(4, 8, wood_brown, 90)
+        draw_line(4, 0, 4, 8, rgb(230, 90, 30), 95)
+        draw_line(1, 2, 7, 2, rgb(230, 90, 30), 95)
+        draw_line(0, 4, 8, 4, rgb(230, 90, 30), 95)
+        draw_line(2, 6, 6, 6, rgb(230, 90, 30), 95)
+        draw_line(1, 3, 7, 3, rgb(205, 60, 25), 95)
+        draw_line(2, 5, 6, 5, rgb(205, 60, 25), 95)
+        plot(4, 1, rgb(205, 60, 25), 95)
+        draw_line(4, 1, 4, 7, rgb(140, 40, 20), 80)
+        plot(4, 8, v_stem, 90)
     sprite_cel(1)
-        draw_line(4, 0, 4, 8, 11, 70)
-        draw_line(1, 2, 7, 2, 11, 70)
-        draw_line(0, 4, 8, 4, 11, 70)
-        draw_line(2, 6, 6, 6, 11, 70)
-        draw_line(1, 3, 7, 3, 11, 60)
-        draw_line(2, 5, 6, 5, 11, 60)
-        plot(4, 8, wood_brown, 70)
+        draw_line(4, 0, 4, 8, rgb(240, 155, 85), 80)
+        draw_line(1, 2, 7, 2, rgb(240, 155, 85), 80)
+        draw_line(0, 4, 8, 4, rgb(240, 155, 85), 80)
+        draw_line(2, 6, 6, 6, rgb(240, 155, 85), 80)
+        draw_line(1, 3, 7, 3, rgb(240, 155, 85), 70)
+        draw_line(2, 5, 6, 5, rgb(240, 155, 85), 70)
+        plot(4, 8, v_stem, 70)
 endsprite
 
 define_sprite(oakleaf, 7, 9)
     sprite_cel(0)
-        draw_ellipse(3, 4, 2, 4, 14, 95, true, 0)
-        plot(0, 2, 14, 90)
-        plot(6, 3, 14, 90)
-        plot(0, 5, 14, 90)
-        plot(6, 6, 14, 90)
-        draw_line(3, 1, 3, 8, 10, 70)
+        draw_ellipse(3, 4, 2, 4, rgb(200, 135, 40), 95, true, 0)
+        plot(0, 2, rgb(200, 135, 40), 90)
+        plot(6, 3, rgb(200, 135, 40), 90)
+        plot(0, 5, rgb(200, 135, 40), 90)
+        plot(6, 6, rgb(200, 135, 40), 90)
+        draw_line(3, 1, 3, 8, rgb(140, 85, 30), 80)
     sprite_cel(1)
-        draw_ellipse(3, 4, 2, 4, 15, 65, true, 0)
-        plot(0, 2, 15, 60)
-        plot(6, 3, 15, 60)
-        draw_line(3, 1, 3, 8, 13, 50)
+        draw_ellipse(3, 4, 2, 4, rgb(225, 185, 105), 75, true, 0)
+        plot(0, 2, rgb(225, 185, 105), 70)
+        plot(6, 3, rgb(225, 185, 105), 70)
+        draw_line(3, 1, 3, 8, rgb(170, 120, 60), 60)
 endsprite
 
 define_sprite(birch, 6, 7)
     sprite_cel(0)
-        draw_ellipse(3, 3, 2, 3, 16, 95, true, 0)
-        plot(3, 0, 16, 95)
-        draw_line(3, 1, 3, 6, 13, 60)
+        draw_ellipse(3, 3, 2, 3, rgb(240, 200, 60), 95, true, 0)
+        plot(3, 0, rgb(240, 200, 60), 95)
+        draw_line(3, 1, 3, 6, rgb(180, 135, 45), 70)
     sprite_cel(1)
-        draw_ellipse(3, 3, 2, 3, 17, 65, true, 0)
-        draw_line(3, 1, 3, 6, 16, 50)
+        draw_ellipse(3, 3, 2, 3, rgb(245, 220, 140), 75, true, 0)
+        draw_line(3, 1, 3, 6, rgb(200, 170, 90), 60)
 endsprite
 
 define_sprite(redleaf, 7, 8)
     sprite_cel(0)
-        draw_ellipse(3, 4, 3, 3, 1, 95, true, 0)
-        plot(3, 0, 1, 95)
-        draw_line(3, 1, 3, 7, 97, 70)
-        plot(1, 3, 3, 80)
+        draw_ellipse(3, 4, 3, 3, rgb(190, 25, 30), 95, true, 0)
+        plot(3, 0, rgb(190, 25, 30), 95)
+        draw_line(3, 1, 3, 7, rgb(120, 15, 25), 80)
+        plot(1, 3, rgb(225, 75, 40), 85)
     sprite_cel(1)
-        draw_ellipse(3, 4, 3, 3, 4, 65, true, 0)
-        draw_line(3, 1, 3, 7, 3, 50)
+        draw_ellipse(3, 4, 3, 3, rgb(215, 95, 85), 75, true, 0)
+        draw_line(3, 1, 3, 7, rgb(170, 60, 50), 60)
 endsprite
 
 sprite_back_cel(maple, 1)
@@ -95,51 +125,62 @@ def draw_park {
     set_layer(0)
     # warm evening sky
     for v_y in (0, v_ground, 1)
-        # blue overhead through rose to orange near the ground
-        draw_line(0, v_y, 63, v_y, int(64 + v_y * 0.88) % 100, 28 + v_y * 0.55)
+        # soft blue overhead -> dusty rose -> orange -> gold near the ground
+        v_f = v_y / v_ground
+        if v_f < 0.5 then
+            v_u = v_f / 0.5
+            v_sc = rgb(60 + v_u * 140, 100 + v_u * 10, 200 - v_u * 50)
+        elseif v_f < 0.8 then
+            v_u = (v_f - 0.5) / 0.3
+            v_sc = rgb(200 + v_u * 55, 110 + v_u * 30, 150 - v_u * 70)
+        else
+            v_u = (v_f - 0.8) / 0.2
+            v_sc = rgb(255, 140 + v_u * 50, 80 + v_u * 10)
+        endif
+        draw_line(0, v_y, 63, v_y, v_sc, 40 + v_y * 0.8)
     endfor v_y
-    draw_circle(12, 34, 6, 13, 45, true)
-    draw_circle(12, 34, 4, 15, 75, true)
+    draw_circle(12, 34, 6, v_sun_outer, 55, true)
+    draw_circle(12, 34, 4, v_sun_inner, 85, true)
     # far trees: rounded canopies in fall colours
     for v_i in (0, 7, 1)
         v_tx = 4 + v_i * 8 + random(-2, 2, 0)
         v_ty = v_ground - random(12, 20, 0)
-        v_hue = 3 + random(0, 12, 0)
-        draw_line(v_tx, v_ty + 4, v_tx, v_ground, dark_brown, 45)
-        draw_circle(v_tx, v_ty, random(5, 7, 0), v_hue, 35, true)
-        draw_circle(v_tx - 2, v_ty - 2, 3, v_hue + 3, 45, true)
+        v_fc = random(0, 5, 0)
+        draw_line(v_tx, v_ty + 4, v_tx, v_ground, v_bark, 60)
+        draw_circle(v_tx, v_ty, random(5, 7, 0), v_fall[v_fc], 50, true)
+        draw_circle(v_tx - 2, v_ty - 2, 3, v_fall_hi[v_fc], 60, true)
     endfor v_i
     # grass with fallen leaf litter
     for v_y in (v_ground, 63, 1)
-        draw_line(0, v_y, 63, v_y, 24, 22 + (v_y - v_ground) * 1.5)
+        draw_line(0, v_y, 63, v_y, v_grass, 45 + (v_y - v_ground) * 1.5)
     endfor v_y
     for v_i in (0, 80, 1)
-        plot(random(0, 63, 0), random(v_ground + 1, 63, 0), random(2, 14, 0), random(30, 60, 0))
+        plot(random(0, 63, 0), random(v_ground + 1, 63, 0), v_fall[random(0, 5, 0)], random(40, 70, 0))
     endfor v_i
     # bench and lamp post
-    draw_line(40, v_ground + 2, 52, v_ground + 2, dark_brown, 70)
-    draw_line(40, v_ground - 1, 52, v_ground - 1, dark_brown, 60)
+    draw_line(40, v_ground + 2, 52, v_ground + 2, v_bark_hi, 70)
+    draw_line(40, v_ground - 1, 52, v_ground - 1, v_bark_hi, 60)
     draw_line(41, v_ground + 2, 41, v_ground + 5, black, 90)
     draw_line(51, v_ground + 2, 51, v_ground + 5, black, 90)
     draw_line(57, v_ground + 6, 57, v_ground - 18, black, 100)
-    draw_circle(57, v_ground - 19, 2, gold, 70, true)
+    draw_circle(57, v_ground - 19, 2, v_lamp, 85, true)
 }
 
 def draw_big_tree {
     set_layer(10)
     # trunk on the left, with a branch reaching across the top
     for v_x in (0, 6, 1)
-        draw_line(v_x, 63, v_x + 1, 0, dark_brown, 60 + v_x * 3)
+        draw_line(v_x, 63, v_x + 1, 0, v_bark, 60 + v_x * 3)
     endfor v_x
-    draw_line(7, 0, 8, 63, wood_brown, 45)
-    draw_line(6, 10, 30, 3, dark_brown, 80)
-    draw_line(6, 11, 30, 4, dark_brown, 70)
-    draw_line(18, 7, 26, 11, dark_brown, 70)
+    draw_line(7, 0, 8, 63, v_bark_hi, 55)
+    draw_line(6, 10, 30, 3, v_bark, 80)
+    draw_line(6, 11, 30, 4, v_bark, 70)
+    draw_line(18, 7, 26, 11, v_bark, 70)
     # a few clumps of leaves still on the branch
-    draw_circle(28, 4, 3, 6, 70, true)
-    draw_circle(22, 3, 2, 10, 75, true)
-    draw_circle(25, 10, 2, 3, 70, true)
-    draw_circle(12, 6, 3, 8, 70, true)
+    draw_circle(28, 4, 3, v_fall[1], 80, true)
+    draw_circle(22, 3, 2, v_fall[3], 80, true)
+    draw_circle(25, 10, 2, v_fall[0], 80, true)
+    draw_circle(12, 6, 3, v_fall[5], 80, true)
 }
 
 # ---------------- Leaves ----------------

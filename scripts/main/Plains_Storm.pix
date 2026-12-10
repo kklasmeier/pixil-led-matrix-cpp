@@ -14,8 +14,31 @@
 #   - Bolts are made by splitting a line again and again and nudging each
 #     new midpoint sideways, with a branch or two split off the same way.
 #   - One flash value brightens every part of the scene together.
+#
+# True-color version of Plains_Storm.pix: slate blue-grey storm clouds,
+# a sandy band of distant sky, prairie-gold land and grass, a pine-dark
+# tree, a red barn, a timber farmhouse with a warm window, blue-grey rain
+# and a violet-blue glow around the lightning.
 
 fps(60)
+
+# ---------------- True-color palette ----------------
+v_cloud = rgb(95, 105, 125)
+v_cloud_lit = rgb(175, 185, 205)
+v_far_sky = rgb(205, 175, 125)
+v_rain_curtain = rgb(105, 115, 135)
+v_prairie = rgb(125, 125, 55)
+v_grass_wave = rgb(195, 170, 100)
+v_grass = rgb(100, 145, 50)
+v_house = rgb(95, 62, 40)
+v_roof = rgb(110, 110, 122)
+v_window = rgb(255, 200, 90)
+v_barn = rgb(165, 35, 30)
+v_fence = rgb(145, 100, 60)
+v_tree = rgb(40, 100, 45)
+v_bolt_glow = rgb(175, 165, 255)
+v_rain = rgb(180, 195, 220)
+
 throttle(0)
 
 v_pace = 1.7
@@ -191,9 +214,9 @@ def draw_clouds {
                     v_b0 = v_shi[v_runs] * v_dark
                     call lit
                     if v_flash > 0.35 then
-                        draw_line(v_runx, v_y, v_x - 1, v_y, light_gray, v_li)
+                        draw_line(v_runx, v_y, v_x - 1, v_y, v_cloud_lit, v_li)
                     else
-                        draw_line(v_runx, v_y, v_x - 1, v_y, gray, v_li)
+                        draw_line(v_runx, v_y, v_x - 1, v_y, v_cloud, v_li)
                     endif
                 endif
                 v_runs = v_sh
@@ -205,7 +228,7 @@ def draw_clouds {
     for v_y in (v_ch, v_hz - 1, 1)
         v_b0 = 14 + (v_y - v_ch) * 2.2
         call lit
-        draw_line(0, v_y, 63, v_y, tan, v_li)
+        draw_line(0, v_y, 63, v_y, v_far_sky, v_li)
     endfor v_y
     # curtains of rain hanging under the clouds far away
     for v_c in (0, 3, 1)
@@ -215,7 +238,7 @@ def draw_clouds {
             if v_x >= 0 and v_x <= 63 then
                 v_b0 = 7 + v_storm * 5
                 call lit
-                draw_line(v_x, v_ch - 3, v_x + 2, v_hz - 1, gray, v_li)
+                draw_line(v_x, v_ch - 3, v_x + 2, v_hz - 1, v_rain_curtain, v_li)
             endif
         endfor v_x
     endfor v_c
@@ -225,7 +248,7 @@ def draw_land {
     for v_y in (v_hz, 63, 1)
         v_b0 = 10 + (v_y - v_hz) * 0.9
         call lit
-        draw_line(0, v_y, 63, v_y, olive, v_li)
+        draw_line(0, v_y, 63, v_y, v_prairie, v_li)
     endfor v_y
     # waves of wind across the grass
     for v_y in (v_hz + 2, 63, 3)
@@ -234,7 +257,7 @@ def draw_land {
             if v_wv > 0.55 then
                 v_b0 = 16 + (v_y - v_hz) * 0.8
                 call lit
-                draw_line(v_x, v_y, v_x + 3, v_y, tan, v_li)
+                draw_line(v_x, v_y, v_x + 3, v_y, v_grass_wave, v_li)
             endif
         endfor v_x
     endfor v_y
@@ -243,7 +266,7 @@ def draw_land {
         v_lean = (v_wind * 0.8 + sin(v_t * 0.1 + v_gx[v_i] * 0.3) * 0.4) * v_gh2[v_i] * 0.5
         v_b0 = 14 + (v_gy[v_i] - v_hz) * 0.7
         call lit
-        draw_line(v_gx[v_i], v_gy[v_i], v_gx[v_i] + v_lean, v_gy[v_i] - v_gh2[v_i], green, v_li * 0.8)
+        draw_line(v_gx[v_i], v_gy[v_i], v_gx[v_i] + v_lean, v_gy[v_i] - v_gh2[v_i], v_grass, v_li * 0.8)
     endfor v_i
 }
 
@@ -251,24 +274,24 @@ def draw_buildings {
     # farmhouse and barn on the plain, a fence, and a lone tree
     v_b0 = 12
     call lit
-    draw_rectangle(40, v_hz - 3, 6, 4, dark_brown, v_li * 1.3, true)
+    draw_rectangle(40, v_hz - 3, 6, 4, v_house, v_li * 1.3, true)
     for v_r in (0, 2, 1)
-        draw_line(39 + v_r, v_hz - 4 - v_r, 46 - v_r, v_hz - 4 - v_r, gray, v_li * 1.2)
+        draw_line(39 + v_r, v_hz - 4 - v_r, 46 - v_r, v_hz - 4 - v_r, v_roof, v_li * 1.2)
     endfor v_r
-    mplot(42, v_hz - 2, gold, 75 + sin(v_t * 0.2) * 10)
-    draw_rectangle(49, v_hz - 4, 7, 5, maroon, v_li * 2, true)
-    draw_line(48, v_hz - 4, 52, v_hz - 7, maroon, v_li * 2)
-    draw_line(52, v_hz - 7, 56, v_hz - 4, maroon, v_li * 2)
+    mplot(42, v_hz - 2, v_window, 75 + sin(v_t * 0.2) * 10)
+    draw_rectangle(49, v_hz - 4, 7, 5, v_barn, v_li * 2, true)
+    draw_line(48, v_hz - 4, 52, v_hz - 7, v_barn, v_li * 2)
+    draw_line(52, v_hz - 7, 56, v_hz - 4, v_barn, v_li * 2)
     for v_fx in (2, 34, 4)
-        draw_line(v_fx, v_hz + 4, v_fx, v_hz + 6, wood_brown, v_li * 1.5)
+        draw_line(v_fx, v_hz + 4, v_fx, v_hz + 6, v_fence, v_li * 1.5)
     endfor v_fx
-    draw_line(2, v_hz + 4, 34, v_hz + 4, wood_brown, v_li)
+    draw_line(2, v_hz + 4, 34, v_hz + 4, v_fence, v_li)
     # the tree bends with the gusts
     v_bend = v_wind * 1.6
-    draw_line(16, v_hz + 2, 16 + v_bend * 0.4, v_hz - 6, dark_brown, v_li * 2)
-    draw_circle(16 + v_bend, v_hz - 8, 4, forest_green, v_li * 1.1, true)
-    draw_circle(13 + v_bend * 0.8, v_hz - 6, 3, forest_green, v_li * 1.0, true)
-    draw_circle(19 + v_bend * 1.1, v_hz - 6, 3, forest_green, v_li * 0.9, true)
+    draw_line(16, v_hz + 2, 16 + v_bend * 0.4, v_hz - 6, v_fence, v_li * 2)
+    draw_circle(16 + v_bend, v_hz - 8, 4, v_tree, v_li * 1.1, true)
+    draw_circle(13 + v_bend * 0.8, v_hz - 6, 3, v_tree, v_li * 1.0, true)
+    draw_circle(19 + v_bend * 1.1, v_hz - 6, 3, v_tree, v_li * 0.9, true)
 }
 
 def draw_bolt {
@@ -282,12 +305,12 @@ def draw_bolt {
         if v_on == 1 then
             v_flash = max(v_flash, 0.9)
             for v_i in (0, 15, 1)
-                draw_line(v_bx[v_i] + 1, v_by[v_i], v_bx[v_i + 1] + 1, v_by[v_i + 1], azure, 30)
+                draw_line(v_bx[v_i] + 1, v_by[v_i], v_bx[v_i + 1] + 1, v_by[v_i + 1], v_bolt_glow, 30)
                 draw_line(v_bx[v_i], v_by[v_i], v_bx[v_i + 1], v_by[v_i + 1], white, 100)
             endfor v_i
             for v_b in (0, v_nbr - 1, 1)
                 for v_j in (0, 7, 1)
-                    draw_line(v_brx[v_b * 9 + v_j], v_bry[v_b * 9 + v_j], v_brx[v_b * 9 + v_j + 1], v_bry[v_b * 9 + v_j + 1], azure, 60)
+                    draw_line(v_brx[v_b * 9 + v_j], v_bry[v_b * 9 + v_j], v_brx[v_b * 9 + v_j + 1], v_bry[v_b * 9 + v_j + 1], v_bolt_glow, 60)
                 endfor v_j
             endfor v_b
             # glow where it strikes
@@ -312,7 +335,7 @@ def draw_rain {
         if v_i < v_nact then
             v_b0 = v_rc
             call lit
-            draw_line(v_rx[v_i], v_ry[v_i], v_rx[v_i] - v_wind * 0.8, v_ry[v_i] - 3, light_gray, v_li * 0.8)
+            draw_line(v_rx[v_i], v_ry[v_i], v_rx[v_i] - v_wind * 0.8, v_ry[v_i] - 3, v_rain, v_li * 0.8)
         endif
     endfor v_i
 }

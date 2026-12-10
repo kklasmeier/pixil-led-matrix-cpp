@@ -1,4 +1,10 @@
-# Ocean Sunset - a sea that reflects a setting sun, rendered per pixel in Pixil
+# Ocean Sunset (enhanced) - a sea that reflects a setting sun, rendered per pixel in Pixil
+#
+# True-color version of Ocean_Sunset.pix. The sky, sun, clouds and glints use
+# rgb() colors instead of spectral hues: a warm gold horizon fading through
+# coral and dusty rose to a soft evening blue, then deepening toward night.
+# Brightness still comes from the original intensity table, so the sea's
+# reflections and Fresnel mixing behave exactly as before.
 #
 # The sun sinks toward the horizon over a rolling sea. The water mirrors the
 # sunset sky, a road of glittering light runs out toward the sun, clouds
@@ -60,22 +66,79 @@ endfor v_i
 
 # ---------------- Sky table ----------------
 # sky colour by elevation of a ray (0 = horizon), rebuilt each frame as the
-# sun sets: v_skh = hue, v_ski = intensity, for 48 elevation steps
+# sun sets: v_skh = "#RRGGBB" colour, v_ski = intensity, for 48 elevation steps
 v_nsky = 48
-create_array(v_skh, v_nsky, numeric)
+create_array(v_skh, v_nsky, string)
 create_array(v_ski, v_nsky, numeric)
+
+# Sky palette keyframes: 3 times of evening x 4 elevation stops
+# (index = time * 4 + stop; stop 0 = horizon, stop 3 = top of the sky)
+# time 0: golden hour   gold -> tangerine -> rose -> violet blue
+# time 1: sunset        orange -> coral red -> plum -> indigo
+# time 2: after dark    ember -> wine -> violet -> deep blue
+# Colours stay fairly saturated: the intensity table already darkens the
+# sky, and dim pastels turn muddy grey-brown on LEDs.
+create_array(v_kr, 12, numeric)
+create_array(v_kg, 12, numeric)
+create_array(v_kb, 12, numeric)
+def key(v_i, v_r, v_g, v_b) {
+    v_kr[v_i] = v_r
+    v_kg[v_i] = v_g
+    v_kb[v_i] = v_b
+}
+call key(0, 255, 185, 50)
+call key(1, 255, 105, 45)
+call key(2, 215, 60, 120)
+call key(3, 80, 50, 175)
+call key(4, 255, 120, 25)
+call key(5, 235, 55, 65)
+call key(6, 150, 40, 140)
+call key(7, 45, 35, 150)
+call key(8, 215, 70, 50)
+call key(9, 140, 35, 95)
+call key(10, 75, 35, 130)
+call key(11, 25, 25, 100)
+
+# This frame's 4 elevation stops, blended between the two nearest keyframes
+create_array(v_br, 4, numeric)
+create_array(v_bg, 4, numeric)
+create_array(v_bb, 4, numeric)
 
 def build_sky {
     v_bright = max(1 - v_p * 0.8, 0.12)
-    v_hzh = 12 - v_p * 12
+    v_pt = min(v_p * 2, 1.999)
+    v_ta = floor(v_pt)
+    v_pf = v_pt - v_ta
+    for v_s in (0, 3, 1)
+        v_ia = v_ta * 4 + v_s
+        v_ib = v_ia + 4
+        v_br[v_s] = v_kr[v_ia] + (v_kr[v_ib] - v_kr[v_ia]) * v_pf
+        v_bg[v_s] = v_kg[v_ia] + (v_kg[v_ib] - v_kg[v_ia]) * v_pf
+        v_bb[v_s] = v_kb[v_ia] + (v_kb[v_ib] - v_kb[v_ia]) * v_pf
+    endfor v_s
     for v_k in (0, v_nsky - 1, 1)
         v_e = v_k / v_nsky * 0.6
         v_f = pow(min(v_e / 0.42, 1), 0.7)
-        # orange at the horizon, through red and magenta to purple and navy
-        v_skh[v_k] = (v_hzh - v_f * (44 - v_p * 8) + 100) % 100
+        # blend through the 4 elevation stops
+        v_u = v_f * 3
+        v_j = min(floor(v_u), 2)
+        v_w = v_u - v_j
+        v_skh[v_k] = rgb(v_br[v_j] + (v_br[v_j + 1] - v_br[v_j]) * v_w, v_bg[v_j] + (v_bg[v_j + 1] - v_bg[v_j]) * v_w, v_bb[v_j] + (v_bb[v_j + 1] - v_bb[v_j]) * v_w)
         v_ski[v_k] = (88 - 64 * min(v_e / 0.5, 1)) * v_bright
     endfor v_k
+    # sun, cloud and glint colours drift warmer and deeper as the sun sets
+    v_sun_halo = rgb(255, 150 - v_p * 60, 40 - v_p * 10)
+    v_sun_outer = rgb(255, 195 - v_p * 95, 60 - v_p * 30)
+    v_sun_inner = rgb(255, 240 - v_p * 90, 140 - v_p * 90)
+    v_cloud_top = rgb(170 - v_p * 70, 70 - v_p * 30, 160 - v_p * 40)
+    v_cloud_lit = rgb(255 - v_p * 40, 120 - v_p * 60, 70 - v_p * 20)
+    v_cloud_body = rgb(200 - v_p * 80, 70 - v_p * 35, 120 - v_p * 30)
+    v_glint_col = rgb(255, 200 - v_p * 80, 90 - v_p * 50)
 }
+
+# Deep-water colour seen when looking steeply down
+v_deep_sea = rgb(30, 95, 190)
+v_sail_edge = rgb(255, 175, 95)
 
 # ---------------- Clouds, gulls, stars ----------------
 v_nclouds = 5
@@ -174,10 +237,10 @@ def draw_sky {
         # the halo fades away as the sun slips below the horizon
         v_halo = 22 * min(max((v_sunel + 0.04) / 0.12, 0), 1)
         if v_halo >= 2 then
-            draw_circle(v_sunx, v_suny, 10, orange, v_halo, true)
+            draw_circle(v_sunx, v_suny, 10, v_sun_halo, v_halo, true)
         endif
-        draw_circle(v_sunx, v_suny, 6.5, 12 - v_p * 8, 70, true)
-        draw_circle(v_sunx, v_suny, 4.5, 15 - v_p * 9, 100, true)
+        draw_circle(v_sunx, v_suny, 6.5, v_sun_outer, 70, true)
+        draw_circle(v_sunx, v_suny, 4.5, v_sun_inner, 100, true)
     endif
     # clouds: long thin streaks lit from below by the low sun
     for v_k in (0, v_nclouds - 1, 1)
@@ -185,9 +248,9 @@ def draw_sky {
         v_cy = v_cly[v_k]
         v_cw = v_clw[v_k]
         v_ci = 45 * max(1 - v_p * 0.7, 0.2)
-        draw_line(v_cx - v_cw * 0.5, v_cy, v_cx + v_cw * 0.5, v_cy, (90 - v_p * 15 + 100) % 100, v_ci * 0.6)
-        draw_line(v_cx - v_cw * 0.35, v_cy + 1, v_cx + v_cw * 0.4, v_cy + 1, (5 - v_p * 8 + 100) % 100, v_ci)
-        draw_line(v_cx - v_cw * 0.2, v_cy - 1, v_cx + v_cw * 0.15, v_cy - 1, (85 - v_p * 15 + 100) % 100, v_ci * 0.4)
+        draw_line(v_cx - v_cw * 0.5, v_cy, v_cx + v_cw * 0.5, v_cy, v_cloud_body, v_ci * 0.6)
+        draw_line(v_cx - v_cw * 0.35, v_cy + 1, v_cx + v_cw * 0.4, v_cy + 1, v_cloud_lit, v_ci)
+        draw_line(v_cx - v_cw * 0.2, v_cy - 1, v_cx + v_cw * 0.15, v_cy - 1, v_cloud_top, v_ci * 0.4)
     endfor v_k
 }
 
@@ -267,7 +330,7 @@ def draw_sea {
                 # glint straight from the sun
                 draw_line(v_x, v_y, v_x + v_xs - 1, v_y, white, v_gi1)
             elseif v_g > v_glint2 then
-                draw_line(v_x, v_y, v_x + v_xs - 1, v_y, v_gh2, v_gi2)
+                draw_line(v_x, v_y, v_x + v_xs - 1, v_y, v_glint_col, v_gi2)
             else
                 # Fresnel: mirror-like at grazing angles, deep sea when looking down
                 v_q = 1 - min(abs(v_dn), 1)
@@ -278,7 +341,7 @@ def draw_sea {
                 if v_sky_i > v_sea_i then
                     draw_line(v_x, v_y, v_x + v_xs - 1, v_y, v_skh[v_k], min(v_sky_i + v_sea_i * 0.5, 100))
                 else
-                    draw_line(v_x, v_y, v_x + v_xs - 1, v_y, 64, min(v_sea_i + v_sky_i * 0.5, 100))
+                    draw_line(v_x, v_y, v_x + v_xs - 1, v_y, v_deep_sea, min(v_sea_i + v_sky_i * 0.5, 100))
                 endif
             endif
             v_p0 = v_p0 + v_d0
@@ -335,7 +398,7 @@ def draw_boat {
         v_x2 = v_mx - v_hl * 0.75
         v_y2 = v_wl - 1.2 * v_sc
         call fill_tri
-        draw_line(v_mx2, v_mtop, v_mx + v_hl * 0.85, v_wl - 1.2 * v_sc, 8, 40 * (1 - v_p * 0.6))
+        draw_line(v_mx2, v_mtop, v_mx + v_hl * 0.85, v_wl - 1.2 * v_sc, v_sail_edge, 40 * (1 - v_p * 0.6))
         # a dark, broken reflection under the hull
         for v_k in (1, 3, 1)
             v_ry2 = v_wl + v_k * 1.1

@@ -1,5 +1,10 @@
 # ============================================================
-# Parallax Meadow - Multi-layer scrolling landscape
+# Parallax Meadow (enhanced) - Multi-layer scrolling landscape
+# ============================================================
+# True-color version of Parallax_Meadow.pix: the sky is a smooth gradient
+# instead of 8 stepped bands, distant layers fade into a cool blue haze
+# (aerial perspective), and the near layers use natural greens, olive
+# ground, brown trunks and softer wildflower colors.
 # ============================================================
 # 13 background layers (0 = static sky, 1-12 scroll):
 #   Layer 0:  Sky gradient + sun  (static - never scrolls)
@@ -25,39 +30,70 @@ throttle(0)
 fps(60)
 
 # ============================================================
+# TRUE-COLOR PALETTE
+# Far layers are cooler and paler, near layers warmer and fresher.
+# ============================================================
+v_sun_glow = rgb(255, 220, 120)
+v_sun_disc = rgb(255, 238, 150)
+v_sun_core = rgb(255, 252, 225)
+v_cloud_shade = rgb(200, 205, 225)
+v_mtn_far = rgb(105, 105, 170)
+v_mtn_far2 = rgb(125, 110, 175)
+v_mtn_near = rgb(50, 70, 125)
+v_hill_far = rgb(90, 140, 115)
+v_hill_far_hi = rgb(120, 165, 130)
+v_hill_near = rgb(100, 185, 70)
+v_hill_hi = rgb(175, 215, 90)
+v_conifer = rgb(45, 140, 70)
+v_leafy = rgb(95, 180, 60)
+v_leafy_hi = rgb(165, 210, 80)
+v_trunk = rgb(110, 75, 45)
+v_ground_olive = rgb(130, 140, 60)
+v_bush = rgb(85, 165, 55)
+v_bush_dark = rgb(50, 125, 55)
+v_bush_hi = rgb(165, 210, 80)
+v_bush_mint = rgb(120, 200, 100)
+v_grass = rgb(95, 180, 55)
+v_blade = rgb(170, 215, 75)
+v_blade2 = rgb(110, 200, 85)
+v_grass_dark = rgb(50, 125, 45)
+v_meadow_base = rgb(60, 110, 55)
+v_poppy = rgb(235, 45, 40)
+v_buttercup = rgb(255, 215, 60)
+v_aster = rgb(180, 140, 235)
+v_clover = rgb(255, 140, 185)
+
+# ============================================================
 # LAYER 0: SKY GRADIENT + SUN (static background layer)
 # Full 64x64 sprite, never scrolls
 # ============================================================
 define_sprite(sky, 64, 64)
-    # Deep navy at top
-    draw_rectangle(0, 0, 64, 8, navy, 95, true)
-    # Royal blue
-    draw_rectangle(0, 8, 64, 8, royal_blue, 85, true)
-    # Blue
-    draw_rectangle(0, 16, 64, 6, blue, 75, true)
-    # Sky blue bright
-    draw_rectangle(0, 22, 64, 6, sky_blue, 70, true)
-    # Sky blue medium
-    draw_rectangle(0, 28, 64, 6, sky_blue, 55, true)
-    # Azure
-    draw_rectangle(0, 34, 64, 6, azure, 50, true)
-    # Pale azure horizon glow
-    draw_rectangle(0, 40, 64, 6, azure, 38, true)
+    # Smooth gradient: deep blue overhead -> soft blue -> pale haze at the horizon
+    for v_y in (0, 45, 1)
+        v_f = v_y / 45
+        if v_f < 0.6 then
+            v_u = v_f / 0.6
+            draw_line(0, v_y, 63, v_y, rgb(25 + v_u * 65, 60 + v_u * 90, 160 + v_u * 70), 90 - v_f * 10)
+        else
+            v_u = (v_f - 0.6) / 0.4
+            draw_line(0, v_y, 63, v_y, rgb(90 + v_u * 85, 150 + v_u * 65, 230 + v_u * 15), 80 - v_u * 15)
+        endif
+    endfor v_y
     # Earthy base (covered by terrain layers above)
-    draw_rectangle(0, 46, 64, 18, forest_green, 25, true)
+    draw_rectangle(0, 46, 64, 18, v_meadow_base, 60, true)
 
     # Sun with glow
-    draw_circle(52, 8, 6, yellow, 18, false)
-    draw_circle(52, 8, 5, gold, 30, true)
-    draw_circle(52, 8, 4, yellow, 85, true)
-    draw_circle(52, 8, 3, white, 70, true)
+    draw_circle(52, 8, 6, v_sun_disc, 18, false)
+    draw_circle(52, 8, 5, v_sun_glow, 30, true)
+    draw_circle(52, 8, 4, v_sun_disc, 85, true)
+    draw_circle(52, 8, 3, v_sun_core, 70, true)
 
     # Sun rays
-    draw_line(52, 1, 52, 0, yellow, 20)
-    draw_line(46, 4, 44, 2, yellow, 15)
-    draw_line(58, 4, 60, 2, yellow, 15)
-    draw_line(46, 12, 44, 14, yellow, 15)
-    draw_line(58, 12, 60, 14, yellow, 15)
+    draw_line(52, 1, 52, 0, v_sun_disc, 20)
+    draw_line(46, 4, 44, 2, v_sun_disc, 15)
+    draw_line(58, 4, 60, 2, v_sun_disc, 15)
+    draw_line(46, 12, 44, 14, v_sun_disc, 15)
+    draw_line(58, 12, 60, 14, v_sun_disc, 15)
 endsprite
 
 # ============================================================
@@ -86,12 +122,12 @@ define_sprite(near_clouds, 128, 64)
     draw_ellipse(20, 18, 12, 4, white, 42, true, 0)
     draw_ellipse(26, 16, 8, 3, white, 48, true, 0)
     draw_ellipse(15, 17, 7, 3, white, 38, true, 0)
-    draw_ellipse(22, 20, 6, 2, light_gray, 25, true, 0)
+    draw_ellipse(22, 20, 6, 2, v_cloud_shade, 25, true, 0)
 
     draw_ellipse(72, 19, 14, 4, white, 45, true, 0)
     draw_ellipse(78, 17, 9, 3, white, 50, true, 0)
     draw_ellipse(66, 18, 8, 3, white, 40, true, 0)
-    draw_ellipse(74, 21, 7, 2, light_gray, 22, true, 0)
+    draw_ellipse(74, 21, 7, 2, v_cloud_shade, 22, true, 0)
 
     draw_ellipse(112, 17, 8, 3, white, 35, true, 0)
     draw_ellipse(116, 16, 5, 2, white, 30, true, 0)
@@ -103,15 +139,15 @@ endsprite
 # ============================================================
 define_sprite(far_mtns, 128, 64)
     # Solid base band
-    draw_rectangle(0, 28, 128, 9, indigo, 36, true)
+    draw_rectangle(0, 28, 128, 9, v_mtn_far, 36, true)
 
     # Mountain peaks
-    draw_polygon(14, 27, 6, 3, indigo, 42, 0, true)
-    draw_polygon(32, 25, 8, 3, purple, 38, 0, true)
-    draw_polygon(54, 23, 10, 3, indigo, 45, 0, true)
-    draw_polygon(76, 26, 7, 3, purple, 40, 0, true)
-    draw_polygon(96, 24, 9, 3, indigo, 44, 0, true)
-    draw_polygon(116, 27, 6, 3, purple, 36, 0, true)
+    draw_polygon(14, 27, 6, 3, v_mtn_far, 42, 0, true)
+    draw_polygon(32, 25, 8, 3, v_mtn_far2, 38, 0, true)
+    draw_polygon(54, 23, 10, 3, v_mtn_far, 45, 0, true)
+    draw_polygon(76, 26, 7, 3, v_mtn_far2, 40, 0, true)
+    draw_polygon(96, 24, 9, 3, v_mtn_far, 44, 0, true)
+    draw_polygon(116, 27, 6, 3, v_mtn_far2, 36, 0, true)
 
     # Snow caps
     plot(54, 19, white, 55)
@@ -128,16 +164,16 @@ endsprite
 # ============================================================
 define_sprite(near_mtns, 128, 64)
     # Solid base
-    draw_rectangle(0, 32, 128, 9, navy, 46, true)
+    draw_rectangle(0, 32, 128, 9, v_mtn_near, 46, true)
 
     # Larger peaks
-    draw_polygon(10, 31, 7, 3, navy, 52, 0, true)
-    draw_polygon(30, 28, 10, 3, navy, 58, 0, true)
-    draw_polygon(50, 32, 6, 3, navy, 50, 0, true)
-    draw_polygon(68, 27, 11, 3, navy, 60, 0, true)
-    draw_polygon(88, 30, 8, 3, navy, 54, 0, true)
-    draw_polygon(108, 29, 9, 3, navy, 56, 0, true)
-    draw_polygon(125, 32, 6, 3, navy, 48, 0, true)
+    draw_polygon(10, 31, 7, 3, v_mtn_near, 52, 0, true)
+    draw_polygon(30, 28, 10, 3, v_mtn_near, 58, 0, true)
+    draw_polygon(50, 32, 6, 3, v_mtn_near, 50, 0, true)
+    draw_polygon(68, 27, 11, 3, v_mtn_near, 60, 0, true)
+    draw_polygon(88, 30, 8, 3, v_mtn_near, 54, 0, true)
+    draw_polygon(108, 29, 9, 3, v_mtn_near, 56, 0, true)
+    draw_polygon(125, 32, 6, 3, v_mtn_near, 48, 0, true)
 
     # Snow
     plot(68, 22, white, 65)
@@ -154,20 +190,20 @@ endsprite
 # ============================================================
 define_sprite(far_hills, 128, 64)
     # Solid base
-    draw_rectangle(0, 42, 128, 6, forest_green, 40, true)
+    draw_rectangle(0, 42, 128, 6, v_hill_far, 40, true)
 
     # Rolling hill curves
-    draw_circle(16, 44, 10, forest_green, 42, true)
-    draw_circle(42, 43, 12, forest_green, 40, true)
-    draw_circle(68, 44, 10, forest_green, 44, true)
-    draw_circle(94, 43, 12, forest_green, 38, true)
-    draw_circle(120, 44, 10, forest_green, 42, true)
+    draw_circle(16, 44, 10, v_hill_far, 42, true)
+    draw_circle(42, 43, 12, v_hill_far, 40, true)
+    draw_circle(68, 44, 10, v_hill_far, 44, true)
+    draw_circle(94, 43, 12, v_hill_far, 38, true)
+    draw_circle(120, 44, 10, v_hill_far, 42, true)
 
     # Ridge highlights
-    draw_arc(0, 39, 32, 39, -5, forest_green, 50, false)
-    draw_arc(32, 38, 64, 38, -6, forest_green, 48, false)
-    draw_arc(64, 39, 96, 39, -5, forest_green, 50, false)
-    draw_arc(96, 38, 128, 38, -6, forest_green, 48, false)
+    draw_arc(0, 39, 32, 39, -5, v_hill_far_hi, 50, false)
+    draw_arc(32, 38, 64, 38, -6, v_hill_far_hi, 48, false)
+    draw_arc(64, 39, 96, 39, -5, v_hill_far_hi, 50, false)
+    draw_arc(96, 38, 128, 38, -6, v_hill_far_hi, 48, false)
 endsprite
 
 # ============================================================
@@ -176,21 +212,21 @@ endsprite
 # ============================================================
 define_sprite(near_hills, 128, 64)
     # Solid base
-    draw_rectangle(0, 47, 128, 5, green, 50, true)
+    draw_rectangle(0, 47, 128, 5, v_hill_near, 50, true)
 
     # Bigger hills
-    draw_circle(14, 49, 11, green, 52, true)
-    draw_circle(38, 48, 13, green, 48, true)
-    draw_circle(62, 49, 11, green, 55, true)
-    draw_circle(86, 48, 14, green, 50, true)
-    draw_circle(112, 49, 12, green, 52, true)
+    draw_circle(14, 49, 11, v_hill_near, 52, true)
+    draw_circle(38, 48, 13, v_hill_near, 48, true)
+    draw_circle(62, 49, 11, v_hill_near, 55, true)
+    draw_circle(86, 48, 14, v_hill_near, 50, true)
+    draw_circle(112, 49, 12, v_hill_near, 52, true)
 
     # Hilltop highlights
-    draw_arc(5, 43, 30, 43, -5, lime, 30, false)
-    draw_arc(30, 42, 55, 42, -6, lime, 28, false)
-    draw_arc(55, 43, 80, 43, -5, lime, 30, false)
-    draw_arc(80, 42, 105, 42, -6, lime, 28, false)
-    draw_arc(105, 43, 127, 43, -5, lime, 30, false)
+    draw_arc(5, 43, 30, 43, -5, v_hill_hi, 30, false)
+    draw_arc(30, 42, 55, 42, -6, v_hill_hi, 28, false)
+    draw_arc(55, 43, 80, 43, -5, v_hill_hi, 30, false)
+    draw_arc(80, 42, 105, 42, -6, v_hill_hi, 28, false)
+    draw_arc(105, 43, 127, 43, -5, v_hill_hi, 30, false)
 endsprite
 
 # ============================================================
@@ -199,20 +235,20 @@ endsprite
 # ============================================================
 define_sprite(far_trees, 128, 64)
     # Ground
-    draw_rectangle(0, 50, 128, 5, olive, 48, true)
+    draw_rectangle(0, 50, 128, 5, v_ground_olive, 48, true)
 
     # Small conifers
     for v_tx in (4, 124, 12)
         v_th = random(4, 6, 0)
-        draw_polygon(v_tx, 50 - v_th, v_th - 1, 3, forest_green, 58, 0, true)
-        draw_line(v_tx, 50, v_tx, 49, standard_brown, 45)
+        draw_polygon(v_tx, 50 - v_th, v_th - 1, 3, v_conifer, 58, 0, true)
+        draw_line(v_tx, 50, v_tx, 49, v_trunk, 45)
     endfor v_tx
 
     # Extra offset trees
     for v_tx in (10, 120, 12)
         v_th = random(3, 5, 0)
-        draw_polygon(v_tx, 50 - v_th, v_th - 1, 3, forest_green, 52, 0, true)
-        draw_line(v_tx, 50, v_tx, 49, standard_brown, 40)
+        draw_polygon(v_tx, 50 - v_th, v_th - 1, 3, v_conifer, 52, 0, true)
+        draw_line(v_tx, 50, v_tx, 49, v_trunk, 40)
     endfor v_tx
 endsprite
 
@@ -222,42 +258,42 @@ endsprite
 # ============================================================
 define_sprite(near_trees, 128, 64)
     # Ground
-    draw_rectangle(0, 54, 128, 4, olive, 55, true)
+    draw_rectangle(0, 54, 128, 4, v_ground_olive, 55, true)
 
     # Tall conifer 1
-    draw_polygon(10, 47, 5, 3, green, 72, 0, true)
-    draw_polygon(10, 50, 4, 3, green, 68, 0, true)
-    draw_line(10, 53, 10, 55, standard_brown, 60)
+    draw_polygon(10, 47, 5, 3, v_conifer, 72, 0, true)
+    draw_polygon(10, 50, 4, 3, v_conifer, 68, 0, true)
+    draw_line(10, 53, 10, 55, v_trunk, 60)
 
     # Tall conifer 2
-    draw_polygon(30, 46, 6, 3, green, 75, 0, true)
-    draw_polygon(30, 49, 5, 3, green, 70, 0, true)
-    draw_line(30, 53, 30, 55, standard_brown, 62)
+    draw_polygon(30, 46, 6, 3, v_conifer, 75, 0, true)
+    draw_polygon(30, 49, 5, 3, v_conifer, 70, 0, true)
+    draw_line(30, 53, 30, 55, v_trunk, 62)
 
     # Deciduous 1
-    draw_circle(48, 48, 4, green, 70, true)
-    draw_circle(48, 46, 3, lime, 55, true)
-    draw_line(48, 51, 48, 55, standard_brown, 60)
+    draw_circle(48, 48, 4, v_leafy, 70, true)
+    draw_circle(48, 46, 3, v_leafy_hi, 55, true)
+    draw_line(48, 51, 48, 55, v_trunk, 60)
 
     # Conifer 3
-    draw_polygon(64, 47, 5, 3, green, 74, 0, true)
-    draw_polygon(64, 50, 4, 3, green, 68, 0, true)
-    draw_line(64, 53, 64, 55, standard_brown, 60)
+    draw_polygon(64, 47, 5, 3, v_conifer, 74, 0, true)
+    draw_polygon(64, 50, 4, 3, v_conifer, 68, 0, true)
+    draw_line(64, 53, 64, 55, v_trunk, 60)
 
     # Deciduous 2
-    draw_circle(82, 47, 5, green, 72, true)
-    draw_circle(82, 45, 3, lime, 58, true)
-    draw_line(82, 51, 82, 55, standard_brown, 62)
+    draw_circle(82, 47, 5, v_leafy, 72, true)
+    draw_circle(82, 45, 3, v_leafy_hi, 58, true)
+    draw_line(82, 51, 82, 55, v_trunk, 62)
 
     # Conifer 4
-    draw_polygon(98, 46, 6, 3, green, 76, 0, true)
-    draw_polygon(98, 49, 5, 3, green, 70, 0, true)
-    draw_line(98, 53, 98, 55, standard_brown, 62)
+    draw_polygon(98, 46, 6, 3, v_conifer, 76, 0, true)
+    draw_polygon(98, 49, 5, 3, v_conifer, 70, 0, true)
+    draw_line(98, 53, 98, 55, v_trunk, 62)
 
     # Deciduous 3
-    draw_circle(116, 48, 4, green, 70, true)
-    draw_circle(116, 46, 3, lime, 55, true)
-    draw_line(116, 51, 116, 55, standard_brown, 60)
+    draw_circle(116, 48, 4, v_leafy, 70, true)
+    draw_circle(116, 46, 3, v_leafy_hi, 55, true)
+    draw_line(116, 51, 116, 55, v_trunk, 60)
 endsprite
 
 # ============================================================
@@ -266,32 +302,32 @@ endsprite
 # ============================================================
 define_sprite(near_bushes, 128, 64)
     # Ground
-    draw_rectangle(0, 57, 128, 4, green, 60, true)
+    draw_rectangle(0, 57, 128, 4, v_bush, 60, true)
 
     # Scattered bushes
-    draw_circle(8, 56, 3, green, 65, true)
-    draw_circle(8, 55, 2, lime, 50, true)
+    draw_circle(8, 56, 3, v_bush, 65, true)
+    draw_circle(8, 55, 2, v_bush_hi, 50, true)
 
-    draw_circle(24, 55, 4, forest_green, 62, true)
-    draw_circle(24, 54, 3, green, 58, true)
+    draw_circle(24, 55, 4, v_bush_dark, 62, true)
+    draw_circle(24, 54, 3, v_bush, 58, true)
 
-    draw_circle(42, 56, 3, green, 68, true)
-    draw_circle(42, 55, 2, spring_green, 52, true)
+    draw_circle(42, 56, 3, v_bush, 68, true)
+    draw_circle(42, 55, 2, v_bush_mint, 52, true)
 
-    draw_circle(58, 55, 4, forest_green, 60, true)
-    draw_circle(58, 54, 3, green, 55, true)
+    draw_circle(58, 55, 4, v_bush_dark, 60, true)
+    draw_circle(58, 54, 3, v_bush, 55, true)
 
-    draw_circle(76, 56, 3, green, 66, true)
-    draw_circle(76, 55, 2, lime, 50, true)
+    draw_circle(76, 56, 3, v_bush, 66, true)
+    draw_circle(76, 55, 2, v_bush_hi, 50, true)
 
-    draw_circle(92, 55, 4, forest_green, 62, true)
-    draw_circle(92, 54, 3, green, 58, true)
+    draw_circle(92, 55, 4, v_bush_dark, 62, true)
+    draw_circle(92, 54, 3, v_bush, 58, true)
 
-    draw_circle(110, 56, 3, green, 65, true)
-    draw_circle(110, 55, 2, spring_green, 48, true)
+    draw_circle(110, 56, 3, v_bush, 65, true)
+    draw_circle(110, 55, 2, v_bush_mint, 48, true)
 
-    draw_circle(125, 55, 3, forest_green, 60, true)
-    draw_circle(125, 54, 2, green, 55, true)
+    draw_circle(125, 55, 3, v_bush_dark, 60, true)
+    draw_circle(125, 54, 2, v_bush, 55, true)
 endsprite
 
 # ============================================================
@@ -300,17 +336,17 @@ endsprite
 # ============================================================
 define_sprite(far_grass, 128, 64)
     # Solid base
-    draw_rectangle(0, 59, 128, 4, green, 62, true)
+    draw_rectangle(0, 59, 128, 4, v_grass, 62, true)
 
     # Grass blades
     for v_x in (0, 126, 3)
         v_h = random(1, 3, 0)
-        draw_line(v_x, 59, v_x, 59 - v_h, lime, 55)
+        draw_line(v_x, 59, v_x, 59 - v_h, v_blade, 55)
     endfor v_x
 
     for v_x in (1, 127, 4)
         v_h = random(1, 2, 0)
-        draw_line(v_x, 59, v_x, 59 - v_h, green, 65)
+        draw_line(v_x, 59, v_x, 59 - v_h, v_grass, 65)
     endfor v_x
 endsprite
 
@@ -320,22 +356,22 @@ endsprite
 # ============================================================
 define_sprite(mid_grass, 128, 64)
     # Solid base
-    draw_rectangle(0, 61, 128, 3, green, 72, true)
+    draw_rectangle(0, 61, 128, 3, v_grass, 72, true)
 
     # Dense grass
     for v_x in (0, 127, 2)
         v_h = random(2, 4, 0)
-        draw_line(v_x, 61, v_x, 61 - v_h, lime, 65)
+        draw_line(v_x, 61, v_x, 61 - v_h, v_blade, 65)
     endfor v_x
 
     for v_x in (1, 126, 3)
         v_h = random(1, 3, 0)
-        draw_line(v_x, 61, v_x, 61 - v_h, spring_green, 58)
+        draw_line(v_x, 61, v_x, 61 - v_h, v_blade2, 58)
     endfor v_x
 
     # Dark patches
     for v_x in (5, 120, 18)
-        draw_rectangle(v_x, 62, 4, 1, forest_green, 50, true)
+        draw_rectangle(v_x, 62, 4, 1, v_grass_dark, 50, true)
     endfor v_x
 endsprite
 
@@ -345,33 +381,33 @@ endsprite
 # ============================================================
 define_sprite(near_grass, 128, 64)
     # Solid vivid base
-    draw_rectangle(0, 62, 128, 2, green, 85, true)
+    draw_rectangle(0, 62, 128, 2, v_grass, 85, true)
 
     # Tall foreground grass
     for v_x in (0, 127, 2)
         v_h = random(3, 6, 0)
-        draw_line(v_x, 62, v_x, 62 - v_h, lime, 80)
+        draw_line(v_x, 62, v_x, 62 - v_h, v_blade, 80)
     endfor v_x
 
     for v_x in (1, 126, 3)
         v_h = random(2, 4, 0)
-        draw_line(v_x, 62, v_x, 62 - v_h, spring_green, 72)
+        draw_line(v_x, 62, v_x, 62 - v_h, v_blade2, 72)
     endfor v_x
 
     # Red wildflowers
-    plot(5, 58, red, 92)
-    plot(22, 57, red, 88)
-    plot(48, 58, red, 90)
-    plot(75, 57, red, 85)
-    plot(100, 58, red, 92)
-    plot(120, 57, red, 88)
+    plot(5, 58, v_poppy, 92)
+    plot(22, 57, v_poppy, 88)
+    plot(48, 58, v_poppy, 90)
+    plot(75, 57, v_poppy, 85)
+    plot(100, 58, v_poppy, 92)
+    plot(120, 57, v_poppy, 88)
 
     # Yellow wildflowers
-    plot(12, 57, yellow, 95)
-    plot(35, 58, yellow, 90)
-    plot(58, 57, yellow, 92)
-    plot(88, 58, yellow, 88)
-    plot(110, 57, yellow, 95)
+    plot(12, 57, v_buttercup, 95)
+    plot(35, 58, v_buttercup, 90)
+    plot(58, 57, v_buttercup, 92)
+    plot(88, 58, v_buttercup, 88)
+    plot(110, 57, v_buttercup, 95)
 
     # White daisies
     plot(18, 58, white, 82)
@@ -380,15 +416,15 @@ define_sprite(near_grass, 128, 64)
     plot(95, 57, white, 78)
 
     # Lavender flowers
-    plot(28, 57, lavender, 85)
-    plot(55, 58, lavender, 80)
-    plot(82, 57, lavender, 88)
-    plot(108, 58, lavender, 82)
+    plot(28, 57, v_aster, 85)
+    plot(55, 58, v_aster, 80)
+    plot(82, 57, v_aster, 88)
+    plot(108, 58, v_aster, 82)
 
     # Pink flowers
-    plot(38, 57, pink, 85)
-    plot(70, 58, pink, 80)
-    plot(115, 57, pink, 82)
+    plot(38, 57, v_clover, 85)
+    plot(70, 58, v_clover, 80)
+    plot(115, 57, v_clover, 82)
 endsprite
 
 sync_queue

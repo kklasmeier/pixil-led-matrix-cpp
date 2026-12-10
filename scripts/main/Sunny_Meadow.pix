@@ -1,26 +1,56 @@
-# Sunny Meadow
+# Sunny Meadow (enhanced)
 # A bright layered countryside with gentle parallax rather than a fast camera
 # ride. Background sprites provide depth; butterflies animate in the foreground.
+#
+# True-color version of Sunny_Meadow.pix: a smooth summer sky that pales
+# toward the horizon, warm sunlight, natural meadow greens instead of neon
+# green and lime, an off-white fence, and softer flower and butterfly colors.
 
 throttle(0)
 fps(30)
 
+# ---------------- True-color palette ----------------
+v_sun_glow = rgb(255, 215, 110)
+v_sun_disc = rgb(255, 240, 150)
+v_sun_ray = rgb(255, 230, 140)
+v_cloud_shade = rgb(205, 215, 235)
+v_hill_dark = rgb(70, 150, 60)
+v_hill = rgb(110, 190, 70)
+v_hill_hi = rgb(180, 220, 90)
+v_grass = rgb(110, 185, 65)
+v_blade = rgb(175, 220, 80)
+v_grass_deep = rgb(55, 130, 45)
+v_stem = rgb(70, 150, 50)
+v_meadow_base = rgb(90, 160, 60)
+v_fence = rgb(240, 232, 210)
+v_poppy = rgb(235, 50, 50)
+v_buttercup = rgb(255, 215, 60)
+v_rose = rgb(255, 130, 180)
+v_violet = rgb(165, 110, 230)
+v_wing_blue = rgb(120, 200, 255)
+
 # Static bright sky and sun.
 define_sprite(meadow_sky, 64, 64)
-    draw_rectangle(0, 0, 64, 12, azure, 72, true)
-    draw_rectangle(0, 12, 64, 12, sky_blue, 75, true)
-    draw_rectangle(0, 24, 64, 12, sky_blue, 62, true)
-    draw_rectangle(0, 36, 64, 10, cyan, 28, true)
-    draw_rectangle(0, 46, 64, 18, green, 35, true)
-
-    draw_circle(51, 10, 8, yellow, 18, false)
-    draw_circle(51, 10, 6, gold, 45, true)
-    draw_circle(51, 10, 4, yellow, 100, true)
-    draw_line(51, 1, 51, 0, yellow, 50)
-    draw_line(43, 4, 40, 2, yellow, 38)
-    draw_line(59, 4, 62, 2, yellow, 38)
-    draw_line(43, 16, 40, 19, yellow, 30)
-    draw_line(59, 16, 62, 19, yellow, 30)
+    # summer blue overhead -> lighter blue -> pale haze at the horizon
+    for v_y in (0, 45, 1)
+        v_f = v_y / 45
+        if v_f < 0.55 then
+            v_u = v_f / 0.55
+            draw_line(0, v_y, 63, v_y, rgb(70 + v_u * 50, 140 + v_u * 45, 235 + v_u * 10), 85)
+        else
+            v_u = (v_f - 0.55) / 0.45
+            draw_line(0, v_y, 63, v_y, rgb(120 + v_u * 90, 185 + v_u * 50, 245 + v_u * 5), 85 - v_u * 10)
+        endif
+    endfor v_y
+    draw_rectangle(0, 46, 64, 18, v_meadow_base, 60, true)
+    draw_circle(51, 10, 8, v_sun_glow, 18, false)
+    draw_circle(51, 10, 6, v_sun_glow, 45, true)
+    draw_circle(51, 10, 4, v_sun_disc, 100, true)
+    draw_line(51, 1, 51, 0, v_sun_ray, 50)
+    draw_line(43, 4, 40, 2, v_sun_ray, 38)
+    draw_line(59, 4, 62, 2, v_sun_ray, 38)
+    draw_line(43, 16, 40, 19, v_sun_ray, 30)
+    draw_line(59, 16, 62, 19, v_sun_ray, 30)
 endsprite
 
 # Small distant cloud bank.
@@ -39,91 +69,91 @@ define_sprite(meadow_near_clouds, 128, 64)
     draw_ellipse(28, 20, 12, 4, white, 62, true, 0)
     draw_ellipse(21, 20, 7, 3, white, 55, true, 0)
     draw_ellipse(34, 18, 8, 4, white, 68, true, 0)
-    draw_ellipse(30, 22, 8, 2, light_gray, 24, true, 0)
+    draw_ellipse(30, 22, 8, 2, v_cloud_shade, 24, true, 0)
 
     draw_ellipse(84, 17, 14, 4, white, 58, true, 0)
     draw_ellipse(76, 18, 8, 3, white, 52, true, 0)
     draw_ellipse(91, 15, 8, 4, white, 65, true, 0)
-    draw_ellipse(85, 20, 9, 2, light_gray, 22, true, 0)
+    draw_ellipse(85, 20, 9, 2, v_cloud_shade, 22, true, 0)
 endsprite
 
 # Soft distant hills.
 define_sprite(meadow_hills, 128, 64)
-    draw_rectangle(0, 39, 128, 25, forest_green, 62, true)
-    draw_circle(8, 42, 15, forest_green, 62, true)
-    draw_circle(30, 40, 18, green, 58, true)
-    draw_circle(55, 42, 15, forest_green, 65, true)
-    draw_circle(79, 39, 19, green, 60, true)
-    draw_circle(105, 42, 16, forest_green, 64, true)
-    draw_circle(128, 40, 18, green, 58, true)
-    draw_arc(0, 34, 40, 34, -7, lime, 22, false)
-    draw_arc(40, 35, 82, 35, -8, lime, 20, false)
-    draw_arc(82, 34, 127, 34, -7, lime, 22, false)
+    draw_rectangle(0, 39, 128, 25, v_hill_dark, 62, true)
+    draw_circle(8, 42, 15, v_hill_dark, 62, true)
+    draw_circle(30, 40, 18, v_hill, 58, true)
+    draw_circle(55, 42, 15, v_hill_dark, 65, true)
+    draw_circle(79, 39, 19, v_hill, 60, true)
+    draw_circle(105, 42, 16, v_hill_dark, 64, true)
+    draw_circle(128, 40, 18, v_hill, 58, true)
+    draw_arc(0, 34, 40, 34, -7, v_hill_hi, 22, false)
+    draw_arc(40, 35, 82, 35, -8, v_hill_hi, 20, false)
+    draw_arc(82, 34, 127, 34, -7, v_hill_hi, 22, false)
 endsprite
 
 # Fine far grass gives the first ground-depth plane.
 define_sprite(meadow_far_grass, 128, 64)
-    draw_rectangle(0, 48, 128, 16, green, 52, true)
+    draw_rectangle(0, 48, 128, 16, v_grass, 52, true)
     for v_x in (0, 127, 4)
         v_h = 1 + v_x % 3
-        draw_line(v_x, 49, v_x + 1, 49 - v_h, lime, 42)
+        draw_line(v_x, 49, v_x + 1, 49 - v_h, v_blade, 42)
     endfor v_x
     for v_x in (3, 124, 13)
-        plot(v_x, 47, yellow, 65)
+        plot(v_x, 47, v_buttercup, 65)
     endfor v_x
 endsprite
 
 # A fence makes the middle plane easy to read.
 define_sprite(meadow_fence, 128, 64)
-    draw_line(0, 50, 127, 50, white, 62)
-    draw_line(0, 54, 127, 54, white, 52)
+    draw_line(0, 50, 127, 50, v_fence, 62)
+    draw_line(0, 54, 127, 54, v_fence, 52)
     for v_x in (4, 124, 16)
-        draw_rectangle(v_x, 46, 2, 11, white, 65, true)
-        draw_polygon(v_x + 1, 46, 2, 3, white, 68, 0, true)
+        draw_rectangle(v_x, 46, 2, 11, v_fence, 65, true)
+        draw_polygon(v_x + 1, 46, 2, 3, v_fence, 68, 0, true)
     endfor v_x
 endsprite
 
 # Mid-ground flower clusters.
 define_sprite(meadow_flowers, 128, 64)
-    draw_rectangle(0, 54, 128, 10, green, 62, true)
+    draw_rectangle(0, 54, 128, 10, v_grass, 62, true)
     for v_x in (3, 124, 8)
         v_h = 2 + v_x % 4
-        draw_line(v_x, 61, v_x, 61 - v_h, lime, 66)
+        draw_line(v_x, 61, v_x, 61 - v_h, v_blade, 66)
     endfor v_x
-    plot(8, 55, red, 95)
-    plot(18, 58, yellow, 100)
-    plot(29, 56, pink, 90)
+    plot(8, 55, v_poppy, 95)
+    plot(18, 58, v_buttercup, 100)
+    plot(29, 56, v_rose, 90)
     plot(42, 57, white, 92)
-    plot(55, 55, purple, 90)
-    plot(69, 58, red, 95)
-    plot(82, 56, yellow, 100)
-    plot(96, 57, pink, 92)
+    plot(55, 55, v_violet, 90)
+    plot(69, 58, v_poppy, 95)
+    plot(82, 56, v_buttercup, 100)
+    plot(96, 57, v_rose, 92)
     plot(110, 55, white, 95)
-    plot(123, 58, purple, 90)
+    plot(123, 58, v_violet, 90)
 endsprite
 
 # Tall foreground grass and large flowers.
 define_sprite(meadow_near_grass, 128, 64)
-    draw_rectangle(0, 61, 128, 3, forest_green, 85, true)
+    draw_rectangle(0, 61, 128, 3, v_grass_deep, 85, true)
     for v_x in (0, 127, 3)
         v_h = 4 + v_x % 4
-        draw_line(v_x, 63, v_x + 1, 63 - v_h, lime, 82)
+        draw_line(v_x, 63, v_x + 1, 63 - v_h, v_blade, 82)
     endfor v_x
 
-    draw_line(13, 63, 13, 56, green, 90)
-    draw_circle(13, 55, 2, yellow, 100, true)
+    draw_line(13, 63, 13, 56, v_stem, 90)
+    draw_circle(13, 55, 2, v_buttercup, 100, true)
     plot(13, 55, white, 100)
-    draw_line(39, 63, 39, 54, green, 90)
-    draw_circle(39, 53, 2, pink, 100, true)
-    plot(39, 53, yellow, 100)
-    draw_line(67, 63, 67, 57, green, 90)
-    draw_circle(67, 56, 2, red, 100, true)
-    draw_line(96, 63, 96, 54, green, 90)
-    draw_circle(96, 53, 2, purple, 100, true)
-    plot(96, 53, yellow, 100)
-    draw_line(119, 63, 119, 57, green, 90)
+    draw_line(39, 63, 39, 54, v_stem, 90)
+    draw_circle(39, 53, 2, v_rose, 100, true)
+    plot(39, 53, v_buttercup, 100)
+    draw_line(67, 63, 67, 57, v_stem, 90)
+    draw_circle(67, 56, 2, v_poppy, 100, true)
+    draw_line(96, 63, 96, 54, v_stem, 90)
+    draw_circle(96, 53, 2, v_violet, 100, true)
+    plot(96, 53, v_buttercup, 100)
+    draw_line(119, 63, 119, 57, v_stem, 90)
     draw_circle(119, 56, 2, white, 100, true)
-    plot(119, 56, yellow, 100)
+    plot(119, 56, v_buttercup, 100)
 endsprite
 
 sync_queue
@@ -166,15 +196,15 @@ while true then
     v_bx1 = 17 + sin(v_frame * 0.055) * 12
     v_by1 = 29 + sin(v_frame * 0.087) * 5
     v_flap1 = round(sin(v_frame * 0.35) * 2)
-    draw_line(v_bx1, v_by1, v_bx1 - 2, v_by1 - v_flap1, pink, 95)
-    draw_line(v_bx1, v_by1, v_bx1 + 2, v_by1 - v_flap1, yellow, 95)
+    draw_line(v_bx1, v_by1, v_bx1 - 2, v_by1 - v_flap1, v_rose, 95)
+    draw_line(v_bx1, v_by1, v_bx1 + 2, v_by1 - v_flap1, v_buttercup, 95)
     plot(v_bx1, v_by1, white, 100)
 
     v_bx2 = 43 + sin(v_frame * 0.041 + 2) * 10
     v_by2 = 35 + sin(v_frame * 0.071 + 1) * 4
     v_flap2 = round(sin(v_frame * 0.31 + 2) * 2)
-    draw_line(v_bx2, v_by2, v_bx2 - 2, v_by2 - v_flap2, cyan, 90)
-    draw_line(v_bx2, v_by2, v_bx2 + 2, v_by2 - v_flap2, purple, 90)
+    draw_line(v_bx2, v_by2, v_bx2 - 2, v_by2 - v_flap2, v_wing_blue, 90)
+    draw_line(v_bx2, v_by2, v_bx2 + 2, v_by2 - v_flap2, v_violet, 90)
     plot(v_bx2, v_by2, white, 100)
 
     end_frame

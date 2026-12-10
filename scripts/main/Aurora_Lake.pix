@@ -16,8 +16,29 @@
 #     dimmed and broken up by the ice.
 #   - Overall aurora activity rises and falls slowly, so some minutes are
 #     quiet and some have bright displays.
+#
+# True-color version of Aurora_Lake.pix: the aurora has a violet-pink crown
+# over an emerald curtain with a pale glowing lower edge (instead of spectral
+# hues), the night sky and lake are deep blues, the snow and ice a cool
+# blue-white, and the cabin is warm wood with a glowing lamplit window.
 
 fps(60)
+
+# ---------------- True-color palette ----------------
+v_night_sky = rgb(20, 40, 130)
+v_aur_crown = rgb(200, 55, 235)
+v_aur_body = rgb(10, 255, 90)
+v_aur_low = rgb(35, 255, 105)
+v_aur_edge = rgb(85, 255, 135)
+v_ridge = rgb(20, 35, 80)
+v_snow = rgb(225, 235, 250)
+v_lake = rgb(30, 100, 190)
+v_tree_glow = rgb(60, 240, 150)
+v_cabin = rgb(95, 60, 35)
+v_window = rgb(255, 195, 90)
+v_spill = rgb(255, 150, 60)
+v_smoke = rgb(170, 178, 195)
+
 throttle(0)
 
 v_pace = 1.7
@@ -84,7 +105,7 @@ def curtain_at {
 
 def draw_sky {
     for v_y in (0, v_hz, 1)
-        draw_line(0, v_y, 63, v_y, navy, 7 + v_y * 0.3)
+        draw_line(0, v_y, 63, v_y, v_night_sky, 7 + v_y * 0.3)
     endfor v_y
     for v_i in (0, v_nstar - 1, 1)
         v_b = v_stb[v_i] * (0.7 + sin(v_t * 0.05 + v_i * 2.3) * 0.3) * (1 - v_activity * 0.35)
@@ -99,12 +120,12 @@ def draw_aurora {
             if v_ai > 0.05 then
                 v_top = v_ab - v_ah
                 # faint violet fringe on top
-                draw_line(v_x, v_top - v_ah * 0.35, v_x, v_top, 76, min(v_ai * 22, 100))
+                draw_line(v_x, v_top - v_ah * 0.35, v_x, v_top, v_aur_crown, min(v_ai * 22, 100))
                 # green body, brightening downwards
-                draw_line(v_x, v_top, v_x, v_ab - 2, 33, min(v_ai * 38, 100))
-                draw_line(v_x, v_ab - 2, v_x, v_ab - 1, 31, min(v_ai * 62, 100))
+                draw_line(v_x, v_top, v_x, v_ab - 2, v_aur_body, min(v_ai * 38, 100))
+                draw_line(v_x, v_ab - 2, v_x, v_ab - 1, v_aur_low, min(v_ai * 62, 100))
                 # bright lower edge
-                mplot(v_x, v_ab, spring_green, min(v_ai * 85, 100))
+                mplot(v_x, v_ab, v_aur_edge, min(v_ai * 85, 100))
             endif
         endfor v_x
     endfor v_c
@@ -113,10 +134,10 @@ def draw_aurora {
 def draw_mountains {
     for v_x in (0, 63, 1)
         v_top = v_mtn[v_x]
-        draw_line(v_x, v_top, v_x, v_hz, navy, 6)
+        draw_line(v_x, v_top, v_x, v_hz, v_ridge, 8)
         # snow on the peaks, tinted by the aurora glow
         if v_top < v_hz - 8 and v_top <= v_mtn[max(v_x - 1, 0)] and v_top <= v_mtn[min(v_x + 1, 63)] then
-            draw_line(v_x, v_top, v_x, v_top + 1, light_gray, 14 + v_activity * 14)
+            draw_line(v_x, v_top, v_x, v_top + 1, v_snow, 14 + v_activity * 14)
         endif
     endfor v_x
 }
@@ -124,11 +145,11 @@ def draw_mountains {
 def draw_lake {
     # dark ice with the mountains mirrored in it
     for v_y in (v_hz + 1, v_shore - 1, 1)
-        draw_line(0, v_y, 63, v_y, sky_blue, 7 + (v_y - v_hz) * 0.25 + v_activity * 3)
+        draw_line(0, v_y, 63, v_y, v_lake, 7 + (v_y - v_hz) * 0.25 + v_activity * 3)
     endfor v_y
     for v_x in (0, 63, 1)
         v_rd = v_hz - v_mtn[v_x]
-        draw_line(v_x, v_hz + 1, v_x, min(v_hz + v_rd * 0.6, v_shore - 1), navy, 5)
+        draw_line(v_x, v_hz + 1, v_x, min(v_hz + v_rd * 0.6, v_shore - 1), v_ridge, 7)
     endfor v_x
     # the aurora's reflection, upside down and broken up by the ice
     for v_c in (1, v_ncur - 1, 1)
@@ -140,17 +161,17 @@ def draw_lake {
                     v_ry0 = v_hz + (v_hz - v_ab) * 0.55
                     v_ry1 = v_ry0 + v_ah * 0.5
                     if v_ry0 < v_shore - 1 then
-                        draw_line(v_x, max(v_ry0, v_hz + 1), v_x, min(v_ry1, v_shore - 1), 33, min(v_ai * 24, 100))
+                        draw_line(v_x, max(v_ry0, v_hz + 1), v_x, min(v_ry1, v_shore - 1), v_aur_body, min(v_ai * 24, 100))
                     endif
                 endif
             endif
         endfor v_x
     endfor v_c
     # cracks in the ice
-    draw_line(8, 47, 19, 49, light_gray, 10)
-    draw_line(19, 49, 25, 48, light_gray, 9)
-    draw_line(37, 52, 50, 50, light_gray, 10)
-    draw_line(44, 44, 52, 45, light_gray, 8)
+    draw_line(8, 47, 19, 49, v_snow, 10)
+    draw_line(19, 49, 25, 48, v_snow, 9)
+    draw_line(37, 52, 50, 50, v_snow, 10)
+    draw_line(44, 44, 52, 45, v_snow, 8)
     # glints
     for v_i in (0, v_nglint - 1, 1)
         v_g = sin(v_t * 0.03 + v_i * 2.1)
@@ -164,7 +185,7 @@ def draw_shore {
     # snowy near shore with soft drifts
     for v_x in (0, 63, 1)
         v_sy = v_shore + sin(v_x * 0.2) * 1.2 + sin(v_x * 0.07 + 1) * 1.5
-        draw_line(v_x, v_sy, v_x, 63, light_gray, 26 + v_activity * 10)
+        draw_line(v_x, v_sy, v_x, 63, v_snow, 26 + v_activity * 10)
         mplot(v_x, v_sy, white, 36 + v_activity * 12)
     endfor v_x
     # pines along the shore
@@ -181,23 +202,23 @@ def draw_shore {
             v_w = (v_r / v_ph2) * 4 * (0.7 + ((v_r % 5) / 5) * 0.5)
             draw_line(v_px - v_w, v_pb - v_ph2 + v_r, v_px + v_w, v_pb - v_ph2 + v_r, black, 100)
         endfor v_r
-        mplot(v_px, v_pb - v_ph2, mint, 10 + v_activity * 10)
+        mplot(v_px, v_pb - v_ph2, v_tree_glow, 10 + v_activity * 10)
     endfor v_p
     # cabin with a lit window and chimney smoke
-    draw_rectangle(18, 52, 9, 6, dark_brown, 30, true)
+    draw_rectangle(18, 52, 9, 6, v_cabin, 30, true)
     for v_r in (0, 4, 1)
-        draw_line(17 + v_r, 52 - v_r, 27 - v_r, 52 - v_r, light_gray, 30 + v_r * 2)
+        draw_line(17 + v_r, 52 - v_r, 27 - v_r, 52 - v_r, v_snow, 30 + v_r * 2)
     endfor v_r
     v_wf = 0.85 + sin(v_t * 0.3) * 0.08 + sin(v_t * 0.71) * 0.07
-    draw_rectangle(20, 54, 2, 2, gold, 80 * v_wf, true)
-    draw_rectangle(24, 54, 2, 3, dark_brown, 10, true)
-    draw_line(19, 58, 23, 58, orange, 18 * v_wf)
-    draw_line(25, 47, 25, 49, dark_brown, 40)
+    draw_rectangle(20, 54, 2, 2, v_window, 80 * v_wf, true)
+    draw_rectangle(24, 54, 2, 3, v_cabin, 10, true)
+    draw_line(19, 58, 23, 58, v_spill, 18 * v_wf)
+    draw_line(25, 47, 25, 49, v_cabin, 40)
     for v_i in (0, 4, 1)
         v_sa = (v_t * 0.25 + v_i * 6) % 30
         v_sx = 25 + v_sa * 0.25 + sin(v_sa * 0.4 + v_i) * 0.8
         v_sy = 46 - v_sa * 0.5
-        mplot(v_sx, v_sy, light_gray, 18 * (1 - v_sa / 30))
+        mplot(v_sx, v_sy, v_smoke, 18 * (1 - v_sa / 30))
     endfor v_i
 }
 

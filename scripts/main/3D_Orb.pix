@@ -1,0 +1,263 @@
+# 3D Orb - a lit, checkered ball that rolls in any direction
+#
+# Lit, spinning, checkered ball at 64x64, drawn per pixel with field_program.
+# The ball rolls in one direction for a few seconds, then gently curves round
+# to roll a new random way: left, right, up, down or any diagonal. It also
+# speeds up and slows down over time, from a lazy drift to a brisk spin.
+#
+# Its colours react to speed: cool gold and sky blue when it drifts, hot red
+# and magenta when it spins fast. Every so often its surface changes pattern
+# (checker, fine checker, beach-ball wedges, stripes, spiral, polka dots):
+# the new pattern sweeps across the ball from pole to pole behind a glowing
+# seam that turns with the ball.
+#
+# How it works:
+#   - The ball's orientation is a 3x3 rotation matrix (v_m00 .. v_m22) kept
+#     in Pixil. Each frame it is turned a little about an axis lying in the
+#     screen plane; the axis is perpendicular to the current roll direction.
+#   - Direction and speed each change on their own timers. A change runs
+#     over 2.5-6 seconds along a smootherstep curve, which starts and ends
+#     with zero rate of change, so turns and speed changes build up and
+#     settle gently instead of kicking in.
+#   - The matrix is re-orthonormalised every frame so rounding never skews it.
+#   - In the shader, each visible point on the sphere is rotated back into
+#     the ball's own frame, and the checker is read from that point, so the
+#     pattern turns with the ball whatever direction it rolls.
+#   - Speed sets a 0..1 "heat" that slides both hues along the short way
+#     round the colour wheel (never through green).
+#   - All six patterns are worked out per pixel; the old and new pattern
+#     indices pick which one shows on each side of the seam (v_wipe, measured
+#     along the ball's own pole axis, so the seam rotates with the ball).
+#   - Only the last value {} result is visible to color/opacity, so hue and
+#     shade are packed as hue * 1000 + shade.
+
+fps(60)
+throttle(0)
+
+create_array(v_sx, 1)
+create_array(v_sy, 1)
+v_sx[0] = 32
+v_sy[0] = 32
+v_t = 0
+v_lx = 0
+v_ly = 0
+v_lz = 1
+
+# ---------------- Orientation (starts upright) ----------------
+v_m00 = 1
+v_m01 = 0
+v_m02 = 0
+v_m10 = 0
+v_m11 = 1
+v_m12 = 0
+v_m20 = 0
+v_m21 = 0
+v_m22 = 1
+
+# ---------------- Roll direction ----------------
+v_dir = 0                    # current roll direction, degrees (0 = right)
+v_dir_from = 0
+v_dir_span = 0               # signed degrees to turn in the current change
+v_dir_p = 1                  # progress through the change, 0..1 (1 = done)
+v_dir_len = 240              # frames the current change takes
+v_dir_hold = 240             # frames to hold before the next change
+
+# ---------------- Roll speed ----------------
+v_spin = 0.03                # radians per frame
+v_spin_min = 0.008           # slowest: a lazy drift
+v_spin_max = 0.075           # fastest: a brisk spin
+v_spin_from = 0.03
+v_spin_span = 0
+v_spin_p = 1
+v_spin_len = 240
+v_spin_hold = 150
+
+# ---------------- Speed-reactive colour ----------------
+# cool (slow) -> hot (fast) hues for the two checker colours
+v_hue_a_cool = 12            # gold
+v_hue_a_hot = 1              # red
+v_hue_b_cool = 57            # sky blue
+v_hue_b_hot = 86             # magenta, reached via violet and purple
+v_hue_a = 12
+v_hue_b = 57
+v_heat = 0.3
+
+# ---------------- Pattern morphs ----------------
+# 0 checker, 1 fine checker, 2 beach-ball wedges, 3 stripes, 4 spiral, 5 dots
+v_npat = 6
+v_pat_old = 0
+v_pat_new = 0
+v_wipe = 2                   # seam position along the pole axis (-1.1 .. 1.1)
+v_wiping = 0                 # 1 while a morph is sweeping across
+v_wipe_p = 1
+v_wipe_len = 120
+v_pat_hold = 420             # frames until the next morph
+
+field_program orb {
+    size 64
+    sites v_sx, v_sy
+    mode formula
+    value {
+        v_u = (grid_x - 31.5) / 26
+        v_v = (31.5 - grid_y) / 26
+        v_r2 = v_u * v_u + v_v * v_v
+        v_z = sqrt(max(1 - v_r2, 0))
+        v_diff = max(v_u * v_lx + v_v * v_ly + v_z * v_lz, 0)
+        v_spec = pow(v_diff, 24)
+        v_qx = v_m00 * v_u + v_m10 * v_v + v_m20 * v_z
+        v_qy = v_m01 * v_u + v_m11 * v_v + v_m21 * v_z
+        v_qz = v_m02 * v_u + v_m12 * v_v + v_m22 * v_z
+        v_lon = atan2(v_qx, v_qz)
+        v_c0 = floor(v_lon * 2.5) + floor(v_qy * 4)
+        v_p0 = v_c0 - floor(v_c0 / 2) * 2
+        v_c1 = floor(v_lon * 4) + floor(v_qy * 7)
+        v_p1 = v_c1 - floor(v_c1 / 2) * 2
+        v_c2 = floor(v_lon * 1.2733)
+        v_p2 = v_c2 - floor(v_c2 / 2) * 2
+        v_c3 = floor(v_qy * 5)
+        v_p3 = v_c3 - floor(v_c3 / 2) * 2
+        v_c4 = floor(v_lon * 1.2733 + v_qy * 3)
+        v_p4 = v_c4 - floor(v_c4 / 2) * 2
+        v_p5 = where(sin(v_qx * 6.5) * sin(v_qy * 6.5) * sin(v_qz * 6.5) > 0.22, 1, 0)
+        v_po = where(v_pat_old < 0.5, v_p0, where(v_pat_old < 1.5, v_p1, where(v_pat_old < 2.5, v_p2, where(v_pat_old < 3.5, v_p3, where(v_pat_old < 4.5, v_p4, v_p5)))))
+        v_pn = where(v_pat_new < 0.5, v_p0, where(v_pat_new < 1.5, v_p1, where(v_pat_new < 2.5, v_p2, where(v_pat_new < 3.5, v_p3, where(v_pat_new < 4.5, v_p4, v_p5)))))
+        v_par = where(v_qy < v_wipe, v_pn, v_po)
+        v_hue = where(v_par > 0.5, v_hue_a, v_hue_b)
+        v_seam = where(abs(v_qy - v_wipe) < 0.07, v_wiping, 0)
+        v_shade = clamp(v_diff * (64 + v_heat * 12) + v_spec * 30 + 6 + v_seam * 45, 0, 99)
+        v_out = where(v_r2 < 1, v_hue * 1000 + v_shade, -1)
+    }
+    plot_if v_out >= 0
+    color floor(v_out / 1000)
+    opacity v_out - floor(v_out / 1000) * 1000
+}
+
+# Turn the orientation by v_spin about the in-screen axis (v_ax, v_ay, 0),
+# then re-orthonormalise the rows.
+def roll {
+    v_c = cos(v_spin)
+    v_s = sin(v_spin)
+    v_k = 1 - v_c
+    # rotation matrix R about axis (v_ax, v_ay, 0)
+    v_r00 = v_c + v_ax * v_ax * v_k
+    v_r01 = v_ax * v_ay * v_k
+    v_r02 = v_ay * v_s
+    v_r10 = v_ax * v_ay * v_k
+    v_r11 = v_c + v_ay * v_ay * v_k
+    v_r12 = 0 - v_ax * v_s
+    v_r20 = 0 - v_ay * v_s
+    v_r21 = v_ax * v_s
+    v_r22 = v_c
+    # M = R * M
+    v_n00 = v_r00 * v_m00 + v_r01 * v_m10 + v_r02 * v_m20
+    v_n01 = v_r00 * v_m01 + v_r01 * v_m11 + v_r02 * v_m21
+    v_n02 = v_r00 * v_m02 + v_r01 * v_m12 + v_r02 * v_m22
+    v_n10 = v_r10 * v_m00 + v_r11 * v_m10 + v_r12 * v_m20
+    v_n11 = v_r10 * v_m01 + v_r11 * v_m11 + v_r12 * v_m21
+    v_n12 = v_r10 * v_m02 + v_r11 * v_m12 + v_r12 * v_m22
+    v_n20 = v_r20 * v_m00 + v_r21 * v_m10 + v_r22 * v_m20
+    v_n21 = v_r20 * v_m01 + v_r21 * v_m11 + v_r22 * v_m21
+    v_n22 = v_r20 * v_m02 + v_r21 * v_m12 + v_r22 * v_m22
+    # Gram-Schmidt on the rows keeps it a clean rotation
+    v_len = sqrt(v_n00 * v_n00 + v_n01 * v_n01 + v_n02 * v_n02)
+    v_m00 = v_n00 / v_len
+    v_m01 = v_n01 / v_len
+    v_m02 = v_n02 / v_len
+    v_d = v_m00 * v_n10 + v_m01 * v_n11 + v_m02 * v_n12
+    v_n10 = v_n10 - v_d * v_m00
+    v_n11 = v_n11 - v_d * v_m01
+    v_n12 = v_n12 - v_d * v_m02
+    v_len = sqrt(v_n10 * v_n10 + v_n11 * v_n11 + v_n12 * v_n12)
+    v_m10 = v_n10 / v_len
+    v_m11 = v_n11 / v_len
+    v_m12 = v_n12 / v_len
+    # third row = row0 x row1
+    v_m20 = v_m01 * v_m12 - v_m02 * v_m11
+    v_m21 = v_m02 * v_m10 - v_m00 * v_m12
+    v_m22 = v_m00 * v_m11 - v_m01 * v_m10
+}
+
+while true then
+    v_t = v_t + 0.03
+    v_lx = cos(v_t * 0.7) * 0.6
+    v_ly = 0.5
+    v_lz = 0.62
+
+    # ---- direction: hold, then turn along a smootherstep curve ----
+    if v_dir_p >= 1 then
+        v_dir_hold = v_dir_hold - 1
+        if v_dir_hold <= 0 then
+            v_dir_from = v_dir
+            # turn 50-160 degrees, either way round
+            v_dir_span = random(50, 160, 0)
+            if random(0, 1, 0) == 0 then
+                v_dir_span = 0 - v_dir_span
+            endif
+            # bigger turns take longer: 2.5 - 6 seconds
+            v_dir_len = 150 + abs(v_dir_span) * 1.4 + random(0, 60, 0)
+            v_dir_p = 0
+        endif
+    else
+        v_dir_p = min(v_dir_p + 1 / v_dir_len, 1)
+        v_e = v_dir_p * v_dir_p * v_dir_p * (v_dir_p * (v_dir_p * 6 - 15) + 10)
+        v_dir = v_dir_from + v_dir_span * v_e
+        if v_dir_p >= 1 then
+            v_dir_hold = random(150, 420, 0)
+        endif
+    endif
+
+    # ---- speed: hold, then glide to a new speed the same way ----
+    if v_spin_p >= 1 then
+        v_spin_hold = v_spin_hold - 1
+        if v_spin_hold <= 0 then
+            v_spin_from = v_spin
+            v_spin_span = random(v_spin_min * 1000, v_spin_max * 1000, 0) / 1000 - v_spin
+            v_spin_len = random(150, 330, 0)
+            v_spin_p = 0
+        endif
+    else
+        v_spin_p = min(v_spin_p + 1 / v_spin_len, 1)
+        v_e = v_spin_p * v_spin_p * v_spin_p * (v_spin_p * (v_spin_p * 6 - 15) + 10)
+        v_spin = v_spin_from + v_spin_span * v_e
+        if v_spin_p >= 1 then
+            v_spin_hold = random(120, 360, 0)
+        endif
+    endif
+
+    # roll direction (screen right = 0 deg, up = 90 deg); the spin axis is
+    # perpendicular to it in the screen plane
+    v_rad = radians(v_dir)
+    v_ax = 0 - sin(v_rad)
+    v_ay = cos(v_rad)
+    call roll
+
+    # ---- heat from speed, and the two hues it sets ----
+    v_heat = min(max((v_spin - v_spin_min) / (v_spin_max - v_spin_min), 0), 1)
+    v_hue_a = floor(v_hue_a_cool + (v_hue_a_hot - v_hue_a_cool) * v_heat + 0.5)
+    v_hue_b = floor(v_hue_b_cool + (v_hue_b_hot - v_hue_b_cool) * v_heat + 0.5)
+
+    # ---- pattern morphs: hold, then sweep a new pattern across ----
+    if v_wiping == 0 then
+        v_pat_hold = v_pat_hold - 1
+        if v_pat_hold <= 0 then
+            v_pat_new = (v_pat_old + random(1, v_npat - 1, 0)) % v_npat
+            v_wipe_p = 0
+            v_wipe_len = random(90, 150, 0)
+            v_wiping = 1
+        endif
+    else
+        v_wipe_p = min(v_wipe_p + 1 / v_wipe_len, 1)
+        v_e = v_wipe_p * v_wipe_p * (3 - 2 * v_wipe_p)
+        v_wipe = -1.1 + 2.2 * v_e
+        if v_wipe_p >= 1 then
+            v_pat_old = v_pat_new
+            v_wipe = 2
+            v_wiping = 0
+            v_pat_hold = random(360, 720, 0)
+        endif
+    endif
+
+    begin_frame
+        field_render(orb)
+    end_frame
+endwhile

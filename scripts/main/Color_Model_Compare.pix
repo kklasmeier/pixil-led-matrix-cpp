@@ -1,0 +1,177 @@
+# Color Model Compare
+# Side-by-side demo of the old color model and the new true-color model.
+# Left half  (OLD): only named colors, spectral hues 0-99, and intensity.
+# Right half (NEW): the same idea drawn with exact "#RRGGBB" / rgb() colors.
+# Each scene holds for a few seconds, then the show loops.
+
+fps(30)
+
+v_hold = 6
+
+# Gradient stops for the NEW side (up to 6 stops)
+create_array(v_sr, 6, numeric)
+create_array(v_sg, 6, numeric)
+create_array(v_sb, 6, numeric)
+
+# Band colors for swatch scenes (6 bands)
+create_array(v_bo, 6, string)
+create_array(v_bn, 6, string)
+
+# ------------------------------------------------------------ helpers
+
+# Title at the top, OLD / NEW labels at the bottom
+def chrome(v_title) {
+    draw_text(32, 1, v_title, tiny64_font, 5, white, 80, NORMAL, CENTER)
+    draw_text(16, 58, "OLD", tiny64_font, 5, white, 55, NORMAL, CENTER)
+    draw_text(48, 58, "NEW", tiny64_font, 5, white, 55, NORMAL, CENTER)
+}
+
+# Set one gradient stop
+def stop(v_i, v_r, v_g, v_b) {
+    v_sr[v_i] = v_r
+    v_sg[v_i] = v_g
+    v_sb[v_i] = v_b
+}
+
+# NEW side: smooth vertical gradient through v_n stops (rows 8-55)
+def grad_new(v_x0, v_n) {
+    for v_row in (0, 47, 1)
+        v_t = v_row / 47 * (v_n - 1)
+        v_k = min(floor(v_t), v_n - 2)
+        v_f = v_t - v_k
+        v_cr = v_sr[v_k] + (v_sr[v_k + 1] - v_sr[v_k]) * v_f
+        v_cg = v_sg[v_k] + (v_sg[v_k + 1] - v_sg[v_k]) * v_f
+        v_cb = v_sb[v_k] + (v_sb[v_k + 1] - v_sb[v_k]) * v_f
+        draw_line(v_x0, 8 + v_row, v_x0 + 30, 8 + v_row, rgb(v_cr, v_cg, v_cb), 100)
+    endfor v_row
+}
+
+# OLD side: best effort with spectral hues plus an intensity ramp (rows 8-55)
+def grad_old(v_x0, v_s0, v_s1, v_i0, v_i1) {
+    for v_row in (0, 47, 1)
+        v_t = v_row / 47
+        v_s = round(v_s0 + (v_s1 - v_s0) * v_t) % 100
+        v_in = round(v_i0 + (v_i1 - v_i0) * v_t)
+        draw_line(v_x0, 8 + v_row, v_x0 + 30, 8 + v_row, v_s, v_in)
+    endfor v_row
+}
+
+# Six solid bands, 8 rows each. v_which 0 = OLD colors, 1 = NEW colors
+def bands(v_x0, v_which) {
+    for v_i in (0, 5, 1)
+        if v_which == 0 then
+            v_c = v_bo[v_i]
+        else
+            v_c = v_bn[v_i]
+        endif
+        draw_rectangle(v_x0, 8 + v_i * 8, 31, 8, v_c, 100, true)
+    endfor v_i
+}
+
+# ------------------------------------------------------------ show
+
+while true then
+
+    # Title card
+    begin_frame
+        draw_text(32, 18, "COLOR", tiny64_font, 5, white, 90, NORMAL, CENTER)
+        draw_text(32, 26, "OLD VS NEW", tiny64_font, 5, white, 70, NORMAL, CENTER)
+        for v_x in (4, 59, 1)
+            v_t = (v_x - 4) / 55
+            plot(v_x, 38, round(v_t * 99), 100)
+            plot(v_x, 42, rgb(255 * v_t, 140 + 80 * v_t, 200 - 120 * v_t), 100)
+        endfor v_x
+    end_frame
+    rest(3)
+
+    # 1. SUNSET: saturated hue sweep vs a dusk sky
+    call stop(0, 25, 15, 70)
+    call stop(1, 115, 40, 110)
+    call stop(2, 230, 90, 95)
+    call stop(3, 255, 155, 70)
+    call stop(4, 255, 225, 150)
+    begin_frame
+        call grad_old(0, 80, 115, 35, 100)
+        call grad_new(33, 5)
+        draw_circle(15, 44, 5, yellow, 100, true)
+        draw_circle(48, 44, 5, rgb(255, 245, 215), 100, true)
+        call chrome("SUNSET")
+    end_frame
+    rest(v_hold)
+
+    # 2. BLEND: blue to orange. OLD must travel the hue wheel (through green)
+    call stop(0, 0, 70, 255)
+    call stop(1, 255, 120, 0)
+    begin_frame
+        call grad_old(0, 66, 8, 100, 100)
+        call grad_new(33, 2)
+        call chrome("BLUE TO ORANGE")
+    end_frame
+    rest(v_hold)
+
+    # 3. TINTS: OLD can only darken. NEW goes dark red to red to white
+    call stop(0, 50, 0, 0)
+    call stop(1, 255, 0, 0)
+    call stop(2, 255, 170, 170)
+    call stop(3, 255, 255, 255)
+    begin_frame
+        call grad_old(0, 0, 0, 10, 100)
+        call grad_new(33, 4)
+        call chrome("TINTS")
+    end_frame
+    rest(v_hold)
+
+    # 4. PASTELS: nearest named colors vs true pastels
+    v_bo[0] = "azure"
+    v_bo[1] = "mint"
+    v_bo[2] = "lavender"
+    v_bo[3] = "yellow"
+    v_bo[4] = "salmon"
+    v_bo[5] = "peach"
+    v_bn[0] = "#A5CDFF"
+    v_bn[1] = "#AAFAC8"
+    v_bn[2] = "#D2B4FF"
+    v_bn[3] = "#FFF0A0"
+    v_bn[4] = "#FFB4C3"
+    v_bn[5] = "#FFCDA5"
+    begin_frame
+        call bands(0, 0)
+        call bands(33, 1)
+        call chrome("PASTELS")
+    end_frame
+    rest(v_hold)
+
+    # 5. OCEAN: dimmed hue sweep vs foam to abyss
+    call stop(0, 210, 240, 250)
+    call stop(1, 60, 200, 200)
+    call stop(2, 20, 110, 170)
+    call stop(3, 8, 40, 95)
+    call stop(4, 2, 10, 35)
+    begin_frame
+        call grad_old(0, 50, 66, 100, 20)
+        call grad_new(33, 5)
+        call chrome("OCEAN")
+    end_frame
+    rest(v_hold)
+
+    # 6. EARTH: named greens and browns vs muted natural tones
+    v_bo[0] = "olive"
+    v_bo[1] = "forest_green"
+    v_bo[2] = "bronze"
+    v_bo[3] = "wood_brown"
+    v_bo[4] = "tan"
+    v_bo[5] = "gray"
+    v_bn[0] = "#96AA7D"
+    v_bn[1] = "#5F733C"
+    v_bn[2] = "#AA694B"
+    v_bn[3] = "#5F4632"
+    v_bn[4] = "#CDB991"
+    v_bn[5] = "#828078"
+    begin_frame
+        call bands(0, 0)
+        call bands(33, 1)
+        call chrome("EARTH")
+    end_frame
+    rest(v_hold)
+
+endwhile

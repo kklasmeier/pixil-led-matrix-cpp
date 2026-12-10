@@ -19,8 +19,18 @@
 #   - Neighbouring pixels with the same colour and brightness are merged
 #     into one line, so a frame is a few hundred lines rather than 1,400
 #     single pixels.
+#
+# True-color version of Living_Planet.pix: the terrain palette uses natural
+# planet colours (deep ocean blue, turquoise shallows, sandy beaches, meadow
+# and forest greens, khaki hills, rocky brown mountains, warm city lights)
+# instead of saturated named colours, with a soft blue atmosphere glow.
 
 fps(60)
+
+# ---------------- True-color palette ----------------
+v_lp_atmo = rgb(90, 170, 255)
+v_lp_cloud = rgb(215, 220, 232)
+
 throttle(0)
 
 v_pace = 1.7
@@ -210,17 +220,17 @@ endfor v_sy
 # colour names used for the surface
 create_array(v_cname, 12, string)
 v_cname[0] = "black"
-v_cname[1] = "ocean_blue"     # deep sea
-v_cname[2] = "sky_blue"       # shallow sea
-v_cname[3] = "tan"            # beach / desert
-v_cname[4] = "green"          # lowland
-v_cname[5] = "forest_green"   # forest
-v_cname[6] = "olive"          # hills
-v_cname[7] = "bronze"     # mountains
+v_cname[1] = rgb(15, 60, 175)     # deep sea
+v_cname[2] = rgb(40, 145, 210)       # shallow sea
+v_cname[3] = rgb(220, 190, 125)            # beach / desert
+v_cname[4] = rgb(95, 175, 60)          # lowland
+v_cname[5] = rgb(35, 120, 50)   # forest
+v_cname[6] = rgb(135, 130, 70)          # hills
+v_cname[7] = rgb(140, 105, 75)     # mountains
 v_cname[8] = "white"          # snow, ice and cloud
-v_cname[9] = "gold"           # city lights
-v_cname[10] = "azure"         # sun glint
-v_cname[11] = "dark_gray"     # night cloud
+v_cname[9] = rgb(255, 200, 90)           # city lights
+v_cname[10] = rgb(185, 230, 255)         # sun glint
+v_cname[11] = rgb(70, 75, 92)     # night cloud
 
 # ---------------- Stars ----------------
 v_nstar = 45
@@ -355,7 +365,7 @@ def draw_planet {
     # atmosphere glow on the sunlit edge
     for v_k in (0, v_nat - 1, 1)
         if v_atl[v_k] > 0.05 then
-            mplot(v_atx[v_k], v_aty[v_k], sky_blue, min(v_atl[v_k] * 70, 70))
+            mplot(v_atx[v_k], v_aty[v_k], v_lp_atmo, min(v_atl[v_k] * 70, 70))
         endif
     endfor v_k
 }
@@ -395,7 +405,7 @@ def draw_moon {
                 if (v_dx > 0.1 and v_dx < 0.45 and v_dy > -0.4 and v_dy < -0.05) or (v_dx < -0.2 and v_dx > -0.55 and v_dy > 0.15 and v_dy < 0.5) then
                     v_mi = v_mi * 0.6
                 endif
-                mplot(v_xx, v_yy, light_gray, v_mi)
+                mplot(v_xx, v_yy, v_lp_cloud, v_mi)
             endif
         endfor v_xx
     endfor v_yy

@@ -1,13 +1,41 @@
 # Fish Tank Animation v2
 # Enhanced with multi-cel animated sprites
+#
+# True-color version of fish_tank.pix: the water is a dim aqua-to-deep-blue
+# gradient instead of one flat colour, each fish has a natural palette
+# (clownfish orange, blue tang, yellow tang, green wrasse, violet
+# anthias, red snapper), the seaweed is a real kelp green, bubbles are
+# pale aqua and the sand is warm beige.
 
 throttle(.1)
 
 # Cap display refresh at 60 FPS (rgb_matrix_lib; fps(0) = unlimited)
 fps(60)
 
-# Background - water
-draw_rectangle(0, 0, 64, 64, azure, 10, true)
+
+# ---------------- True-color palette ----------------
+v_ft_orange = rgb(255, 125, 25)
+v_ft_tang = rgb(40, 90, 230)
+v_ft_tang_hi = rgb(100, 180, 255)
+v_ft_yellow = rgb(255, 220, 50)
+v_ft_gold = rgb(255, 180, 30)
+v_ft_wrasse = rgb(90, 230, 150)
+v_ft_teal = rgb(30, 170, 160)
+v_ft_violet = rgb(150, 70, 235)
+v_ft_purple = rgb(120, 50, 200)
+v_ft_lilac = rgb(200, 140, 245)
+v_ft_red = rgb(240, 50, 40)
+v_ft_crimson = rgb(200, 25, 45)
+v_ft_bubble = rgb(160, 225, 255)
+v_ft_kelp = rgb(60, 175, 70)
+v_ft_sand = rgb(215, 190, 140)
+v_ft_pebble = rgb(150, 110, 70)
+
+# Background - water: dim aqua near the surface -> deep blue near the sand
+for v_wy in (0, 63, 1)
+    v_wf = v_wy / 63
+    draw_line(0, v_wy, 63, v_wy, rgb(40 - v_wf * 30, 175 - v_wf * 115, 225 - v_wf * 75), 15 - v_wf * 3)
+endfor v_wy
 
 # ============================================================
 # FISH 1 - Orange tropical fish with swimming animation
@@ -19,46 +47,46 @@ define_sprite(fish1, 9, 5)
     # Cel 0: Swimming RIGHT - tail up
     sprite_cel(0)
         # Body
-        draw_ellipse(5, 2, 3, 2, orange, 100, true, 0)
+        draw_ellipse(5, 2, 3, 2, v_ft_orange, 100, true, 0)
         # Tail up
-        draw_polygon(1, 1, 2, 3, orange, 100, 150, true)
+        draw_polygon(1, 1, 2, 3, v_ft_orange, 100, 150, true)
         # Eye
         plot(7, 2, black, 100)
         # Top fin
-        draw_polygon(5, 0, 1, 3, orange, 80, 0, true)
+        draw_polygon(5, 0, 1, 3, v_ft_orange, 80, 0, true)
     
     # Cel 1: Swimming RIGHT - tail down
     sprite_cel(1)
         # Body
-        draw_ellipse(5, 2, 3, 2, orange, 100, true, 0)
+        draw_ellipse(5, 2, 3, 2, v_ft_orange, 100, true, 0)
         # Tail down
-        draw_polygon(1, 3, 2, 3, orange, 100, 210, true)
+        draw_polygon(1, 3, 2, 3, v_ft_orange, 100, 210, true)
         # Eye
         plot(7, 2, black, 100)
         # Top fin
-        draw_polygon(5, 0, 1, 3, orange, 80, 0, true)
+        draw_polygon(5, 0, 1, 3, v_ft_orange, 80, 0, true)
     
     # Cel 2: Swimming LEFT - tail up
     sprite_cel(2)
         # Body
-        draw_ellipse(4, 2, 3, 2, orange, 100, true, 0)
+        draw_ellipse(4, 2, 3, 2, v_ft_orange, 100, true, 0)
         # Tail up
-        draw_polygon(8, 1, 2, 3, orange, 100, 30, true)
+        draw_polygon(8, 1, 2, 3, v_ft_orange, 100, 30, true)
         # Eye
         plot(2, 2, black, 100)
         # Top fin
-        draw_polygon(4, 0, 1, 3, orange, 80, 0, true)
+        draw_polygon(4, 0, 1, 3, v_ft_orange, 80, 0, true)
     
     # Cel 3: Swimming LEFT - tail down
     sprite_cel(3)
         # Body
-        draw_ellipse(4, 2, 3, 2, orange, 100, true, 0)
+        draw_ellipse(4, 2, 3, 2, v_ft_orange, 100, true, 0)
         # Tail down
-        draw_polygon(8, 3, 2, 3, orange, 100, 330, true)
+        draw_polygon(8, 3, 2, 3, v_ft_orange, 100, 330, true)
         # Eye
         plot(2, 2, black, 100)
         # Top fin
-        draw_polygon(4, 0, 1, 3, orange, 80, 0, true)
+        draw_polygon(4, 0, 1, 3, v_ft_orange, 80, 0, true)
 
 endsprite
 
@@ -72,62 +100,62 @@ define_sprite(fish2, 9, 7)
     # Cel 0: Swimming RIGHT - fins extended
     sprite_cel(0)
         # Body
-        draw_ellipse(5, 3, 3, 3, sky_blue, 100, true, 0)
+        draw_ellipse(5, 3, 3, 3, v_ft_tang_hi, 100, true, 0)
         # Tail
-        draw_polygon(1, 3, 2, 3, sky_blue, 100, 180, true)
+        draw_polygon(1, 3, 2, 3, v_ft_tang_hi, 100, 180, true)
         # Top fin extended
-        draw_polygon(5, 0, 2, 3, royal_blue, 90, 0, true)
+        draw_polygon(5, 0, 2, 3, v_ft_tang, 90, 0, true)
         # Bottom fin extended
-        draw_polygon(5, 6, 2, 3, royal_blue, 90, 180, true)
+        draw_polygon(5, 6, 2, 3, v_ft_tang, 90, 180, true)
         # Eye
         plot(7, 3, black, 100)
         # Stripe
-        draw_line(4, 1, 4, 5, royal_blue, 80)
+        draw_line(4, 1, 4, 5, v_ft_tang, 80)
     
     # Cel 1: Swimming RIGHT - fins tucked
     sprite_cel(1)
         # Body
-        draw_ellipse(5, 3, 3, 3, sky_blue, 100, true, 0)
+        draw_ellipse(5, 3, 3, 3, v_ft_tang_hi, 100, true, 0)
         # Tail
-        draw_polygon(1, 3, 2, 3, sky_blue, 100, 180, true)
+        draw_polygon(1, 3, 2, 3, v_ft_tang_hi, 100, 180, true)
         # Top fin tucked
-        draw_polygon(5, 1, 1, 3, royal_blue, 90, 0, true)
+        draw_polygon(5, 1, 1, 3, v_ft_tang, 90, 0, true)
         # Bottom fin tucked
-        draw_polygon(5, 5, 1, 3, royal_blue, 90, 180, true)
+        draw_polygon(5, 5, 1, 3, v_ft_tang, 90, 180, true)
         # Eye
         plot(7, 3, black, 100)
         # Stripe
-        draw_line(4, 1, 4, 5, royal_blue, 80)
+        draw_line(4, 1, 4, 5, v_ft_tang, 80)
     
     # Cel 2: Swimming LEFT - fins extended
     sprite_cel(2)
         # Body
-        draw_ellipse(4, 3, 3, 3, sky_blue, 100, true, 0)
+        draw_ellipse(4, 3, 3, 3, v_ft_tang_hi, 100, true, 0)
         # Tail
-        draw_polygon(8, 3, 2, 3, sky_blue, 100, 0, true)
+        draw_polygon(8, 3, 2, 3, v_ft_tang_hi, 100, 0, true)
         # Top fin extended
-        draw_polygon(4, 0, 2, 3, royal_blue, 90, 0, true)
+        draw_polygon(4, 0, 2, 3, v_ft_tang, 90, 0, true)
         # Bottom fin extended
-        draw_polygon(4, 6, 2, 3, royal_blue, 90, 180, true)
+        draw_polygon(4, 6, 2, 3, v_ft_tang, 90, 180, true)
         # Eye
         plot(2, 3, black, 100)
         # Stripe
-        draw_line(5, 1, 5, 5, royal_blue, 80)
+        draw_line(5, 1, 5, 5, v_ft_tang, 80)
     
     # Cel 3: Swimming LEFT - fins tucked
     sprite_cel(3)
         # Body
-        draw_ellipse(4, 3, 3, 3, sky_blue, 100, true, 0)
+        draw_ellipse(4, 3, 3, 3, v_ft_tang_hi, 100, true, 0)
         # Tail
-        draw_polygon(8, 3, 2, 3, sky_blue, 100, 0, true)
+        draw_polygon(8, 3, 2, 3, v_ft_tang_hi, 100, 0, true)
         # Top fin tucked
-        draw_polygon(4, 1, 1, 3, royal_blue, 90, 0, true)
+        draw_polygon(4, 1, 1, 3, v_ft_tang, 90, 0, true)
         # Bottom fin tucked
-        draw_polygon(4, 5, 1, 3, royal_blue, 90, 180, true)
+        draw_polygon(4, 5, 1, 3, v_ft_tang, 90, 180, true)
         # Eye
         plot(2, 3, black, 100)
         # Stripe
-        draw_line(5, 1, 5, 5, royal_blue, 80)
+        draw_line(5, 1, 5, 5, v_ft_tang, 80)
 
 endsprite
 
@@ -140,26 +168,26 @@ define_sprite(fish3, 7, 4)
     
     # Cel 0: Swimming RIGHT - tail up
     sprite_cel(0)
-        draw_ellipse(4, 2, 2, 1, yellow, 100, true, 0)
-        draw_polygon(1, 1, 1, 3, gold, 100, 150, true)
+        draw_ellipse(4, 2, 2, 1, v_ft_yellow, 100, true, 0)
+        draw_polygon(1, 1, 1, 3, v_ft_gold, 100, 150, true)
         plot(5, 2, black, 100)
     
     # Cel 1: Swimming RIGHT - tail down
     sprite_cel(1)
-        draw_ellipse(4, 2, 2, 1, yellow, 100, true, 0)
-        draw_polygon(1, 3, 1, 3, gold, 100, 210, true)
+        draw_ellipse(4, 2, 2, 1, v_ft_yellow, 100, true, 0)
+        draw_polygon(1, 3, 1, 3, v_ft_gold, 100, 210, true)
         plot(5, 2, black, 100)
     
     # Cel 2: Swimming LEFT - tail up
     sprite_cel(2)
-        draw_ellipse(3, 2, 2, 1, yellow, 100, true, 0)
-        draw_polygon(6, 1, 1, 3, gold, 100, 30, true)
+        draw_ellipse(3, 2, 2, 1, v_ft_yellow, 100, true, 0)
+        draw_polygon(6, 1, 1, 3, v_ft_gold, 100, 30, true)
         plot(2, 2, black, 100)
     
     # Cel 3: Swimming LEFT - tail down
     sprite_cel(3)
-        draw_ellipse(3, 2, 2, 1, yellow, 100, true, 0)
-        draw_polygon(6, 3, 1, 3, gold, 100, 330, true)
+        draw_ellipse(3, 2, 2, 1, v_ft_yellow, 100, true, 0)
+        draw_polygon(6, 3, 1, 3, v_ft_gold, 100, 330, true)
         plot(2, 2, black, 100)
 
 endsprite
@@ -174,12 +202,12 @@ define_sprite(fish4, 11, 6)
     # Cel 0: Swimming RIGHT - tail flowing up
     sprite_cel(0)
         # Body
-        draw_ellipse(6, 3, 3, 2, spring_green, 100, true, 0)
+        draw_ellipse(6, 3, 3, 2, v_ft_wrasse, 100, true, 0)
         # Flowing tail up
-        draw_arc(0, 1, 4, 3, 3, teal, 100, true)
-        draw_arc(0, 2, 4, 4, 2, teal, 100, true)
+        draw_arc(0, 1, 4, 3, 3, v_ft_teal, 100, true)
+        draw_arc(0, 2, 4, 4, 2, v_ft_teal, 100, true)
         # Dorsal fin
-        draw_arc(5, 0, 8, 1, 2, spring_green, 90, true)
+        draw_arc(5, 0, 8, 1, 2, v_ft_wrasse, 90, true)
         # Eye
         plot(8, 3, black, 100)
         plot(8, 2, white, 60)
@@ -187,12 +215,12 @@ define_sprite(fish4, 11, 6)
     # Cel 1: Swimming RIGHT - tail flowing down
     sprite_cel(1)
         # Body
-        draw_ellipse(6, 3, 3, 2, spring_green, 100, true, 0)
+        draw_ellipse(6, 3, 3, 2, v_ft_wrasse, 100, true, 0)
         # Flowing tail down
-        draw_arc(0, 3, 4, 5, 3, teal, 100, true)
-        draw_arc(0, 2, 4, 4, -2, teal, 100, true)
+        draw_arc(0, 3, 4, 5, 3, v_ft_teal, 100, true)
+        draw_arc(0, 2, 4, 4, -2, v_ft_teal, 100, true)
         # Dorsal fin
-        draw_arc(5, 0, 8, 1, 2, spring_green, 90, true)
+        draw_arc(5, 0, 8, 1, 2, v_ft_wrasse, 90, true)
         # Eye
         plot(8, 3, black, 100)
         plot(8, 2, white, 60)
@@ -200,12 +228,12 @@ define_sprite(fish4, 11, 6)
     # Cel 2: Swimming LEFT - tail flowing up
     sprite_cel(2)
         # Body
-        draw_ellipse(5, 3, 3, 2, spring_green, 100, true, 0)
+        draw_ellipse(5, 3, 3, 2, v_ft_wrasse, 100, true, 0)
         # Flowing tail up
-        draw_arc(7, 1, 11, 3, -3, teal, 100, true)
-        draw_arc(7, 2, 11, 4, -2, teal, 100, true)
+        draw_arc(7, 1, 11, 3, -3, v_ft_teal, 100, true)
+        draw_arc(7, 2, 11, 4, -2, v_ft_teal, 100, true)
         # Dorsal fin
-        draw_arc(3, 0, 6, 1, 2, spring_green, 90, true)
+        draw_arc(3, 0, 6, 1, 2, v_ft_wrasse, 90, true)
         # Eye
         plot(3, 3, black, 100)
         plot(3, 2, white, 60)
@@ -213,12 +241,12 @@ define_sprite(fish4, 11, 6)
     # Cel 3: Swimming LEFT - tail flowing down
     sprite_cel(3)
         # Body
-        draw_ellipse(5, 3, 3, 2, spring_green, 100, true, 0)
+        draw_ellipse(5, 3, 3, 2, v_ft_wrasse, 100, true, 0)
         # Flowing tail down
-        draw_arc(7, 3, 11, 5, -3, teal, 100, true)
-        draw_arc(7, 2, 11, 4, 2, teal, 100, true)
+        draw_arc(7, 3, 11, 5, -3, v_ft_teal, 100, true)
+        draw_arc(7, 2, 11, 4, 2, v_ft_teal, 100, true)
         # Dorsal fin
-        draw_arc(3, 0, 6, 1, 2, spring_green, 90, true)
+        draw_arc(3, 0, 6, 1, 2, v_ft_wrasse, 90, true)
         # Eye
         plot(3, 3, black, 100)
         plot(3, 2, white, 60)
@@ -234,30 +262,30 @@ define_sprite(fish5, 8, 5)
     
     # Cel 0: Swimming RIGHT - tail up
     sprite_cel(0)
-        draw_circle(4, 2, 2, violet, 100, true)
-        draw_polygon(1, 1, 2, 3, purple, 100, 150, true)
-        draw_polygon(4, 0, 1, 3, lavender, 80, 0, true)
+        draw_circle(4, 2, 2, v_ft_violet, 100, true)
+        draw_polygon(1, 1, 2, 3, v_ft_purple, 100, 150, true)
+        draw_polygon(4, 0, 1, 3, v_ft_lilac, 80, 0, true)
         plot(5, 2, black, 100)
     
     # Cel 1: Swimming RIGHT - tail down
     sprite_cel(1)
-        draw_circle(4, 2, 2, violet, 100, true)
-        draw_polygon(1, 3, 2, 3, purple, 100, 210, true)
-        draw_polygon(4, 0, 1, 3, lavender, 80, 0, true)
+        draw_circle(4, 2, 2, v_ft_violet, 100, true)
+        draw_polygon(1, 3, 2, 3, v_ft_purple, 100, 210, true)
+        draw_polygon(4, 0, 1, 3, v_ft_lilac, 80, 0, true)
         plot(5, 2, black, 100)
     
     # Cel 2: Swimming LEFT - tail up
     sprite_cel(2)
-        draw_circle(4, 2, 2, violet, 100, true)
-        draw_polygon(7, 1, 2, 3, purple, 100, 30, true)
-        draw_polygon(4, 0, 1, 3, lavender, 80, 0, true)
+        draw_circle(4, 2, 2, v_ft_violet, 100, true)
+        draw_polygon(7, 1, 2, 3, v_ft_purple, 100, 30, true)
+        draw_polygon(4, 0, 1, 3, v_ft_lilac, 80, 0, true)
         plot(3, 2, black, 100)
     
     # Cel 3: Swimming LEFT - tail down
     sprite_cel(3)
-        draw_circle(4, 2, 2, violet, 100, true)
-        draw_polygon(7, 3, 2, 3, purple, 100, 330, true)
-        draw_polygon(4, 0, 1, 3, lavender, 80, 0, true)
+        draw_circle(4, 2, 2, v_ft_violet, 100, true)
+        draw_polygon(7, 3, 2, 3, v_ft_purple, 100, 330, true)
+        draw_polygon(4, 0, 1, 3, v_ft_lilac, 80, 0, true)
         plot(3, 2, black, 100)
 
 endsprite
@@ -271,32 +299,32 @@ define_sprite(fish6, 9, 5)
     
     # Cel 0: Swimming RIGHT - tail up
     sprite_cel(0)
-        draw_ellipse(5, 2, 3, 2, red, 100, true, 0)
-        draw_polygon(1, 1, 2, 3, crimson, 100, 150, true)
+        draw_ellipse(5, 2, 3, 2, v_ft_red, 100, true, 0)
+        draw_polygon(1, 1, 2, 3, v_ft_crimson, 100, 150, true)
         draw_line(4, 1, 4, 3, white, 80)
         draw_line(6, 1, 6, 3, white, 80)
         plot(7, 2, black, 100)
     
     # Cel 1: Swimming RIGHT - tail down
     sprite_cel(1)
-        draw_ellipse(5, 2, 3, 2, red, 100, true, 0)
-        draw_polygon(1, 3, 2, 3, crimson, 100, 210, true)
+        draw_ellipse(5, 2, 3, 2, v_ft_red, 100, true, 0)
+        draw_polygon(1, 3, 2, 3, v_ft_crimson, 100, 210, true)
         draw_line(4, 1, 4, 3, white, 80)
         draw_line(6, 1, 6, 3, white, 80)
         plot(7, 2, black, 100)
     
     # Cel 2: Swimming LEFT - tail up
     sprite_cel(2)
-        draw_ellipse(4, 2, 3, 2, red, 100, true, 0)
-        draw_polygon(8, 1, 2, 3, crimson, 100, 30, true)
+        draw_ellipse(4, 2, 3, 2, v_ft_red, 100, true, 0)
+        draw_polygon(8, 1, 2, 3, v_ft_crimson, 100, 30, true)
         draw_line(3, 1, 3, 3, white, 80)
         draw_line(5, 1, 5, 3, white, 80)
         plot(2, 2, black, 100)
     
     # Cel 3: Swimming LEFT - tail down
     sprite_cel(3)
-        draw_ellipse(4, 2, 3, 2, red, 100, true, 0)
-        draw_polygon(8, 3, 2, 3, crimson, 100, 330, true)
+        draw_ellipse(4, 2, 3, 2, v_ft_red, 100, true, 0)
+        draw_polygon(8, 3, 2, 3, v_ft_crimson, 100, 330, true)
         draw_line(3, 1, 3, 3, white, 80)
         draw_line(5, 1, 5, 3, white, 80)
         plot(2, 2, black, 100)
@@ -311,17 +339,17 @@ define_sprite(bubble, 4, 4)
     
     # Cel 0: Normal
     sprite_cel(0)
-        draw_circle(2, 2, 1, cyan, 40, false)
+        draw_circle(2, 2, 1, v_ft_bubble, 40, false)
         plot(1, 1, white, 60)
     
     # Cel 1: Slightly squished horizontal
     sprite_cel(1)
-        draw_ellipse(2, 2, 1, 1, cyan, 40, false, 0)
+        draw_ellipse(2, 2, 1, 1, v_ft_bubble, 40, false, 0)
         plot(1, 1, white, 60)
     
     # Cel 2: Slightly squished vertical
     sprite_cel(2)
-        draw_ellipse(2, 2, 1, 1, cyan, 40, false, 0)
+        draw_ellipse(2, 2, 1, 1, v_ft_bubble, 40, false, 0)
         plot(1, 1, white, 60)
 
 endsprite
@@ -334,35 +362,35 @@ define_sprite(seaweed, 6, 14)
     
     # Cel 0: Center position
     sprite_cel(0)
-        draw_arc(3, 13, 3, 0, 1, forest_green, 100, false)
-        draw_circle(3, 2, 2, forest_green, 80, true)
-        draw_circle(4, 6, 2, forest_green, 80, true)
-        draw_circle(2, 10, 2, forest_green, 80, true)
+        draw_arc(3, 13, 3, 0, 1, v_ft_kelp, 100, false)
+        draw_circle(3, 2, 2, v_ft_kelp, 80, true)
+        draw_circle(4, 6, 2, v_ft_kelp, 80, true)
+        draw_circle(2, 10, 2, v_ft_kelp, 80, true)
     
     # Cel 1: Sway left
     sprite_cel(1)
-        draw_arc(3, 13, 1, 0, 2, forest_green, 100, false)
-        draw_circle(1, 2, 2, forest_green, 80, true)
-        draw_circle(2, 6, 2, forest_green, 80, true)
-        draw_circle(1, 10, 2, forest_green, 80, true)
+        draw_arc(3, 13, 1, 0, 2, v_ft_kelp, 100, false)
+        draw_circle(1, 2, 2, v_ft_kelp, 80, true)
+        draw_circle(2, 6, 2, v_ft_kelp, 80, true)
+        draw_circle(1, 10, 2, v_ft_kelp, 80, true)
     
     # Cel 2: Sway right
     sprite_cel(2)
-        draw_arc(3, 13, 5, 0, -2, forest_green, 100, false)
-        draw_circle(5, 2, 2, forest_green, 80, true)
-        draw_circle(4, 6, 2, forest_green, 80, true)
-        draw_circle(5, 10, 2, forest_green, 80, true)
+        draw_arc(3, 13, 5, 0, -2, v_ft_kelp, 100, false)
+        draw_circle(5, 2, 2, v_ft_kelp, 80, true)
+        draw_circle(4, 6, 2, v_ft_kelp, 80, true)
+        draw_circle(5, 10, 2, v_ft_kelp, 80, true)
 
 endsprite
 
 # ============================================================
 # Draw sand at bottom
 # ============================================================
-draw_rectangle(0, 58, 64, 6, tan, 70, true)
+draw_rectangle(0, 58, 64, 6, v_ft_sand, 70, true)
 # Add some sand texture
 for v_i in (0, 15, 1)
     v_sx = random(2, 60, 0)
-    plot(v_sx, random(59, 62, 0), standard_brown, 50)
+    plot(v_sx, random(59, 62, 0), v_ft_pebble, 50)
 endfor v_i
 
 # ============================================================

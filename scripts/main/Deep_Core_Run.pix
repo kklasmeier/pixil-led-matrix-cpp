@@ -19,6 +19,15 @@
 #   - Fog darkens distant panels to black, so the shaft fades into darkness.
 #   - The camera rides between rings with smoothing, banks into turns and
 #     weaves inside the shaft.
+#
+# Colour (true-colour palette):
+#   - Each theme has its own coordinated panel shades (rust browns, blue
+#     steel, toxic greens) plus edge, light, door and haze colours.
+#   - When the theme changes, the shaft blends from the old palette to the
+#     new one over 8 rings, so the mine gradually turns into a lab.
+#   - Distance fades panels into a faint theme-coloured haze instead of
+#     black, so the bends ahead show as a soft glowing silhouette.
+#   - Explosions use a smooth heat ramp that cools as they age.
 
 fps(60)
 throttle(0)
@@ -67,52 +76,102 @@ v_flit[6] = 0.75
 v_flit[7] = 0.45
 
 # ---------------- Themes ----------------
-# per theme: 8 panel colours, then edge colour, light colour, door colour
-create_array(v_tcol, 33, string)
-def theme_colors {
-    # rusty mine
-    v_tcol[0] = "tan"
-    v_tcol[1] = "wood_brown"
-    v_tcol[2] = "bronze"
-    v_tcol[3] = "dark_brown"
-    v_tcol[4] = "bronze"
-    v_tcol[5] = "wood_brown"
-    v_tcol[6] = "tan"
-    v_tcol[7] = "standard_brown"
-    # blue tech
-    v_tcol[8] = "silver"
-    v_tcol[9] = "gray"
-    v_tcol[10] = "royal_blue"
-    v_tcol[11] = "dark_gray"
-    v_tcol[12] = "royal_blue"
-    v_tcol[13] = "gray"
-    v_tcol[14] = "silver"
-    v_tcol[15] = "navy"
-    # toxic lab
-    v_tcol[16] = "olive"
-    v_tcol[17] = "forest_green"
-    v_tcol[18] = "teal"
-    v_tcol[19] = "dark_gray"
-    v_tcol[20] = "teal"
-    v_tcol[21] = "forest_green"
-    v_tcol[22] = "olive"
-    v_tcol[23] = "dark_gray"
-    # edge / light / door per theme
-    v_tcol[24] = "orange"
-    v_tcol[25] = "yellow"
-    v_tcol[26] = "gray"
-    v_tcol[27] = "cyan"
-    v_tcol[28] = "azure"
-    v_tcol[29] = "silver"
-    v_tcol[30] = "lime"
-    v_tcol[31] = "spring_green"
-    v_tcol[32] = "olive"
+# 0 rusty mine, 1 blue tech, 2 toxic lab
+# per theme: 8 panel shades (index theme * 8 + face), then edge, light,
+# door and haze colours (index theme)
+create_array(v_pr, 24, numeric)
+create_array(v_pg, 24, numeric)
+create_array(v_pb, 24, numeric)
+def setpanel(v_pk, v_cr, v_cg, v_cb) {
+    v_pr[v_pk] = v_cr
+    v_pg[v_pk] = v_cg
+    v_pb[v_pk] = v_cb
 }
-call theme_colors
+# rusty mine: weathered browns with orange rust plates
+call setpanel(0, 150, 95, 55)
+call setpanel(1, 125, 76, 45)
+call setpanel(2, 175, 95, 42)
+call setpanel(3, 96, 62, 38)
+call setpanel(4, 175, 95, 42)
+call setpanel(5, 125, 76, 45)
+call setpanel(6, 150, 95, 55)
+call setpanel(7, 110, 70, 40)
+# blue tech: brushed steel with blue panels
+call setpanel(8, 160, 172, 190)
+call setpanel(9, 108, 116, 130)
+call setpanel(10, 45, 100, 215)
+call setpanel(11, 68, 72, 84)
+call setpanel(12, 45, 100, 215)
+call setpanel(13, 108, 116, 130)
+call setpanel(14, 160, 172, 190)
+call setpanel(15, 25, 45, 125)
+# toxic lab: olive and moss plates with stained teal panels
+call setpanel(16, 125, 140, 30)
+call setpanel(17, 40, 150, 50)
+call setpanel(18, 30, 195, 130)
+call setpanel(19, 60, 66, 60)
+call setpanel(20, 30, 195, 130)
+call setpanel(21, 40, 150, 50)
+call setpanel(22, 125, 140, 30)
+call setpanel(23, 55, 60, 55)
+
+create_array(v_ecr, 3, numeric)
+create_array(v_ecg, 3, numeric)
+create_array(v_ecb, 3, numeric)
+create_array(v_lcr, 3, numeric)
+create_array(v_lcg, 3, numeric)
+create_array(v_lcb, 3, numeric)
+create_array(v_dcr, 3, numeric)
+create_array(v_dcg, 3, numeric)
+create_array(v_dcb, 3, numeric)
+create_array(v_hzr, 3, numeric)
+create_array(v_hzg, 3, numeric)
+create_array(v_hzb, 3, numeric)
+# edges: rust orange / cyan / acid green
+v_ecr[0] = 255
+v_ecg[0] = 140
+v_ecb[0] = 40
+v_ecr[1] = 80
+v_ecg[1] = 220
+v_ecb[1] = 255
+v_ecr[2] = 140
+v_ecg[2] = 255
+v_ecb[2] = 60
+# ceiling lights: warm sodium / cool white-blue / green
+v_lcr[0] = 255
+v_lcg[0] = 210
+v_lcb[0] = 110
+v_lcr[1] = 160
+v_lcg[1] = 225
+v_lcb[1] = 255
+v_lcr[2] = 110
+v_lcg[2] = 255
+v_lcb[2] = 140
+# blast doors
+v_dcr[0] = 125
+v_dcg[0] = 118
+v_dcb[0] = 105
+v_dcr[1] = 165
+v_dcg[1] = 172
+v_dcb[1] = 184
+v_dcr[2] = 112
+v_dcg[2] = 118
+v_dcb[2] = 58
+# distance haze: dim rust / dim blue / dim green
+v_hzr[0] = 75
+v_hzg[0] = 38
+v_hzb[0] = 16
+v_hzr[1] = 18
+v_hzg[1] = 36
+v_hzb[1] = 85
+v_hzr[2] = 20
+v_hzg[2] = 65
+v_hzb[2] = 26
+
 create_array(v_tbr, 3, numeric)
 v_tbr[0] = 1
 v_tbr[1] = 0.95
-v_tbr[2] = 0.6
+v_tbr[2] = 0.85
 
 # ---------------- Ring storage (ring buffer) ----------------
 create_array(v_rcx, v_nring, numeric)
@@ -129,6 +188,8 @@ create_array(v_rty, v_nring, numeric)
 create_array(v_rtz, v_nring, numeric)
 create_array(v_rw, v_nring, numeric)       # size of this ring
 create_array(v_rth, v_nring, numeric)      # theme
+create_array(v_rtp, v_nring, numeric)      # theme being blended from
+create_array(v_rtb, v_nring, numeric)      # blend 0..1 from v_rtp to v_rth
 create_array(v_rlt, v_nring, numeric)      # 1 = ceiling light, 2 = flickering
 create_array(v_rdr, v_nring, numeric)      # 1 = blast door at this ring
 # camera-space corners of every ring
@@ -159,6 +220,8 @@ v_rollt = 0
 v_wcur = 1
 v_wtgt = 1
 v_theme = 0
+v_tprev = 0
+v_tblend = 1
 v_gen = 0
 
 # ---------------- Drones ----------------
@@ -268,8 +331,12 @@ def gen_ring {
     v_wcur = v_wcur + (v_wtgt - v_wcur) * 0.4
     # deeper sections change character
     if v_gen % 44 == 0 and v_gen > 0 then
+        v_tprev = v_theme
+        v_tblend = 0
         v_theme = (v_theme + 1 + random(0, 1, 0)) % 3
     endif
+    # blend into the new theme over 8 rings
+    v_tblend = min(v_tblend + 0.125, 1)
     v_rcx[v_g] = v_hx
     v_rcy[v_g] = v_hy
     v_rcz[v_g] = v_hz
@@ -284,6 +351,8 @@ def gen_ring {
     v_rtz[v_g] = v_tz
     v_rw[v_g] = v_wcur * v_half
     v_rth[v_g] = v_theme
+    v_rtp[v_g] = v_tprev
+    v_rtb[v_g] = v_tblend
     v_rlt[v_g] = 0
     if v_gen % 3 == 0 then
         v_rlt[v_g] = 1
@@ -508,6 +577,18 @@ def wall_point {
     v_qz = v_nz + (v_mz - v_nz) * v_v
 }
 
+# ---------------- Theme colour helpers ----------------
+# ring_mix: for ring slot v_ga, sets v_tha / v_thb (from / to theme) and
+# v_tmix (blend), plus the blended haze v_hr, v_hg, v_hb
+def ring_mix {
+    v_tha = v_rtp[v_ga]
+    v_thb = v_rth[v_ga]
+    v_tmix = v_rtb[v_ga]
+    v_hr = v_hzr[v_tha] + (v_hzr[v_thb] - v_hzr[v_tha]) * v_tmix
+    v_hg = v_hzg[v_tha] + (v_hzg[v_thb] - v_hzg[v_tha]) * v_tmix
+    v_hb = v_hzb[v_tha] + (v_hzb[v_thb] - v_hzb[v_tha]) * v_tmix
+}
+
 # ---------------- Drawing the shaft ----------------
 def draw_segment {
     # segment from ring v_j (slot v_ga) to ring v_j + 1 (slot v_gb)
@@ -516,6 +597,8 @@ def draw_segment {
     if v_fog > 0.03 then
         v_fog = v_fog * v_fog
         v_th = v_rth[v_ga] * 8
+        call ring_mix
+        v_tbm = v_tbr[v_tha] + (v_tbr[v_thb] - v_tbr[v_tha]) * v_tmix
         v_lit = 1
         if v_rlt[v_ga] == 1 then
             v_lit = 1.25
@@ -540,11 +623,15 @@ def draw_segment {
             v_inx[3] = v_vx[v_ga * 8 + v_k2]
             v_iny[3] = v_vy[v_ga * 8 + v_k2]
             v_inz[3] = v_vz[v_ga * 8 + v_k2]
-            v_tc = v_tcol[v_th + v_k]
-            v_ti = min(100 * v_flit[v_k] * v_lit * v_fog * v_tbr[v_rth[v_ga]], 100)
-            if v_ti >= 2 then
-                call fill_quad
-            endif
+            # panel colour: blend the two themes, then fade into the haze
+            v_ia = v_tha * 8 + v_k
+            v_ib = v_thb * 8 + v_k
+            v_cr = v_pr[v_ia] + (v_pr[v_ib] - v_pr[v_ia]) * v_tmix
+            v_cg = v_pg[v_ia] + (v_pg[v_ib] - v_pg[v_ia]) * v_tmix
+            v_cb = v_pb[v_ia] + (v_pb[v_ib] - v_pb[v_ia]) * v_tmix
+            v_tc = rgb(v_cr * v_fog + v_hr * (1 - v_fog), v_cg * v_fog + v_hg * (1 - v_fog), v_cb * v_fog + v_hb * (1 - v_fog))
+            v_ti = min(100 * v_flit[v_k] * v_lit * v_tbm, 100)
+            call fill_quad
         endfor v_k
         # ceiling light strip
         if v_rlt[v_ga] > 0 and v_lit > 1 then
@@ -571,13 +658,13 @@ def draw_segment {
             v_inx[3] = v_qx
             v_iny[3] = v_qy
             v_inz[3] = v_qz
-            v_tc = v_tcol[25 + v_rth[v_ga] * 3]
+            v_tc = rgb(v_lcr[v_tha] + (v_lcr[v_thb] - v_lcr[v_tha]) * v_tmix, v_lcg[v_tha] + (v_lcg[v_thb] - v_lcg[v_tha]) * v_tmix, v_lcb[v_tha] + (v_lcb[v_thb] - v_lcb[v_tha]) * v_tmix)
             v_ti = min(100 * v_fog + 10, 100)
             call fill_quad
         endif
         # seam where this segment meets the next one
         if v_fog > 0.12 then
-            v_tc = v_tcol[24 + v_rth[v_gb] * 3]
+            v_tc = rgb(v_ecr[v_tha] + (v_ecr[v_thb] - v_ecr[v_tha]) * v_tmix, v_ecg[v_tha] + (v_ecg[v_thb] - v_ecg[v_tha]) * v_tmix, v_ecb[v_tha] + (v_ecb[v_thb] - v_ecb[v_tha]) * v_tmix)
             v_ti = 55 * v_fog
             for v_k in (0, 7, 1)
                 v_p1 = v_gb * 8 + v_k
@@ -598,7 +685,10 @@ def draw_door {
     if v_open < 1 and v_fog > 0.03 then
         v_fog = v_fog * v_fog
         v_dw = v_rw[v_gb]
-        v_tc = v_tcol[26 + v_rth[v_gb] * 3]
+        v_tha = v_rtp[v_gb]
+        v_thb = v_rth[v_gb]
+        v_tmix = v_rtb[v_gb]
+        v_tc = rgb(v_dcr[v_tha] + (v_dcr[v_thb] - v_dcr[v_tha]) * v_tmix, v_dcg[v_tha] + (v_dcg[v_thb] - v_dcg[v_tha]) * v_tmix, v_dcb[v_tha] + (v_dcb[v_thb] - v_dcb[v_tha]) * v_tmix)
         for v_h in (0, 1, 1)
             v_sg = 1 - v_h * 2
             # half v_h: y from open*w to w (top) or mirrored (bottom)
@@ -633,9 +723,9 @@ def draw_door {
                 v_x1 = 31.5 + v_inx[1] / v_inz[1] * v_focal
                 v_y1 = 31.5 - v_iny[1] / v_inz[1] * v_focal
                 if v_open < 0.05 then
-                    draw_line(v_x0, v_y0, v_x1, v_y1, red, 90 * v_fog + 10)
+                    draw_line(v_x0, v_y0, v_x1, v_y1, v_hazard_red, 90 * v_fog + 10)
                 else
-                    draw_line(v_x0, v_y0, v_x1, v_y1, gold, 90 * v_fog + 10)
+                    draw_line(v_x0, v_y0, v_x1, v_y1, v_hazard_amber, 90 * v_fog + 10)
                 endif
             endif
         endfor v_h
@@ -654,31 +744,34 @@ def draw_drones {
                 v_dfog = max(1 - v_cz / v_fogz, 0.15)
                 if v_dst[v_q] == 1 then
                     v_bl = v_t * 0.35 + v_q
-                    draw_line(v_dsx - cos(v_bl) * v_dr * 1.7, v_dsy - sin(v_bl) * v_dr * 0.6, v_dsx + cos(v_bl) * v_dr * 1.7, v_dsy + sin(v_bl) * v_dr * 0.6, silver, 70 * v_dfog)
+                    draw_line(v_dsx - cos(v_bl) * v_dr * 1.7, v_dsy - sin(v_bl) * v_dr * 0.6, v_dsx + cos(v_bl) * v_dr * 1.7, v_dsy + sin(v_bl) * v_dr * 0.6, v_drone_blade, 70 * v_dfog)
                     if v_dr >= 1 then
-                        draw_circle(v_dsx, v_dsy, v_dr, dark_gray, 90 * v_dfog, true)
-                        draw_circle(v_dsx, v_dsy, v_dr, gray, 80 * v_dfog, false)
+                        draw_circle(v_dsx, v_dsy, v_dr, v_drone_body, 90 * v_dfog, true)
+                        draw_circle(v_dsx, v_dsy, v_dr, v_drone_rim, 80 * v_dfog, false)
                     endif
                     if v_dr * 0.4 >= 1 then
-                        draw_circle(v_dsx, v_dsy, v_dr * 0.4, red, 100, true)
+                        draw_circle(v_dsx, v_dsy, v_dr * 0.4, v_drone_eye, 100, true)
                     else
-                        mplot(v_dsx, v_dsy, red, 100)
+                        mplot(v_dsx, v_dsy, v_drone_eye, 100)
                     endif
                 else
                     v_e = v_dtm[v_q] / 26
                     v_er = v_dr * (0.6 + v_e * 2.6)
+                    # heat ramp: white-hot core -> gold -> orange -> deep red
+                    # as the blast ages
                     if v_er >= 1 then
-                        draw_circle(v_dsx, v_dsy, v_er, orange, 85 * (1 - v_e), true)
+                        draw_circle(v_dsx, v_dsy, v_er, rgb(255, 150 - v_e * 110, 40 - v_e * 30), 85 * (1 - v_e), true)
                     endif
                     if v_er * 0.55 >= 1 then
-                        draw_circle(v_dsx, v_dsy, v_er * 0.55, yellow, 95 * (1 - v_e), true)
+                        draw_circle(v_dsx, v_dsy, v_er * 0.55, rgb(255, 230 - v_e * 110, 140 - v_e * 120), 95 * (1 - v_e), true)
                     endif
                     if v_e < 0.2 and v_er * 0.3 >= 1 then
-                        draw_circle(v_dsx, v_dsy, v_er * 0.3, white, 100, true)
+                        draw_circle(v_dsx, v_dsy, v_er * 0.3, rgb(255, 250, 225), 100, true)
                     endif
+                    v_spark = rgb(255, 205 - v_e * 90, 90 - v_e * 60)
                     for v_d in (0, 7, 1)
                         v_da = v_d * 0.785 + v_q
-                        mplot(v_dsx + cos(v_da) * v_er * 1.5, v_dsy + sin(v_da) * v_er * 1.5, gold, 90 * (1 - v_e))
+                        mplot(v_dsx + cos(v_da) * v_er * 1.5, v_dsy + sin(v_da) * v_er * 1.5, v_spark, 90 * (1 - v_e))
                     endfor v_d
                 endif
             endif
@@ -750,26 +843,39 @@ def draw_hud {
         if v_cz > v_near then
             v_dsx = 31.5 + v_cx / v_cz * v_focal
             v_dsy = 31.5 - v_cy / v_cz * v_focal
-            v_lc = "lime"
+            v_lc = v_laser_a
             if int(v_fire) % 2 == 0 then
-                v_lc = "spring_green"
+                v_lc = v_laser_b
             endif
             draw_line(6, 63, v_dsx, v_dsy, v_lc, 95)
             draw_line(57, 63, v_dsx, v_dsy, v_lc, 95)
-            draw_rectangle(v_dsx - 3, v_dsy - 3, 7, 7, red, 80, false)
+            draw_rectangle(v_dsx - 3, v_dsy - 3, 7, 7, v_lock_col, 80, false)
         endif
     endif
     # reticle
-    draw_line(29, 31, 30, 31, lime, 45)
-    draw_line(33, 31, 34, 31, lime, 45)
-    draw_line(31.5, 28, 31.5, 29, lime, 45)
-    draw_line(31.5, 33, 31.5, 34, lime, 45)
+    draw_line(29, 31, 30, 31, v_reticle, 45)
+    draw_line(33, 31, 34, 31, v_reticle, 45)
+    draw_line(31.5, 28, 31.5, 29, v_reticle, 45)
+    draw_line(31.5, 33, 31.5, 34, v_reticle, 45)
     if v_flash > 0 then
-        draw_rectangle(0, 0, 64, 64, orange, v_flash * 8, false)
+        draw_rectangle(0, 0, 64, 64, v_flash_col, v_flash * 8, false)
         v_flash = v_flash - 1
     endif
     draw_text(1, 1, "" & v_score, tiny64_font, 5, white, 55)
 }
+
+# ---------------- Drone, weapon and HUD colours ----------------
+v_drone_blade = rgb(190, 200, 215)
+v_drone_body = rgb(55, 58, 66)
+v_drone_rim = rgb(125, 130, 140)
+v_drone_eye = rgb(255, 40, 30)
+v_hazard_red = rgb(235, 40, 30)
+v_hazard_amber = rgb(255, 175, 30)
+v_laser_a = rgb(90, 255, 120)
+v_laser_b = rgb(175, 255, 195)
+v_lock_col = rgb(255, 60, 50)
+v_reticle = rgb(120, 255, 140)
+v_flash_col = rgb(255, 140, 40)
 
 # ---------------- Main loop ----------------
 while v_gen < v_nring then
@@ -786,6 +892,10 @@ while true then
     call transform_rings
     call weapons
     begin_frame
+        # far end of the shaft: fill with the haze of the farthest drawn ring
+        v_ga = (v_i0 + v_nring - 3) % v_nring
+        call ring_mix
+        draw_rectangle(0, 0, 64, 64, rgb(v_hr, v_hg, v_hb), 100, true)
         for v_j in (v_i0 + v_nring - 3, v_i0, -1)
             v_ga = v_j % v_nring
             v_gb = (v_j + 1) % v_nring

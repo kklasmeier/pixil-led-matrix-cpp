@@ -1,0 +1,730 @@
+# Paint Mixer - cyan, magenta and yellow paint dropped, swirled and blended
+#
+# Drops of cyan, magenta and yellow paint fall onto a sheet of soft ivory
+# paper and splash. The paint is then stirred into marbled streaks, and
+# where the paints meet they genuinely mix: cyan + yellow makes green,
+# magenta + yellow makes red and orange, cyan + magenta makes violet-blue,
+# and all three together go a deep brown. After a moment to admire it, a
+# squeegee wipes the paper clean and the next painting begins.
+#
+# Every painting is different. Each one picks at random:
+#   DROPS   scatter, cluster, target (big drops then smaller ones on top),
+#           a line of drops, or a ring - 3 to 16 drops
+#   PAINTS  all three, or just two (cyan + yellow for greens, magenta +
+#           yellow for warm reds, cyan + magenta for blues and violets),
+#           with the odd white drop to make pastel tints
+#   STIR    one big whirlpool, two opposing swirls, three or four small
+#           whirlpools, a wave comb (like marbling), a spoon dragged
+#           straight through, or a twist followed by a comb
+#
+# How it works:
+#   - The paper is a 32 x 32 grid of paint cells (each 2 x 2 pixels). Every
+#     cell holds an amount (0..1) of cyan, magenta and yellow pigment.
+#   - Colour is worked out the way real paint mixes (subtractive): cyan
+#     soaks up red light, magenta soaks up green, yellow soaks up blue.
+#     On ivory paper the colour is the paper with each channel reduced by
+#     its paint. On the black canvas the paint is opaque: a cell shows the
+#     mixed colour of its paints, and thin paint fades into the black.
+#     There, white paint is its own channel and turns colours pastel.
+#   - The swirl moves paint semi-Lagrangian style: each cell looks back
+#     along the swirl to find where its paint came from and samples there.
+#     Each stroke samples from a snapshot taken when the stroke began, using
+#     the total twist so far, so the paint is only blurred once per stroke
+#     and the streaks stay crisp. Sampling between cells blends neighbouring
+#     paints into true mixed colours along the streaks.
+#   - True-colour: every mixed colour comes from a lookup table of
+#     "#RRGGBB" colours built once at startup, so no colours are computed
+#     per frame.
+#   - Drawing is full 64 x 64: each pixel blends the 4 nearest paint cells,
+#     so edges and gradients are smooth rather than 2 x 2 blocks. Flat areas
+#     skip the blending, and each row is drawn as runs of one colour.
+#   - The paint sits on layer 0 and is only redrawn when it changes (a
+#     splash, a stir, the wipe); the spoon, drops and squeegee sit on
+#     layer 10, which is cleared and redrawn every frame.
+#   - A matching brightness table makes paint stand out: bare paper is drawn
+#     soft (v_bright) and cells get brighter the more paint they hold, up to
+#     v_paint_bright.
+
+fps(30)
+throttle(0)
+
+# ---------------- Settings ----------------
+v_black_canvas = 1        # 1 = paint on a black canvas, 0 = on ivory paper
+v_n = 32                  # paint grid size (cells)
+v_bright = 60             # brightness of bare paper (paper canvas only)
+v_paint_bright = 90       # brightness of heavily painted areas
+v_paper_r = 228           # paper colour: a soft ivory rather than pure white
+v_paper_g = 214
+v_paper_b = 188
+v_drop_gap = 12           # frames between drops
+v_white_chance = 12       # percent of drops that are white
+v_stir_every = 2          # update the paint every N frames while stirring
+                          # (1 = every frame; 2 halves the Pi's work)
+v_hold_frames = 90        # frames to admire the result
+v_wipe_frames = 40        # frames for the squeegee
+
+# ---------------- Paint grid ----------------
+v_nn = v_n * v_n
+create_array(v_pc, v_nn, numeric)     # cyan
+create_array(v_pm, v_nn, numeric)     # magenta
+create_array(v_py, v_nn, numeric)     # yellow
+create_array(v_pw, v_nn, numeric)     # white (black canvas only)
+create_array(v_qc, v_nn, numeric)     # snapshot at the start of a stroke
+create_array(v_qm, v_nn, numeric)
+create_array(v_qy, v_nn, numeric)
+create_array(v_qw, v_nn, numeric)
+for v_i in (0, v_nn - 1, 1)
+    v_pc[v_i] = 0
+    v_pm[v_i] = 0
+    v_py[v_i] = 0
+    v_pw[v_i] = 0
+endfor v_i
+
+# ---------------- Colour lookup table ----------------
+# 16 levels of each pigment -> 4096 colours, and on the black canvas 4
+# levels of white on top (16384 colours). Built once at startup.
+# Index = white_level * 4096 + cyan * 256 + magenta * 16 + yellow.
+create_array(v_col, 16384, string)
+create_array(v_cbri, 16384, numeric)
+v_wr = 250                # colour of white paint
+v_wg = 246
+v_wb = 236
+v_nwl = 1
+if v_black_canvas == 1 then
+    v_nwl = 4
+endif
+for v_wl in (0, v_nwl - 1, 1)
+    v_fw = v_wl / 3
+    for v_a in (0, 15, 1)
+        for v_b in (0, 15, 1)
+            for v_c in (0, 15, 1)
+                v_fc = v_a / 15
+                v_fm = v_b / 15
+                v_fy = v_c / 15
+                v_ix = v_wl * 4096 + v_a * 256 + v_b * 16 + v_c
+                # how much paint is here (0 = none, 1 = heavily painted)
+                v_amt = min(max(v_fc, v_fm, v_fy) + (v_fc + v_fm + v_fy) * 0.15, 1)
+                if v_black_canvas == 0 then
+                    # paint on ivory paper: the paper, with light soaked up
+                    v_r = v_paper_r * (1 - v_fc * 0.92) * (1 - v_fm * 0.08) * (1 - v_fy * 0.04)
+                    v_g = v_paper_g * (1 - v_fm * 0.9) * (1 - v_fc * 0.12) * (1 - v_fy * 0.08)
+                    v_bl = v_paper_b * (1 - v_fy * 0.94) * (1 - v_fc * 0.06) * (1 - v_fm * 0.18)
+                    v_col[v_ix] = rgb(v_r, v_g, v_bl)
+                    v_cbri[v_ix] = v_bright + (v_paint_bright - v_bright) * pow(v_amt, 0.6)
+                else
+                    # opaque paint on black: the mix of the paints at full
+                    # strength (pigments scaled so the strongest is 1) ...
+                    v_mx = max(v_fc, v_fm, v_fy, 0.0001)
+                    v_nc = v_fc / v_mx
+                    v_nm = v_fm / v_mx
+                    v_ny = v_fy / v_mx
+                    v_r = 255 * (1 - v_nc * 0.92) * (1 - v_nm * 0.08) * (1 - v_ny * 0.04)
+                    v_g = 250 * (1 - v_nm * 0.9) * (1 - v_nc * 0.12) * (1 - v_ny * 0.08)
+                    v_bl = 240 * (1 - v_ny * 0.94) * (1 - v_nc * 0.06) * (1 - v_nm * 0.18)
+                    # ... tinted toward white by the white paint ...
+                    v_wf = v_fw / (v_fw + v_amt + 0.0001)
+                    v_r = v_r + (v_wr - v_r) * v_wf
+                    v_g = v_g + (v_wg - v_g) * v_wf
+                    v_bl = v_bl + (v_wb - v_bl) * v_wf
+                    # ... and fading into the black where the paint is thin
+                    v_cov = pow(min(v_amt + v_fw * 0.9, 1), 0.8)
+                    v_col[v_ix] = rgb(v_r * v_cov, v_g * v_cov, v_bl * v_cov)
+                    v_cbri[v_ix] = v_paint_bright
+                endif
+            endfor v_c
+        endfor v_b
+    endfor v_a
+endfor v_wl
+
+# ---------------- Drawing ----------------
+# one row at a time, merging runs of cells that share a colour
+def draw_paint {
+    for v_y in (0, v_n - 1, 1)
+        v_row = v_y * v_n
+        v_run = -1
+        v_x0 = 0
+        for v_x in (0, v_n - 1, 1)
+            v_i = v_row + v_x
+            v_k = floor(min(v_pw[v_i], 1) * 3 + 0.5) * 4096 + floor(min(v_pc[v_i], 1) * 15 + 0.5) * 256 + floor(min(v_pm[v_i], 1) * 15 + 0.5) * 16 + floor(min(v_py[v_i], 1) * 15 + 0.5)
+            if v_k != v_run then
+                if v_run >= 0 then
+                    draw_rectangle(v_x0 * 2, v_y * 2, (v_x - v_x0) * 2, 2, v_col[v_run], v_cbri[v_run], true)
+                endif
+                v_run = v_k
+                v_x0 = v_x
+            endif
+        endfor v_x
+        draw_rectangle(v_x0 * 2, v_y * 2, (v_n - v_x0) * 2, 2, v_col[v_run], v_cbri[v_run], true)
+    endfor v_y
+}
+
+# full 64 x 64 drawing: each pixel blends the paint of the 4 nearest cells
+# (bilinear), so edges and colour changes are smooth at full resolution
+# even though the paint itself moves on the 32 x 32 grid. Cells whose
+# neighbours all share their colour are flat and skip the blending, so
+# empty canvas and solid paint cost little.
+create_array(v_cix, v_nn, numeric)     # each cell's colour index
+create_array(v_cfl, v_nn, numeric)     # 1 = cell and all neighbours match
+def cell_index {
+    for v_i in (0, v_nn - 1, 1)
+        v_cix[v_i] = floor(min(v_pw[v_i], 1) * 3 + 0.5) * 4096 + floor(min(v_pc[v_i], 1) * 15 + 0.5) * 256 + floor(min(v_pm[v_i], 1) * 15 + 0.5) * 16 + floor(min(v_py[v_i], 1) * 15 + 0.5)
+    endfor v_i
+    for v_y in (0, v_n - 1, 1)
+        v_ya = max(v_y - 1, 0) * v_n
+        v_yb = v_y * v_n
+        v_yc = min(v_y + 1, v_n - 1) * v_n
+        for v_x in (0, v_n - 1, 1)
+            v_xa = max(v_x - 1, 0)
+            v_xc = min(v_x + 1, v_n - 1)
+            v_k = v_cix[v_yb + v_x]
+            v_cfl[v_yb + v_x] = (v_cix[v_ya + v_xa] == v_k) * (v_cix[v_ya + v_x] == v_k) * (v_cix[v_ya + v_xc] == v_k) * (v_cix[v_yb + v_xa] == v_k) * (v_cix[v_yb + v_xc] == v_k) * (v_cix[v_yc + v_xa] == v_k) * (v_cix[v_yc + v_x] == v_k) * (v_cix[v_yc + v_xc] == v_k)
+        endfor v_x
+    endfor v_y
+}
+
+def draw_paint_hi {
+    call cell_index
+    for v_oy in (0, 63, 1)
+        v_gy = min(max((v_oy - 0.5) / 2, 0), v_n - 1.001)
+        v_iy = floor(v_gy)
+        v_ty = v_gy - v_iy
+        v_rowa = v_iy * v_n
+        v_rowb = v_rowa + v_n
+        v_crow = floor(v_oy / 2) * v_n
+        v_run = -1
+        v_x0 = 0
+        for v_ox in (0, 63, 1)
+            v_ci = v_crow + floor(v_ox / 2)
+            if v_cfl[v_ci] == 1 then
+                v_k = v_cix[v_ci]
+            else
+                v_gx = min(max((v_ox - 0.5) / 2, 0), v_n - 1.001)
+                v_ix = floor(v_gx)
+                v_tx = v_gx - v_ix
+                v_a00 = (1 - v_tx) * (1 - v_ty)
+                v_a10 = v_tx * (1 - v_ty)
+                v_a01 = (1 - v_tx) * v_ty
+                v_a11 = v_tx * v_ty
+                v_j00 = v_rowa + v_ix
+                v_j01 = v_rowb + v_ix
+                v_hc = v_pc[v_j00] * v_a00 + v_pc[v_j00 + 1] * v_a10 + v_pc[v_j01] * v_a01 + v_pc[v_j01 + 1] * v_a11
+                v_hm = v_pm[v_j00] * v_a00 + v_pm[v_j00 + 1] * v_a10 + v_pm[v_j01] * v_a01 + v_pm[v_j01 + 1] * v_a11
+                v_hy = v_py[v_j00] * v_a00 + v_py[v_j00 + 1] * v_a10 + v_py[v_j01] * v_a01 + v_py[v_j01 + 1] * v_a11
+                v_hw = v_pw[v_j00] * v_a00 + v_pw[v_j00 + 1] * v_a10 + v_pw[v_j01] * v_a01 + v_pw[v_j01 + 1] * v_a11
+                v_k = floor(min(v_hw, 1) * 3 + 0.5) * 4096 + floor(min(v_hc, 1) * 15 + 0.5) * 256 + floor(min(v_hm, 1) * 15 + 0.5) * 16 + floor(min(v_hy, 1) * 15 + 0.5)
+            endif
+            if v_k != v_run then
+                if v_run >= 0 then
+                    draw_line(v_x0, v_oy, v_ox - 1, v_oy, v_col[v_run], v_cbri[v_run])
+                endif
+                v_run = v_k
+                v_x0 = v_ox
+            endif
+        endfor v_ox
+        draw_line(v_x0, v_oy, 63, v_oy, v_col[v_run], v_cbri[v_run])
+    endfor v_oy
+}
+
+# ---------------- Swirl ----------------
+# take a snapshot of the paint at the start of a stroke
+def snapshot {
+    for v_i in (0, v_nn - 1, 1)
+        v_qc[v_i] = v_pc[v_i]
+        v_qm[v_i] = v_pm[v_i]
+        v_qy[v_i] = v_py[v_i]
+        v_qw[v_i] = v_pw[v_i]
+    endfor v_i
+}
+
+# paint = the snapshot moved by the current stroke, v_e of the way through:
+#   type 0 whirlpool: twisted around (v_sx, v_sy) by up to v_sang radians,
+#                     strongest near the centre, fading beyond radius v_srad
+#   type 1 wave comb: rows (or columns) pushed sideways in a sine wave
+#   type 2 drag:      paint near a line is pulled along it, like a spoon
+#                     dragged straight through
+def swirl_step {
+    v_wa = v_wamp * v_e
+    v_dl = v_dlen * v_e
+    for v_y in (0, v_n - 1, 1)
+        for v_x in (0, v_n - 1, 1)
+            if v_stype == 0 then
+                v_dx = v_x - v_sx
+                v_dy = v_y - v_sy
+                v_rr = v_dx * v_dx + v_dy * v_dy
+                v_an = 0 - v_sang * v_srad * v_srad / (v_rr + v_srad * v_srad)
+                v_ca = cos(v_an)
+                v_sa = sin(v_an)
+                v_ux = v_sx + v_dx * v_ca - v_dy * v_sa
+                v_uy = v_sy + v_dx * v_sa + v_dy * v_ca
+            elseif v_stype == 1 then
+                if v_waxis == 0 then
+                    v_ux = v_x - v_wa * sin(v_y * v_wk + v_wph)
+                    v_uy = v_y
+                else
+                    v_ux = v_x
+                    v_uy = v_y - v_wa * sin(v_x * v_wk + v_wph)
+                endif
+            else
+                v_dd = (v_x - v_sx) * (0 - v_ddy) + (v_y - v_sy) * v_ddx
+                v_ww = v_dl / (1 + v_dd * v_dd / (v_dwid * v_dwid))
+                v_ux = v_x - v_ddx * v_ww
+                v_uy = v_y - v_ddy * v_ww
+            endif
+            v_ux = min(max(v_ux, 0), v_n - 1.001)
+            v_uy = min(max(v_uy, 0), v_n - 1.001)
+            v_ix = floor(v_ux)
+            v_iy = floor(v_uy)
+            v_fx = v_ux - v_ix
+            v_fy = v_uy - v_iy
+            v_i00 = v_iy * v_n + v_ix
+            v_i10 = v_i00 + 1
+            v_i01 = v_i00 + v_n
+            v_i11 = v_i01 + 1
+            v_w00 = (1 - v_fx) * (1 - v_fy)
+            v_w10 = v_fx * (1 - v_fy)
+            v_w01 = (1 - v_fx) * v_fy
+            v_w11 = v_fx * v_fy
+            v_i = v_y * v_n + v_x
+            v_pc[v_i] = v_qc[v_i00] * v_w00 + v_qc[v_i10] * v_w10 + v_qc[v_i01] * v_w01 + v_qc[v_i11] * v_w11
+            v_pm[v_i] = v_qm[v_i00] * v_w00 + v_qm[v_i10] * v_w10 + v_qm[v_i01] * v_w01 + v_qm[v_i11] * v_w11
+            v_py[v_i] = v_qy[v_i00] * v_w00 + v_qy[v_i10] * v_w10 + v_qy[v_i01] * v_w01 + v_qy[v_i11] * v_w11
+            v_pw[v_i] = v_qw[v_i00] * v_w00 + v_qw[v_i10] * v_w10 + v_qw[v_i01] * v_w01 + v_qw[v_i11] * v_w11
+        endfor v_x
+    endfor v_y
+}
+
+# ---------------- Paint drops ----------------
+# pigment channel per drop: 0 cyan, 1 magenta, 2 yellow, 3 white (lightens)
+def splat {
+    # add paint of channel v_dch around (v_dx0, v_dy0), radius v_dr0
+    v_x0 = max(floor(v_dx0 - v_dr0), 0)
+    v_x1 = min(ceil(v_dx0 + v_dr0), v_n - 1)
+    v_y0 = max(floor(v_dy0 - v_dr0), 0)
+    v_y1 = min(ceil(v_dy0 + v_dr0), v_n - 1)
+    for v_y in (v_y0, v_y1, 1)
+        for v_x in (v_x0, v_x1, 1)
+            v_d2 = (pow(v_x - v_dx0, 2) + pow(v_y - v_dy0, 2)) / (v_dr0 * v_dr0)
+            if v_d2 < 1 then
+                v_a = pow(1 - v_d2, 0.6) * v_dst0
+                v_i = v_y * v_n + v_x
+                if v_dch == 0 then
+                    v_pc[v_i] = min(v_pc[v_i] + v_a, 1)
+                elseif v_dch == 1 then
+                    v_pm[v_i] = min(v_pm[v_i] + v_a, 1)
+                elseif v_dch == 2 then
+                    v_py[v_i] = min(v_py[v_i] + v_a, 1)
+                elseif v_black_canvas == 1 then
+                    # white paint on black is its own paint
+                    v_pw[v_i] = min(v_pw[v_i] + v_a, 1)
+                else
+                    # white paint on paper lightens what is there
+                    v_pc[v_i] = v_pc[v_i] * (1 - v_a * 0.8)
+                    v_pm[v_i] = v_pm[v_i] * (1 - v_a * 0.8)
+                    v_py[v_i] = v_py[v_i] * (1 - v_a * 0.8)
+                endif
+            endif
+        endfor v_x
+    endfor v_y
+}
+
+# the falling drop and splash colours, full strength
+create_array(v_dropc, 4, string)
+v_dropc[0] = v_col[15 * 256]
+v_dropc[1] = v_col[15 * 16]
+v_dropc[2] = v_col[15]
+v_dropc[3] = rgb(v_wr, v_wg, v_wb)
+
+# ---------------- Spoon and squeegee ----------------
+v_spoon = rgb(205, 210, 220)
+v_spoon_bowl = rgb(165, 170, 182)
+v_rubber = rgb(38, 38, 44)
+v_rubber_hi = rgb(95, 98, 110)
+if v_black_canvas == 1 then
+    # a lighter squeegee so it shows against the black
+    v_rubber = rgb(85, 88, 98)
+    v_rubber_hi = rgb(170, 175, 188)
+endif
+
+def draw_spoon {
+    v_hx = v_spx * 2 + 1
+    v_hy = v_spy * 2 + 1
+    v_ha = atan2(v_spy - 15.5, v_spx - 15.5) + 0.5
+    draw_line(v_hx, v_hy, v_hx + cos(v_ha) * 60, v_hy + sin(v_ha) * 60, v_spoon, 75)
+    draw_circle(v_hx, v_hy, 2, v_spoon_bowl, 80, true)
+    plot(v_hx - 1, v_hy - 1, v_spoon, 100)
+}
+
+def draw_comb {
+    # a comb pass: a row of tines sweeping across in the push direction
+    v_cp = v_e * 70 - 3
+    for v_k in (0, 7, 1)
+        if v_waxis == 0 then
+            draw_line(v_cp - 1, v_k * 8 + 3, v_cp + 1, v_k * 8 + 3, v_spoon, 85)
+        else
+            draw_line(v_k * 8 + 3, v_cp - 1, v_k * 8 + 3, v_cp + 1, v_spoon, 85)
+        endif
+    endfor v_k
+    if v_waxis == 0 then
+        draw_line(v_cp, 0, v_cp, 63, v_spoon_bowl, 35)
+    else
+        draw_line(0, v_cp, 63, v_cp, v_spoon_bowl, 35)
+    endif
+}
+
+# ---------------- Stirring styles ----------------
+# 0 big whirlpool, 1 two opposing swirls, 2 small whirlpools, 3 wave comb,
+# 4 straight drags, 5 twist then comb
+def plan_stir {
+    v_sstyle = random(0, 5, 0)
+    if v_sstyle == 0 then
+        v_nstroke = 1
+    elseif v_sstyle == 1 then
+        v_nstroke = 2
+    elseif v_sstyle == 2 then
+        v_nstroke = random(3, 4, 0)
+    elseif v_sstyle == 3 then
+        v_nstroke = 2
+    elseif v_sstyle == 4 then
+        v_nstroke = random(2, 3, 0)
+    else
+        v_nstroke = 2
+    endif
+}
+
+# start stroke number v_stroke of the current style, and take a fresh
+# snapshot of the paint to move from
+def start_stroke {
+    v_turn = v_dir
+    if v_stroke % 2 == 1 then
+        v_turn = 0 - v_dir
+    endif
+    v_stype = 0
+    if v_sstyle == 0 then
+        # one big, slow whirlpool
+        v_sx = random(135, 180, 0) / 10
+        v_sy = random(135, 180, 0) / 10
+        v_srad = random(110, 150, 0) / 10
+        v_twist = random(60, 90, 0) / 10
+        v_sfr = 110
+    elseif v_sstyle == 1 then
+        # two opposing swirls
+        v_sx = random(110, 205, 0) / 10
+        v_sy = random(110, 205, 0) / 10
+        v_srad = random(70, 105, 0) / 10
+        v_twist = random(40, 75, 0) / 10
+        v_sfr = 80
+    elseif v_sstyle == 2 then
+        # small, tight whirlpools dotted around
+        v_sx = random(60, 255, 0) / 10
+        v_sy = random(60, 255, 0) / 10
+        v_srad = random(45, 65, 0) / 10
+        v_twist = random(50, 80, 0) / 10
+        v_sfr = 50
+    elseif v_sstyle == 3 or (v_sstyle == 5 and v_stroke == 1) then
+        # a wave comb: first across, then down (or a single pass after a twist)
+        v_stype = 1
+        v_waxis = (v_stroke + random(0, 1, 0)) % 2
+        v_wamp = random(20, 40, 0) / 10
+        v_wk = 6.283 / random(6, 12, 0)
+        v_wph = random(0, 628, 0) / 100
+        v_sfr = 70
+    elseif v_sstyle == 4 then
+        # a spoon dragged straight through the paint
+        v_stype = 2
+        v_ang = random(0, 628, 0) / 100
+        v_ddx = cos(v_ang)
+        v_ddy = sin(v_ang)
+        v_sx = random(100, 215, 0) / 10
+        v_sy = random(100, 215, 0) / 10
+        v_dlen = random(80, 140, 0) / 10
+        v_dwid = random(20, 35, 0) / 10
+        v_sfr = 45
+    else
+        # style 5, first stroke: a big twist
+        v_sx = random(130, 185, 0) / 10
+        v_sy = random(130, 185, 0) / 10
+        v_srad = random(90, 130, 0) / 10
+        v_twist = random(50, 80, 0) / 10
+        v_sfr = 90
+    endif
+    v_sph = random(0, 628, 0) / 100
+    v_spx = v_sx + cos(v_sph) * v_srad * 0.55
+    v_spy = v_sy + sin(v_sph) * v_srad * 0.55
+    call snapshot
+}
+
+# ---------------- Drop patterns ----------------
+# 0 scatter, 1 cluster, 2 target, 3 line, 4 ring. Planned up front into
+# these arrays, then dropped one by one.
+create_array(v_plx, 16, numeric)
+create_array(v_ply, 16, numeric)
+create_array(v_plr, 16, numeric)
+create_array(v_plc, 16, numeric)
+v_last_ch = -1
+
+# pick a paint for the current scheme (never the same twice in a row when
+# the pattern wants alternating colours)
+def pick_paint {
+    if v_scheme == 0 then
+        v_pk = random(0, 2, 0)
+    elseif v_scheme == 1 then
+        v_pk = random(0, 1, 0) * 2
+    elseif v_scheme == 2 then
+        v_pk = 1 + random(0, 1, 0)
+    else
+        v_pk = random(0, 1, 0)
+    endif
+    if v_alt == 1 and v_pk == v_last_ch then
+        if v_scheme == 0 then
+            v_pk = (v_pk + 1 + random(0, 1, 0)) % 3
+        elseif v_scheme == 1 then
+            v_pk = 2 - v_pk
+        elseif v_scheme == 2 then
+            v_pk = 3 - v_pk
+        else
+            v_pk = 1 - v_pk
+        endif
+    endif
+    if random(0, 99, 0) < v_white_chance and v_last_ch != 3 then
+        v_pk = 3
+    endif
+    v_last_ch = v_pk
+}
+
+def plan_drops {
+    v_dpat = random(0, 4, 0)
+    v_scheme = random(0, 3, 0)
+    if random(0, 99, 0) < 40 then
+        v_scheme = 0
+    endif
+    v_alt = 0
+    v_last_ch = -1
+    v_cx = random(100, 215, 0) / 10
+    v_cy = random(100, 215, 0) / 10
+    if v_dpat == 0 then
+        v_ndrops = random(3, 14, 0)
+    elseif v_dpat == 1 then
+        v_ndrops = random(5, 12, 0)
+    elseif v_dpat == 2 then
+        v_ndrops = random(3, 6, 0)
+        v_alt = 1
+    elseif v_dpat == 3 then
+        v_ndrops = random(5, 10, 0)
+        v_alt = 1
+        v_ang = random(0, 628, 0) / 100
+    else
+        v_ndrops = random(6, 12, 0)
+        v_alt = 1
+        v_cx = random(140, 175, 0) / 10
+        v_cy = random(140, 175, 0) / 10
+        v_rng = random(80, 110, 0) / 10
+        v_ang = random(0, 628, 0) / 100
+    endif
+    for v_k in (0, v_ndrops - 1, 1)
+        call pick_paint
+        v_plc[v_k] = v_pk
+        v_f = v_k / max(v_ndrops - 1, 1)
+        if v_dpat == 0 then
+            v_plx[v_k] = random(40, 275, 0) / 10
+            v_ply[v_k] = random(40, 275, 0) / 10
+            v_plr[v_k] = random(25, 60, 0) / 10
+        elseif v_dpat == 1 then
+            v_plx[v_k] = v_cx + random(-60, 60, 0) / 10
+            v_ply[v_k] = v_cy + random(-60, 60, 0) / 10
+            v_plr[v_k] = random(20, 45, 0) / 10
+        elseif v_dpat == 2 then
+            # same spot, each drop smaller than the last
+            v_plx[v_k] = v_cx + random(-5, 5, 0) / 10
+            v_ply[v_k] = v_cy + random(-5, 5, 0) / 10
+            v_plr[v_k] = 9.5 - v_f * 7
+        elseif v_dpat == 3 then
+            # evenly spaced along a line through the middle
+            v_plx[v_k] = 15.5 + cos(v_ang) * (v_f - 0.5) * 24
+            v_ply[v_k] = 15.5 + sin(v_ang) * (v_f - 0.5) * 24
+            v_plr[v_k] = random(25, 40, 0) / 10
+        else
+            # evenly spaced around a ring
+            v_ra = v_ang + v_k * 6.283 / v_ndrops
+            v_plx[v_k] = v_cx + cos(v_ra) * v_rng
+            v_ply[v_k] = v_cy + sin(v_ra) * v_rng
+            v_plr[v_k] = random(25, 40, 0) / 10
+        endif
+    endfor v_k
+}
+
+# ---------------- Show ----------------
+v_state = 0           # 0 drops, 1 stir, 2 hold, 3 wipe
+v_timer = 0
+v_ndrops = 0
+v_dleft = 0
+v_falling = 0         # 1 while a drop is in the air
+v_fy = 0
+v_dir = 1
+v_sph = 0
+v_sx = 15.5
+v_sy = 15.5
+v_spx = 20
+v_spy = 15.5
+v_sang = 0
+v_srad = 8
+v_twist = 5
+v_turn = 1
+v_stroke = 0
+v_stype = 0
+v_sstyle = 1
+v_nstroke = 2
+v_sfr = 80
+v_e = 0
+v_wamp = 0
+v_wk = 1
+v_wph = 0
+v_waxis = 0
+v_dlen = 0
+v_dwid = 3
+v_ddx = 1
+v_ddy = 0
+v_scheme = 0
+v_alt = 0
+v_dnext = 0
+v_dirty = 1           # 1 when the paint has changed and needs redrawing
+
+def new_painting {
+    call plan_drops
+    call plan_stir
+    v_dnext = 0
+    v_dleft = v_ndrops
+    v_state = 0
+    v_timer = 0
+    v_falling = 0
+    v_dir = 0 - v_dir
+}
+call new_painting
+
+while true then
+    v_timer = v_timer + 1
+
+    if v_state == 0 then
+        # ---- drops fall one by one ----
+        if v_falling == 0 and v_timer >= v_drop_gap then
+            if v_dleft > 0 then
+                v_dch = v_plc[v_dnext]
+                v_dx0 = min(max(v_plx[v_dnext], 1), 30)
+                v_dy0 = min(max(v_ply[v_dnext], 1), 30)
+                v_dr0 = v_plr[v_dnext]
+                v_dst0 = random(75, 100, 0) / 100
+                v_dnext = v_dnext + 1
+                v_fy = -3
+                v_falling = 1
+            else
+                v_state = 1
+                v_timer = 0
+                v_stroke = 0
+                call start_stroke
+            endif
+        endif
+        if v_falling == 1 then
+            v_fy = v_fy + 3
+            if v_fy >= v_dy0 * 2 then
+                # splash: the main splat plus a few satellite spatters
+                call splat
+                v_mx = v_dx0
+                v_my = v_dy0
+                v_mr = v_dr0
+                v_mst = v_dst0
+                for v_k in (1, random(2, 4, 0), 1)
+                    v_sa = random(0, 628, 0) / 100
+                    v_dx0 = v_mx + cos(v_sa) * v_mr * 1.35
+                    v_dy0 = v_my + sin(v_sa) * v_mr * 1.35
+                    v_dr0 = v_mr * random(18, 35, 0) / 100
+                    v_dst0 = v_mst * 0.8
+                    call splat
+                endfor v_k
+                v_dirty = 1
+                v_falling = 0
+                v_dleft = v_dleft - 1
+                v_timer = 0
+            endif
+        endif
+
+    elseif v_state == 1 then
+        # ---- the stir strokes of this painting's style, each easing in
+        #      and out ----
+        v_p = min(v_timer / v_sfr, 1)
+        v_e = v_p * v_p * v_p * (v_p * (v_p * 6 - 15) + 10)
+        v_sang = v_twist * v_e * v_turn
+        if v_timer % v_stir_every == 0 or v_timer >= v_sfr then
+            call swirl_step
+            v_dirty = 1
+        endif
+        if v_stype == 0 then
+            # the spoon circles the whirlpool's centre as it stirs
+            v_spa = v_sph + v_sang * 0.6
+            v_spx = v_sx + cos(v_spa) * v_srad * 0.55
+            v_spy = v_sy + sin(v_spa) * v_srad * 0.55
+        elseif v_stype == 2 then
+            # the spoon travels along its line
+            v_spx = v_sx + v_ddx * (v_e - 0.5) * 26
+            v_spy = v_sy + v_ddy * (v_e - 0.5) * 26
+        endif
+        if v_timer >= v_sfr then
+            v_stroke = v_stroke + 1
+            v_timer = 0
+            if v_stroke < v_nstroke then
+                call start_stroke
+            else
+                v_state = 2
+            endif
+        endif
+
+    elseif v_state == 2 then
+        # ---- admire it ----
+        if v_timer >= v_hold_frames then
+            v_state = 3
+            v_timer = 0
+        endif
+
+    else
+        # ---- a squeegee wipes the paper clean, left to right ----
+        v_wx = floor(v_timer / v_wipe_frames * (v_n + 2)) - 1
+        v_dirty = 1
+        if v_wx >= 0 then
+            for v_y in (0, v_n - 1, 1)
+                for v_x in (0, min(v_wx, v_n - 1), 1)
+                    v_i = v_y * v_n + v_x
+                    v_pc[v_i] = 0
+                    v_pm[v_i] = 0
+                    v_py[v_i] = 0
+                    v_pw[v_i] = 0
+                endfor v_x
+            endfor v_y
+        endif
+        if v_timer >= v_wipe_frames then
+            call new_painting
+        endif
+    endif
+
+    begin_frame(true)
+        if v_dirty == 1 then
+            call draw_paint_hi
+            v_dirty = 0
+        endif
+        clear_layer(10)
+        set_layer(10)
+        if v_state == 0 and v_falling == 1 then
+            draw_circle(v_dx0 * 2 + 1, v_fy, 1.5, v_dropc[v_dch], 90, true)
+            draw_line(v_dx0 * 2 + 1, v_fy - 4, v_dx0 * 2 + 1, v_fy - 2, v_dropc[v_dch], 40)
+        endif
+        if v_state == 1 then
+            if v_stype == 1 then
+                call draw_comb
+            else
+                call draw_spoon
+            endif
+        endif
+        if v_state == 3 then
+            v_bx = v_timer / v_wipe_frames * 68 - 2
+            draw_rectangle(v_bx - 1, 0, 3, 64, v_rubber, 95, true)
+            draw_line(v_bx + 1, 0, v_bx + 1, 63, v_rubber_hi, 70)
+        endif
+    end_frame
+endwhile

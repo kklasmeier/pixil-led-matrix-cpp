@@ -1,5 +1,11 @@
 # ============================================================
-# SYNTHWAVE SUNSET
+# SYNTHWAVE SUNSET (enhanced)
+# True-color version of Synthwave_Sunset.pix: the sky runs from deep
+# navy through purple to a hot-pink horizon glow, the nebula tints
+# toward magenta, the sun blends from warm yellow to hot pink, and the
+# mountains and grid use exact neon colors. Colors are built once into
+# lookup tables (or once per row), never per pixel per frame.
+#
 # 64x64 retro-wave scene: nebula sky, twinkling stars, a striped
 # neon sun, two wireframe mountain ranges and a perspective grid.
 #
@@ -29,13 +35,46 @@ v_gspan = 63 - v_H        # ground rows below the horizon
 v_t = 0
 
 # ---------------- Sky gradient (static per row) ----------------
-create_array(v_skh, 64, numeric)
+# deep navy at the top -> purple -> hot pink glow at the horizon.
+# v_skc holds 6 nebula levels per row: index = row * 6 + level.
+# Level 0 is clear sky; higher levels tint toward bright magenta.
+v_nlev = 6
+create_array(v_skc, 64 * 6, string)
 create_array(v_ski, 64, numeric)
 for v_y in (0, v_H, 1)
     v_f = v_y / v_H
-    v_skh[v_y] = 65 + v_f * 12          # blue at top -> violet at horizon
-    v_ski[v_y] = 30 + v_f * v_f * 32    # deeper up high, glowing near horizon
+    if v_f < 0.55 then
+        v_u = v_f / 0.55
+        v_r = 15 + v_u * 95
+        v_g = 10 + v_u * 10
+        v_b = 70 + v_u * 90
+    else
+        v_u = (v_f - 0.55) / 0.45
+        v_r = 110 + v_u * 145
+        v_g = 20 + v_u * 50
+        v_b = 160 - v_u * 20
+    endif
+    for v_l in (0, v_nlev - 1, 1)
+        v_m = v_l / (v_nlev - 1) * 0.55
+        v_skc[v_y * 6 + v_l] = rgb(v_r + (255 - v_r) * v_m, v_g + (70 - v_g) * v_m, v_b + (230 - v_b) * v_m)
+    endfor v_l
+    v_ski[v_y] = 45 + v_f * v_f * 30    # deeper up high, glowing near horizon
 endfor v_y
+
+# ---------------- Neon palette ----------------
+v_glow3 = rgb(255, 40, 160)          # outer sun glow
+v_glow2 = rgb(255, 70, 150)
+v_glow1 = rgb(255, 110, 140)         # inner sun glow
+v_far_fill = rgb(45, 20, 95)
+v_far_mesh = rgb(150, 70, 230)
+v_far_ridge = rgb(225, 110, 255)
+v_near_fill = rgb(15, 12, 55)
+v_near_mesh = rgb(30, 200, 255)
+v_near_ridge = rgb(140, 250, 255)
+v_floor = rgb(95, 20, 150)
+v_grid = rgb(255, 50, 210)
+v_horizon_glow = rgb(255, 120, 210)
+v_star_trail = rgb(210, 180, 255)
 
 create_array(v_cw, 64, numeric)
 create_array(v_rw, 64, numeric)
@@ -148,12 +187,12 @@ def draw_sky {
         v_rw[v_y] = sin(v_y * 0.15 - v_t * 0.009) + 0.5 * cos(v_y * 0.31 + v_t * 0.013)
     endfor v_y
     for v_y in (0, v_H - 1, 1)
-        v_rh = v_skh[v_y]
+        v_rbase = v_y * 6
         v_ri = v_ski[v_y]
         v_rr = v_rw[v_y]
         for v_x in (0, 63, 1)
             v_n = max(v_cw[v_x] * v_rr, 0)
-            mplot(v_x, v_y, floor(min(v_rh + v_n * 4, 84)), min(v_ri + v_n * 14, 85))
+            mplot(v_x, v_y, v_skc[v_rbase + min(floor(v_n * 3), 5)], min(v_ri + v_n * 12, 95))
         endfor v_x
     endfor v_y
 }
@@ -182,7 +221,7 @@ def update_shooting_star {
         for v_k in (0, 1, 1)
             v_ssx = v_ssx + v_ssvx / 2
             v_ssy = v_ssy + v_ssvy / 2
-            plot(int(v_ssx), int(v_ssy), lavender, 70, 450, fade)
+            plot(int(v_ssx), int(v_ssy), v_star_trail, 70, 450, fade)
         endfor v_k
         plot(int(v_ssx), int(v_ssy), white, 100, 120, fade)
         if v_ssx < -4 or v_ssy > 40 then
@@ -219,16 +258,16 @@ def draw_sun {
                     v_h1 = max(floor(sqrt(v_g1)), v_hs)
                 endif
                 if v_h3 > v_h2 then
-                    draw_line(32 - v_h3, v_y, 31 - v_h2, v_y, 84, 30)
-                    draw_line(33 + v_h2, v_y, 32 + v_h3, v_y, 84, 30)
+                    draw_line(32 - v_h3, v_y, 31 - v_h2, v_y, v_glow3, 30)
+                    draw_line(33 + v_h2, v_y, 32 + v_h3, v_y, v_glow3, 30)
                 endif
                 if v_h2 > v_h1 then
-                    draw_line(32 - v_h2, v_y, 31 - v_h1, v_y, 87, 45)
-                    draw_line(33 + v_h1, v_y, 32 + v_h2, v_y, 87, 45)
+                    draw_line(32 - v_h2, v_y, 31 - v_h1, v_y, v_glow2, 45)
+                    draw_line(33 + v_h1, v_y, 32 + v_h2, v_y, v_glow2, 45)
                 endif
                 if v_h1 > v_hs then
-                    draw_line(32 - v_h1, v_y, 31 - v_hs, v_y, 90, 60)
-                    draw_line(33 + v_hs, v_y, 32 + v_h1, v_y, 90, 60)
+                    draw_line(32 - v_h1, v_y, 31 - v_hs, v_y, v_glow1, 60)
+                    draw_line(33 + v_hs, v_y, 32 + v_h1, v_y, v_glow1, 60)
                 endif
             endif
         endif
@@ -247,11 +286,20 @@ def draw_sun {
             endif
             if v_gap == 0 then
                 v_hw = floor(sqrt(v_rr - v_dy * v_dy))
-                v_hue = 20 + v_breath - v_tt * 34
-                if v_hue < 0 then
-                    v_hue = v_hue + 100
+                # warm yellow at the top -> orange -> hot pink at the bottom;
+                # the breath nudges the whole disc warmer and cooler
+                v_sw = min(max(v_tt - v_breath * 0.03, 0), 1)
+                if v_sw < 0.35 then
+                    v_u = v_sw / 0.35
+                    v_scol = rgb(255, 235 - v_u * 105, 60 - v_u * 30)
+                elseif v_sw < 0.7 then
+                    v_u = (v_sw - 0.35) / 0.35
+                    v_scol = rgb(255, 130 - v_u * 85, 30 + v_u * 90)
+                else
+                    v_u = (v_sw - 0.7) / 0.3
+                    v_scol = rgb(255 - v_u * 30, 45 - v_u * 20, 120 + v_u * 80)
                 endif
-                draw_line(32 - v_hw, v_y, 32 + v_hw, v_y, floor(v_hue), 95 - v_tt * 10)
+                draw_line(32 - v_hw, v_y, 32 + v_hw, v_y, v_scol, 95 - v_tt * 10)
             endif
         endif
     endfor v_dy
@@ -319,7 +367,7 @@ def draw_ground {
     # darker in the distance, brighter toward the viewer
     for v_y in (v_H + 1, 63, 1)
         v_d = (v_y - v_H) / v_gspan
-        draw_line(0, v_y, 63, v_y, 77, 3 + v_d * v_d * 24)
+        draw_line(0, v_y, 63, v_y, v_floor, 6 + v_d * v_d * 30)
     endfor v_y
     # The grid is a flat floor that ENDS at the foot of the mountains:
     # its vanishing point sits high above the horizon, so lines stay
@@ -335,22 +383,22 @@ def draw_ground {
     v_kc = (v_yc - v_vp) / (63 - v_vp)
     for v_k in (-7, 7, 1)
         v_bx = v_k * v_gsp - v_goff
-        draw_line(int(32 + v_bx * v_ka), v_ya, int(32 + v_bx * v_kb), v_yb, 83, 18)
-        draw_line(int(32 + v_bx * v_kb), v_yb, int(32 + v_bx * v_kc), v_yc, 83, 40)
-        draw_line(int(32 + v_bx * v_kc), v_yc, int(32 + v_bx), 63, 83, 70)
+        draw_line(int(32 + v_bx * v_ka), v_ya, int(32 + v_bx * v_kb), v_yb, v_grid, 18)
+        draw_line(int(32 + v_bx * v_kb), v_yb, int(32 + v_bx * v_kc), v_yc, v_grid, 40)
+        draw_line(int(32 + v_bx * v_kc), v_yc, int(32 + v_bx), 63, v_grid, 70)
     endfor v_k
     # cross lines rushing toward the viewer
     for v_i in (0, v_nz - 1, 1)
         v_py = floor(v_vp + v_gfocal / v_gz[v_i])
         if v_py > v_H and v_py <= 63 then
             v_depth = (v_py - v_H) / v_gspan
-            draw_line(0, v_py, 63, v_py, 83, 12 + v_depth * v_depth * 83)
+            draw_line(0, v_py, 63, v_py, v_grid, 12 + v_depth * v_depth * 83)
         endif
     endfor v_i
 }
 
 def draw_horizon {
-    draw_line(0, v_H + 1, 63, v_H + 1, 84, 45)
+    draw_line(0, v_H + 1, 63, v_H + 1, v_horizon_glow, 45)
 }
 
 # ============================================================
@@ -389,11 +437,11 @@ while true then
 
         set_layer(20)
         clear_layer(20)
-        call draw_range(v_far_ry, v_far_my, v_far_mj, v_far_n, v_far_sp, v_pan * 0.3 + 500, 72, 9, 76, 30, 80, 55, 0)
+        call draw_range(v_far_ry, v_far_my, v_far_mj, v_far_n, v_far_sp, v_pan * 0.3 + 500, v_far_fill, 25, v_far_mesh, 30, v_far_ridge, 55, 0)
 
         set_layer(30)
         clear_layer(30)
-        call draw_range(v_near_ry, v_near_my, v_near_mj, v_near_n, v_near_sp, v_pan * 0.65 + 500, 66, 16, 52, 45, 50, 95, 1)
+        call draw_range(v_near_ry, v_near_my, v_near_mj, v_near_n, v_near_sp, v_pan * 0.65 + 500, v_near_fill, 70, v_near_mesh, 45, v_near_ridge, 95, 1)
 
         set_layer(40)
         clear_layer(40)
