@@ -12,6 +12,7 @@
 # Tilt pivots around the sprite's centre, so the leaf is moved every frame to
 # keep its hinge edge fixed on the split line. Nearly no CPU is needed.
 
+run_ahead(false)
 fps(60)
 throttle(0)
 

@@ -16,6 +16,7 @@
 # clock costs almost nothing per frame. Each digit sprite has bright, dim
 # and very dim cels for every numeral (used for switching and flicker).
 
+run_ahead(false)
 fps(30)
 throttle(0)
 

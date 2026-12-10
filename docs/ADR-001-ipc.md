@@ -54,20 +54,25 @@ Frame = `type:u8` + `length:u32 LE` + payload.
 | `Q` | queue sample (answered on the control path, not through the inbox) |
 | `X` | force shutdown: blackout immediately (interrupts `rest` and backlog) |
 
-`Q` reply payload (little-endian): `uint32 depth | uint32 capacity | uint32 presents`.
+`Q` reply payload (little-endian): `uint32 depth | uint32 capacity | uint32 presents | uint64 bytes`.
 `presents` is a monotonic count of consumer presents (`end_frame` plus immediate
-swaps; fade pumps are excluded). Producers that only understand the older 8-byte
-`depth|capacity` form may ignore the third word. `-q` diffs `presents` over ~1s
-to print `cfps=`.
+swaps; fade pumps are excluded). `bytes` is total queued payload size.
+Producers that only understand the older 8-byte `depth|capacity` form may ignore
+later words; 12-byte replies omit `bytes`. `-q` diffs `presents` over ~1s to
+print `cfps=` and can show queued bytes.
 
 Bridge-initiated replies: `H` (ready, JSON: pid, size, headless) once
 `RGB_Api` is up; `E` (command failed; text) — the bridge then blacks out and exits.
 
 ### Semantics preserved from `command_queue.py`
 
-* **Backpressure:** the bridge reader thread feeds a bounded queue (5000, like
-  `MatrixCommandQueue`); when it is full the pipe fills and the producer's
-  non-blocking write waits in `poll` (still watching replies and SIGINT).
+* **Backpressure:** the consumer reader thread feeds a bounded inbox (default
+  20,000 entries and 64 MB of payload, overridable with `--inbox-capacity` /
+  `--inbox-bytes`). When either limit is reached the pipe fills and the
+  producer's non-blocking write waits in `poll` (watching replies and the full
+  per-script stop condition: Ctrl-C, `-t`, next/reload). With `run_ahead` on
+  (script default) the producer fills this lead intentionally; with
+  `run_ahead(false)` it stays in step with the panel.
 * **Drain:** `RGB_Api.set_drain_checker` / `set_shutdown_checker` are wired to the
   control-plane events, so long `rest`s and fades abort exactly as today.
 * **Idle:** with nothing queued the bridge calls `pump_fade_display()` (burnout fades).

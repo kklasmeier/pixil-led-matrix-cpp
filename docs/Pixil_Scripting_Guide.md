@@ -138,21 +138,23 @@ Your `.pix` script does not paint the LEDs directly. Two programs share the work
 
 **Producer (`pixil`)** — executes your script: variables, `if`/`for`/`while`,
 procedure calls, `print`. When you `plot`, `draw_*`, `show_sprite`,
-`end_frame`, and so on, it **enqueues** work for the consumer. It can run
-ahead of what is on screen.
+`end_frame`, and so on, it **enqueues** work for the consumer. By default it
+**runs ahead** of the panel, filling the inbox during cheap stretches so
+expensive frames can still present on time.
 
 **Consumer (`pixil-consumer`)** — pulls from the queue and updates pixels.
-Burnouts and presents happen here. If the inbox fills up, the consumer is
-the bottleneck (see `./run` with `-q` in [docs/OPS.md](OPS.md)).
+It keeps time from `fps` / `rest`. Burnouts and presents happen here. If the
+inbox fills up, the producer blocks (see `./run` with `-q` in
+[docs/OPS.md](OPS.md)).
 
 ### Why this matters when you write scripts
 
 | What you notice | Why |
 |---|---|
 | `print` seems “early” | Prints run in the producer immediately; draws may still be queued. Use `sync_queue` before a print that must match the panel ([§19](#19-common-errors-and-troubleshooting)). |
-| Clocks / `get_datetime` look frozen | Without `fps` or `rest`, the producer can queue many frames in one wall-clock second. Pace with `fps` ([§17](#17-performance-commands)). |
+| Clocks / `get_datetime` look ahead | With run-ahead on, wall-clock reads can be ahead of the panel by the current lead. Put `run_ahead(false)` at the top of clock scripts, or `sync_queue` before a timed read ([§17](#17-performance-commands)). |
 | `begin_frame` / `end_frame` | The producer batches draws; `end_frame` sends them as one unit so the consumer presents a coherent frame. |
-| `rest(1)` actually waits ~1s | The producer sleeps too, so script time and wall time stay aligned. |
+| `rest(1)` holds the panel ~1s | The consumer holds. With run-ahead on the producer continues; with `run_ahead(false)` the producer sleeps too. |
 
 You do **not** need to configure this pair yourself: `./run` starts the
 producer, which spawns the consumer. For build/run details see
@@ -2065,27 +2067,49 @@ hide_background
 
 [↑ Table of Contents](#table-of-contents)
 
+## RUN_AHEAD (DEFAULT ON)
+```text
+run_ahead(true|false)
+```
+
+Controls whether the producer builds a lead of queued frames ahead of the
+panel. **On by default** at the start of every script (alongside `fps(0)`).
+
+- `run_ahead(true)` — producer does not sleep on `fps` / `rest`; it fills the
+  inbox and blocks only when the inbox is full. The consumer keeps time.
+- `run_ahead(false)` — waits until the inbox is empty (implicit `sync_queue`),
+  then the producer paces with the panel again (legacy in-step behavior).
+
+Scripts that show the time on screen should start with `run_ahead(false)` so
+`get_datetime` matches what is displayed. Scripts that only use the clock as a
+random seed need no change. Calling it with the mode already set is a no-op.
+
+```text
+run_ahead(false)
+fps(60)
+# clock loop using get_datetime ...
+```
+
 ## FPS (RECOMMENDED FOR ANIMATION SPEED)
 ```text
 fps(rate)
 ```
 
-Caps how fast the **producer** advances after each frame. On this native
-runtime, `pixil` sleeps to hit the target so wall-clock helpers like
-`get_datetime` stay in step with the show (otherwise a fast producer can
-queue hundreds of frames with the same clock second). The consumer still
-presents as commands arrive.
+Sets the frame-rate target. The **consumer** paces presents from this value.
+With `run_ahead(true)` (default) the producer does not sleep the leftover
+budget; with `run_ahead(false)` the producer also sleeps so wall-clock helpers
+like `get_datetime` stay in step with the panel.
 
 - `fps(60)` — aim for at most 60 frames per second (~0.0167s between frames)
 - `fps(30)` — at most 30 FPS
-- `fps(0)`  — unlimited (default; producer pacing off)
+- `fps(0)`  — unlimited (default)
 
 Default is off. Each script starts with `fps(0)`; set `fps` when you want a
 cap. You may change it during the show. Disabled under `--dry-run`.
 
-If work finishes before the frame budget, the producer waits the remainder.
-If work is slower than the budget, it does not add extra delay (no catch-up
-burst).
+With run-ahead off: if work finishes before the frame budget, the producer
+waits the remainder. If work is slower than the budget, it does not add extra
+delay (no catch-up burst).
 
 Example (framed animation — preferred):
 
@@ -2098,7 +2122,7 @@ while true then
 endwhile
 ```
 
-Example (immediate draws — still paced by the producer when `fps` is set):
+Example (immediate draws):
 
 ```text
 fps(60)
@@ -2112,10 +2136,11 @@ endfor v_i
 rest(seconds)
 ```
 
-Pauses for a fixed wall-clock duration. The producer sleeps (so time-based
-script logic advances correctly) and a `rest` command is also sent so the
-consumer holds. Use for holds and timed pauses — not for steady animation
-speed (`fps` is better for that). A `rest` breaks the current `fps`
+Holds for a fixed duration. A `rest` command is always sent so the consumer
+holds. With `run_ahead(false)` the producer also sleeps (so time-based script
+logic advances with the panel). With run-ahead on, the producer continues and
+builds lead during the hold. Use for holds and timed pauses — not for steady
+animation speed (`fps` is better for that). A `rest` breaks the current `fps`
 cadence; the next `end_frame` starts a fresh interval.
 
 ```text
@@ -2129,8 +2154,11 @@ rest(v_delay) # Variable delay
 sync_queue
 ```
 
-Waits for all queued commands to complete before continuing. Use when you need
-to ensure the display has caught up before proceeding.
+Waits until the consumer has played every command sent before this call, then
+continues. Use when you need the display to catch up before a `print`, a
+`get_datetime` read, or anything else that must match the panel. Works in both
+run-ahead modes. Inside an open `begin_frame`/`end_frame` it waits only for
+work sent before the frame began.
 
 ```text
 for v_i in (0, 5, 1)

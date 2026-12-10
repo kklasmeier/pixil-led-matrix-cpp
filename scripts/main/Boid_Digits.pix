@@ -1,3 +1,4 @@
+run_ahead(false)
 import particle
 # Boid Digits — 12-hour HH:MM flock clock
 # Boids settle onto digit glyph anchors via particle_apply_springs

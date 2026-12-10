@@ -44,15 +44,19 @@ Debug levels: `DEBUG_OFF` (default), `DEBUG_CONCISE`, `DEBUG_SUMMARY`,
 `DEBUG_VERBOSE`. `-q` prints, about once a second, the script name, elapsed
 time, producer frame/command counts, `cfps=` (consumer presents per second:
 `end_frame` plus immediate swaps), and how full the inbox is:
-`inbox=120/5000 2%`. That inbox holds commands waiting to be drawn. 5000 is
-full, which means the consumer is the limit.
+`inbox=120/20000 0% bytes=…`. That inbox holds commands waiting to be drawn.
+Defaults are 20,000 entries and 64 MB (`--inbox-capacity` / `--inbox-bytes`);
+either limit full means the producer is waiting on backpressure.
 
-The producer paces on `fps` / `rest` (unless `--dry-run`) so wall-clock reads
-like `get_datetime` stay in step with the script — otherwise a fast producer
-can stamp hundreds of frames with the same second before the inbox drains
-(frozen clocks such as `Boid_Digits`). The consumer pumps burnouts on a timer
-while commands flow (not only when the inbox is idle), so preserve-frame
-trails like `Sine_Wave_Color_Flow` expire correctly.
+By default scripts **run ahead**: the producer fills the inbox while the
+consumer keeps time from `fps` / `rest`. Clock scripts that show
+`get_datetime` use `run_ahead(false)` so producer and panel stay in step.
+Ctrl-C with a full inbox exits within about 1 s (panel blackout, exit 130).
+`-t`, space (next), and `r` (reload) purge the backlog and move on within
+about 1 s, including when blocked on a full inbox or an end-of-script
+play-out. The consumer pumps burnouts on a timer while commands flow (not
+only when the inbox is idle), so preserve-frame trails like
+`Sine_Wave_Color_Flow` expire correctly.
 
 Useful checks:
 

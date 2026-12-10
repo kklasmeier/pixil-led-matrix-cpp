@@ -15,6 +15,7 @@
 # Drums and panel are drawn once on layer 0; only the digits on layer 1
 # are redrawn each frame.
 
+run_ahead(false)
 fps(40)
 throttle(0)
 

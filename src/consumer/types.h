@@ -10,7 +10,11 @@ namespace pixil::consumer {
 
 inline constexpr int kWidth = 64;
 inline constexpr int kHeight = 64;
-inline constexpr size_t kInboxCapacity = 5000;
+// Default inbox limits (overridable via --inbox-capacity / --inbox-bytes).
+// Count bound is ~40s of 4-cmd frames at 30 fps; byte bound protects the Pi
+// when scripts send large draw_batch entries.
+inline constexpr size_t kInboxCapacity = 20000;
+inline constexpr size_t kInboxByteCapacity = 64ull * 1024ull * 1024ull;
 
 // Drawing-buffer transparent sentinel (legacy TRANSPARENT_COLOR).
 inline constexpr uint8_t kTransparentR = 0;

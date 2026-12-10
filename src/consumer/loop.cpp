@@ -80,12 +80,16 @@ bool read_exact(int fd, void* buf, size_t n) {
 
 class Inbox {
 public:
-    explicit Inbox(size_t cap) : cap_(cap) {}
+    Inbox(size_t cap, size_t byte_cap) : cap_(cap), byte_cap_(byte_cap) {}
 
     void push(Frame f) {
+        const size_t need = f.payload.size();
         std::unique_lock lock(mu_);
-        cv_full_.wait(lock, [&] { return q_.size() < cap_ || closed_; });
+        cv_full_.wait(lock, [&] {
+            return closed_ || (q_.size() < cap_ && bytes_ + need <= byte_cap_);
+        });
         if (closed_) return;
+        bytes_ += need;
         q_.push_back(std::move(f));
         cv_empty_.notify_one();
     }
@@ -103,6 +107,7 @@ public:
         if (q_.empty()) return std::nullopt;
         Frame f = std::move(q_.front());
         q_.pop_front();
+        bytes_ -= f.payload.size();
         cv_full_.notify_one();
         return f;
     }
@@ -112,6 +117,10 @@ public:
         return q_.size();
     }
     size_t capacity() const { return cap_; }
+    size_t bytes() const {
+        std::lock_guard lock(mu_);
+        return bytes_;
+    }
 
     void close() {
         std::lock_guard lock(mu_);
@@ -122,6 +131,8 @@ public:
 
 private:
     size_t cap_;
+    size_t byte_cap_;
+    size_t bytes_ = 0;
     mutable std::mutex mu_;
     std::condition_variable cv_empty_;
     std::condition_variable cv_full_;
@@ -133,7 +144,10 @@ private:
 
 int run_consumer(MatrixApi& api, const ConsumerOptions& opts) {
     ReplyWriter replies(kReplyFd);
-    Inbox inbox(kInboxCapacity);
+    const size_t inbox_cap = opts.inbox_capacity > 0 ? opts.inbox_capacity : kInboxCapacity;
+    const size_t inbox_bytes =
+        opts.inbox_byte_capacity > 0 ? opts.inbox_byte_capacity : kInboxByteCapacity;
+    Inbox inbox(inbox_cap, inbox_bytes);
     std::atomic<bool> drain_requested{false};
     std::atomic<bool> force_shutdown{false};
     uint32_t swallowed = 0;
@@ -190,11 +204,13 @@ int run_consumer(MatrixApi& api, const ConsumerOptions& opts) {
                 uint32_t depth = static_cast<uint32_t>(inbox.size());
                 uint32_t cap = static_cast<uint32_t>(inbox.capacity());
                 uint32_t presents = api.present_count();
-                char payload[12];
+                uint64_t queued_bytes = static_cast<uint64_t>(inbox.bytes());
+                char payload[20];
                 std::memcpy(payload, &depth, 4);
                 std::memcpy(payload + 4, &cap, 4);
                 std::memcpy(payload + 8, &presents, 4);
-                replies.send('Q', std::string_view(payload, 12));
+                std::memcpy(payload + 12, &queued_bytes, 8);
+                replies.send('Q', std::string_view(payload, 20));
             }
         }
     });

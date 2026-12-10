@@ -156,6 +156,7 @@ batch packers and consumer handlers receive.
 | `points_project3d` | `x:str`, `y:str`, `z:str`, `sx:str`, `sy:str`, `ax:float`, `ay:float`, `az:float`, `scale:float`, `camera:float`, `cx:float`, `cy:float`, `depth:str?`, `count:int?` |
 | `reorder_layer` | `from_layer:int`, `to_layer:int` |
 | `rest` | `duration:float` |
+| `run_ahead` | `enabled:bool` (producer-only; not sent on the wire) |
 | `set_background` | `sprite_name:str`, `layer:int?=0`, `cel_index:int?=0` |
 | `set_background_offset` | `x:int`, `y:int`, `layer:int?=0`, `cel_index:int?` |
 | `set_layer` | `layer:int` |
@@ -166,7 +167,7 @@ batch packers and consumer handlers receive.
 | `slime_step` | — |
 | `sprite_cel` | `cel_index:int?` |
 | `sprite_draw` | `sprite_name:str`, `command:str`, `args:str` |
-| `sync_queue` | — |
+| `sync_queue` | — (script-level: producer F-fence wait; host preamble may still emit the verb) |
 | `throttle` | `factor:float` |
 <!-- END GENERATED: signatures -->
 

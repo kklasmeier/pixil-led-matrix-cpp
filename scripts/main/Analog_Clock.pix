@@ -5,6 +5,7 @@
 # Clock face parameters
 
 # Cap display refresh at 60 FPS (rgb_matrix_lib; fps(0) = unlimited)
+run_ahead(false)
 fps(60)
 
 v_clock_x = 32

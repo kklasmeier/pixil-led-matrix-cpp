@@ -8,6 +8,7 @@
 #include <cctype>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <csignal>
 #include <cstdlib>
 #include <cstring>
@@ -108,13 +109,15 @@ void usage(std::ostream& os) {
           "  -d, --debug LEVEL    DEBUG_OFF (default), DEBUG_CONCISE, DEBUG_SUMMARY,\n"
           "                       or DEBUG_VERBOSE\n"
           "  -q, --queue-monitor  once a second: script, elapsed, frames, commands,\n"
-          "                       cfps (consumer presents/sec), inbox waiting/5000\n"
+          "                       cfps (consumer presents/sec), inbox waiting/capacity\n"
           "  --seconds N          hello animation length in seconds (default 10)\n"
           "  --max-commands N     stop each script after N consumer commands (includes preamble)\n"
           "  --max-frames N       stop each script after N frames\n"
           "  --seed N             random seed at each script start (if omitted, a fresh seed)\n"
           "  --fingerprint        after each script (before reset), print PIXIL_BUFFER_HASH=\n"
           "                       (drawing-buffer opaque-pixel SHA-256 prefix; ADR-001 T)\n"
+          "  --inbox-capacity N   consumer inbox entry limit (default 20000)\n"
+          "  --inbox-bytes N      consumer inbox byte limit (default 67108864)\n"
           "  --trace FILE         write every consumer command, one per line\n"
           "  --dry-run            parse and trace only; a wildcard plays one sorted pass\n"
           "  --headless           consumer without GPIO\n"
@@ -140,6 +143,8 @@ struct Options {
     bool fingerprint = false;
     int max_commands = -1;
     int max_frames = -1;
+    uint32_t inbox_capacity = 0;  // 0 → consumer default
+    uint64_t inbox_bytes = 0;     // 0 → consumer default
     std::optional<int64_t> seed;  // unset → fresh OS seed per script
     std::string trace;
     std::string record;
@@ -280,6 +285,20 @@ int parse_args(int argc, char** argv, Options& o) {
             o.max_commands = std::atoi(value("--max-commands").c_str());
         } else if (a == "--max-frames") {
             o.max_frames = std::atoi(value("--max-frames").c_str());
+        } else if (a == "--inbox-capacity") {
+            const long long n = std::atoll(value("--inbox-capacity").c_str());
+            if (n <= 0) {
+                std::cerr << "pixil: --inbox-capacity must be > 0\n";
+                std::exit(2);
+            }
+            o.inbox_capacity = static_cast<uint32_t>(n);
+        } else if (a == "--inbox-bytes") {
+            const long long n = std::atoll(value("--inbox-bytes").c_str());
+            if (n <= 0) {
+                std::cerr << "pixil: --inbox-bytes must be > 0\n";
+                std::exit(2);
+            }
+            o.inbox_bytes = static_cast<uint64_t>(n);
         } else if (a == "--seed") {
             o.seed = std::atoll(value("--seed").c_str());
         } else if (a == "--trace") {
@@ -467,6 +486,7 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
             if (q.known && q.capacity > 0) {
                 const unsigned pct = static_cast<unsigned>(q.depth * 100ull / q.capacity);
                 std::cout << " inbox=" << q.depth << "/" << q.capacity << " " << pct << "%";
+                if (q.bytes_known) std::cout << " bytes=" << q.bytes;
             } else {
                 std::cout << " inbox=?";
             }
@@ -492,13 +512,7 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
 
     const auto deadline = opt.duration_seconds >= 0 ? wall_start + std::chrono::seconds(opt.duration_seconds)
                                                     : Clock::time_point::max();
-    RunOptions run;
-    run.lib_dir = (repo / "scripts" / "lib").string();
-    run.max_frames = opt.max_frames;
-    // Match legacy in-process pacing: fps/rest advance producer wall time so
-    // get_datetime clocks (Boid_Digits, etc.) do not freeze while the inbox drains.
-    run.pace = !opt.dry_run;
-    run.stop_requested = [&] {
+    auto script_stop = [&] {
         if (g_stop.load()) return true;
         if (g_advance == Advance::None) {
             if (g_key_reload.exchange(false)) {
@@ -516,8 +530,34 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
         poll_control();
         return g_advance != Advance::None;
     };
+    // Backpressure, sync_queue, and end-of-script play-out must see -t / next /
+    // reload, not only Ctrl-C.
+    if (!opt.dry_run) link.set_stop_requested(script_stop);
+
+    RunOptions run;
+    run.lib_dir = (repo / "scripts" / "lib").string();
+    run.max_frames = opt.max_frames;
+    // Producer pacing is used when run_ahead(false). With the default
+    // run_ahead(true), the consumer alone keeps time from fps/rest.
+    run.pace = !opt.dry_run;
+    run.stop_requested = script_stop;
     run.emit = emit_cmd;
-    // Same preamble Pixil.py sends before a script body.
+    run.sync = [&] {
+        // Trace records the script verb; the F fence replaces the wire command.
+        if (trace.is_open()) trace << "sync_queue\n";
+        if (static_cast<int>(opt.debug) >= static_cast<int>(DebugLevel::Verbose)) {
+            std::cout << "sync_queue\n";
+        }
+        if (opt.dry_run) return;
+        try {
+            link.sync(0);  // no fixed timeout; stop_requested ends the wait
+        } catch (const LinkInterrupted&) {
+            if (g_stop.load()) throw;
+            // -t / next / reload: return so the host purges and moves on.
+        }
+    };
+    // Same preamble Pixil.py sends before a script body. Machine::run also
+    // resets run_ahead on for this script.
     emit_cmd("clear");
     emit_cmd("sync_queue");
     emit_cmd("fps(0)");
@@ -527,6 +567,9 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
     } catch (const PixilError& err) {
         failed = true;
         std::cerr << "[pixil] " << script_path.filename().string() << ": " << err.what() << "\n";
+    } catch (const LinkInterrupted&) {
+        if (g_stop.load()) throw;
+        // Mid-script interrupt from sync/backpressure under -t / next / reload.
     }
     const bool early = failed || machine.stopped || g_stop.load() || g_advance != Advance::None ||
                        Clock::now() >= deadline;
@@ -537,8 +580,8 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
         // buffer only). Drain before T races mid-frame clears → empty hashes.
         if (early && !opt.fingerprint) link.drain();
         else {
-            // A full inbox of fps-paced frames + rest can take >30s to drain
-            // (Dropped_ball filled 5000 then timed out on the default fence).
+            // A full inbox of paced frames + rest can take minutes to play out.
+            // Cap 10 min; -t / next / reload / Ctrl-C interrupt via script_stop.
             int sync_ms = 30000;
             const ConsumerLink::QueueSample q = link.sample_queue();
             if (q.known && q.depth > 0) {
@@ -546,7 +589,13 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
                 const int scaled = static_cast<int>(q.depth) * 40 + 30000;
                 sync_ms = std::max(30000, std::min(600000, scaled));
             }
-            link.sync(sync_ms);
+            try {
+                link.sync(sync_ms);
+            } catch (const LinkInterrupted&) {
+                if (g_stop.load()) throw;
+                // Slot ended during play-out: discard remaining lead and move on.
+                link.drain();
+            }
         }
         // Snapshot before script_reset clears the drawing buffer (C5 parity).
         if (opt.fingerprint && !g_stop.load()) {
@@ -558,6 +607,8 @@ Advance run_script(const Options& opt, const fs::path& repo, const fs::path& scr
             }
         }
         if (!g_stop.load()) link.script_reset();
+        // Restore Ctrl-C-only stop between scripts so hello / idle waits stay simple.
+        link.set_stop_requested([] { return g_stop.load(); });
     }
     std::cout << "[pixil] " << script_path.string() << " frames=" << machine.frames << " commands=" << emitted
               << "\n";
@@ -609,6 +660,8 @@ int main(int argc, char** argv) {
     lo.native_binary = opt.consumer_bin;
     lo.headless = opt.headless;
     lo.record_path = opt.record;
+    lo.inbox_capacity = opt.inbox_capacity;
+    lo.inbox_bytes = opt.inbox_bytes;
     lo.stop_requested = [] { return g_stop.load(); };
 
     ConsumerLink link;

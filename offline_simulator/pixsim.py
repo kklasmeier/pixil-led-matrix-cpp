@@ -301,6 +301,7 @@ class Sim:
     def c_throttle(self, a, s): pass
     def c_rest(self, a, s): pass
     def c_sync_queue(self, a, s): pass
+    def c_run_ahead(self, a, s): pass
     def c_mflush(self, a, s): pass
     def c_create_array(self, a, s):
         n = int(self.ev(a[1], s)); kind = a[2] if len(a) > 2 else "numeric"

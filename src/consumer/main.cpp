@@ -3,6 +3,7 @@
 #include <signal.h>
 #include <unistd.h>
 
+#include <cstdlib>
 #include <iostream>
 #include <memory>
 #include <string>
@@ -18,9 +19,11 @@ namespace {
 void usage(std::ostream& out) {
     out << "pixil-consumer — native LED consumer (ADR-001)\n"
            "  Spawned by pixil with fds 3/4/5 inherited. Do not run by hand unless debugging.\n"
-           "  --headless     in-memory canvas; no GPIO\n"
-           "  --record FILE  JSONL of executed commands / markers\n"
-           "  --blackout     one-shot hardware blackout (no pipes; emergency path)\n"
+           "  --headless              in-memory canvas; no GPIO\n"
+           "  --record FILE           JSONL of executed commands / markers\n"
+           "  --inbox-capacity N      max queued frames (default 20000)\n"
+           "  --inbox-bytes N         max queued payload bytes (default 67108864)\n"
+           "  --blackout              one-shot hardware blackout (no pipes; emergency path)\n"
            "  --help\n";
 }
 
@@ -58,6 +61,28 @@ int main(int argc, char** argv) {
                 return 2;
             }
             opts.record_path = argv[++i];
+        } else if (a == "--inbox-capacity") {
+            if (i + 1 >= argc) {
+                std::cerr << "pixil-consumer: --inbox-capacity needs a value\n";
+                return 2;
+            }
+            const long long n = std::atoll(argv[++i]);
+            if (n <= 0) {
+                std::cerr << "pixil-consumer: --inbox-capacity must be > 0\n";
+                return 2;
+            }
+            opts.inbox_capacity = static_cast<size_t>(n);
+        } else if (a == "--inbox-bytes") {
+            if (i + 1 >= argc) {
+                std::cerr << "pixil-consumer: --inbox-bytes needs a value\n";
+                return 2;
+            }
+            const long long n = std::atoll(argv[++i]);
+            if (n <= 0) {
+                std::cerr << "pixil-consumer: --inbox-bytes must be > 0\n";
+                return 2;
+            }
+            opts.inbox_byte_capacity = static_cast<size_t>(n);
         } else {
             std::cerr << "pixil-consumer: unknown option " << a << "\n";
             usage(std::cerr);

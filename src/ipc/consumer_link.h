@@ -29,6 +29,9 @@ struct LinkOptions {
     std::string record_path;  // optional consumer-side JSONL recorder
     int ready_timeout_ms = 20000;
     std::function<bool()> stop_requested;  // polled while blocked
+    // Passed to pixil-consumer at spawn (0 = consumer default).
+    uint32_t inbox_capacity = 0;
+    uint64_t inbox_bytes = 0;
 };
 
 class ConsumerLink {
@@ -48,21 +51,29 @@ public:
 
     // Ask the consumer how full its command inbox is. The answer is commands
     // waiting, out of the inbox capacity, plus a monotonic present counter
-    // (end_frame + immediate swaps; excludes fade pumps). known is false until
-    // a sample arrives; presents_known is false for short Q replies.
+    // (end_frame + immediate swaps; excludes fade pumps) and queued bytes.
+    // known is false until a sample arrives; presents_known / bytes_known are
+    // false for short Q replies.
     struct QueueSample {
         uint32_t depth = 0;
         uint32_t capacity = 0;
         uint32_t presents = 0;
+        uint64_t bytes = 0;
         bool known = false;
         bool presents_known = false;
+        bool bytes_known = false;
         // True only when this sample_queue() call received its Q reply.
         // Stale leftovers must not advance the cfps baseline (else 0 / 2× cfps).
         bool fresh = false;
     };
     QueueSample sample_queue();
 
+    // Replace the stop predicate (e.g. full per-script condition including -t
+    // and advance keys, not only Ctrl-C).
+    void set_stop_requested(std::function<bool()> stop_requested);
+
     // Waits until every previously sent command has been executed.
+    // timeout_ms <= 0 waits until the fence returns or stop_requested fires.
     void sync(int timeout_ms = 30000);
     // Fast drain: discard everything queued before this call. Returns count swallowed.
     // Sends control D, data K, then control d so a late D cannot leave drain stuck.

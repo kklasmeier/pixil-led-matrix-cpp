@@ -25,9 +25,15 @@ struct RunOptions {
     // When true, honor fps()/rest() on the producer so get_datetime and other
     // wall-clock reads advance with script time (legacy in-process semantics).
     // Dry-run and unit tests leave this false so they stay instant.
+    // With run_ahead on (the default), pace_after_frame / pace_rest are skipped
+    // even when this is true; the consumer keeps time from fps/rest alone.
     bool pace = false;
     std::function<bool()> stop_requested;
     std::function<void(std::string_view)> emit;
+    // Script-level sync_queue: wait until the consumer has played everything
+    // sent so far. Host wires this to ConsumerLink::sync(). Dry-run / unit
+    // tests leave it unset (immediate return; may still emit for traces).
+    std::function<void()> sync;
     std::string lib_dir;  // directory searched by `import path` (path.pix)
 };
 
@@ -54,6 +60,7 @@ private:
     void flush_frame_batches();
     void pace_after_frame();
     void pace_rest(double seconds);
+    void sync_queue();
     Value eval_arg(const Expr& expr);
     bool should_stop() const;
 
@@ -70,6 +77,7 @@ private:
     bool in_frame_ = false;
     bool preserve_ = false;
     bool in_sprite_ = false;
+    bool run_ahead_ = true;  // default on; reset at each Machine::run
     std::string sprite_name_;
     uint16_t current_layer_ = 0;
     std::unique_ptr<GridState> grids_;

@@ -17,6 +17,7 @@
 # Only discs that are changing get redrawn, so the board costs very little
 # per frame.
 
+run_ahead(false)
 fps(30)
 throttle(0)
 

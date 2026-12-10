@@ -396,7 +396,7 @@ void Machine::emit(std::string cmd) {
 Value Machine::eval_arg(const Expr& expr) { return eval(expr, env); }
 
 void Machine::pace_after_frame() {
-    if (!opt_.pace || target_fps_ <= 0) return;
+    if (!opt_.pace || run_ahead_ || target_fps_ <= 0) return;
     using clock = std::chrono::steady_clock;
     const auto interval = std::chrono::duration_cast<clock::duration>(
         std::chrono::duration<double>(1.0 / target_fps_));
@@ -418,7 +418,7 @@ void Machine::pace_after_frame() {
 }
 
 void Machine::pace_rest(double seconds) {
-    if (!opt_.pace || seconds <= 0) return;
+    if (!opt_.pace || run_ahead_ || seconds <= 0) return;
     using clock = std::chrono::steady_clock;
     const auto deadline =
         clock::now() + std::chrono::duration_cast<clock::duration>(std::chrono::duration<double>(seconds));
@@ -431,6 +431,23 @@ void Machine::pace_rest(double seconds) {
     }
     if (should_stop()) stopped = true;
     // A rest breaks the fps cadence — next end_frame starts a fresh interval.
+    next_frame_at_ = {};
+}
+
+void Machine::sync_queue() {
+    // Inside an open begin_frame/end_frame the batched draws are not sent yet,
+    // so a fence waits only for everything queued before the frame began.
+    if (opt_.sync) {
+        opt_.sync();
+    } else if (opt_.emit) {
+        // Dry-run / unit tests: record the verb for traces without a live wait.
+        opt_.emit("sync_queue");
+    }
+    if (should_stop()) {
+        stopped = true;
+        return;
+    }
+    // Same as after rest: restart the fps interval once the panel has caught up.
     next_frame_at_ = {};
 }
 
@@ -502,6 +519,10 @@ void Machine::finish_frame() {
 
 void Machine::run(const Script& script, const RunOptions& options) {
     opt_ = options;
+    // Per-script preamble: run-ahead on so a prior script that turned it off
+    // cannot leave it off for the next playlist entry.
+    run_ahead_ = true;
+    next_frame_at_ = {};
     env.ensure_slots();
     run_list(script.body);
 }
@@ -776,6 +797,25 @@ void Machine::run_command(const Stmt& stmt) {
         return;
     }
 
+    if (stmt.name == "run_ahead") {
+        if (args.size() != 1 || !args[0].is_bool()) {
+            throw PixilError(ErrorKind::Value, "line " + std::to_string(stmt.line) +
+                                                   ": run_ahead requires a boolean argument");
+        }
+        const bool want = args[0].as_bool();
+        if (want == run_ahead_) return;  // already set: no-op
+        if (!want) {
+            // Catch the panel up, then stay in step with producer pacing.
+            sync_queue();
+            if (stopped) return;
+        }
+        run_ahead_ = want;
+        return;
+    }
+    if (stmt.name == "sync_queue") {
+        sync_queue();
+        return;
+    }
     if (stmt.name == "fps") {
         double rate = args.empty() ? 0.0 : args[0].to_double();
         target_fps_ = rate > 0 ? rate : 0;

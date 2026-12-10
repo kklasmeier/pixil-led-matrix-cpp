@@ -78,6 +78,14 @@ std::string ConsumerLink::start(const LinkOptions& opts) {
         argv_s.push_back("--record");
         argv_s.push_back(opts.record_path);
     }
+    if (opts.inbox_capacity > 0) {
+        argv_s.push_back("--inbox-capacity");
+        argv_s.push_back(std::to_string(opts.inbox_capacity));
+    }
+    if (opts.inbox_bytes > 0) {
+        argv_s.push_back("--inbox-bytes");
+        argv_s.push_back(std::to_string(opts.inbox_bytes));
+    }
     std::vector<char*> argv;
     for (auto& s : argv_s) argv.push_back(s.data());
     argv.push_back(nullptr);
@@ -196,6 +204,12 @@ void ConsumerLink::read_replies(int timeout_ms) {
             } else {
                 queue_.presents_known = false;
             }
+            if (rep.payload.size() >= 20) {
+                std::memcpy(&queue_.bytes, rep.payload.data() + 12, 8);
+                queue_.bytes_known = true;
+            } else {
+                queue_.bytes_known = false;
+            }
             ++queue_ack_;
         } else {
             replies_.push_back(std::move(rep));
@@ -204,7 +218,10 @@ void ConsumerLink::read_replies(int timeout_ms) {
 }
 
 ConsumerLink::Reply ConsumerLink::wait_reply(char kind, int timeout_ms, const char* what) {
-    auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
+    // timeout_ms <= 0: wait until the reply arrives or stop_requested fires.
+    const bool forever = timeout_ms <= 0;
+    auto deadline = forever ? Clock::time_point::max()
+                            : Clock::now() + std::chrono::milliseconds(timeout_ms);
     for (;;) {
         for (auto it = replies_.begin(); it != replies_.end(); ++it) {
             if (it->kind == kind) {
@@ -215,8 +232,11 @@ ConsumerLink::Reply ConsumerLink::wait_reply(char kind, int timeout_ms, const ch
         }
         if (!error_.empty()) throw LinkError("consumer failed: " + error_);
         check_stop();
-        if (Clock::now() >= deadline) throw LinkError(std::string("timed out waiting for ") + what);
-        read_replies(std::min(ms_left(deadline), 50));
+        if (!forever && Clock::now() >= deadline) {
+            throw LinkError(std::string("timed out waiting for ") + what);
+        }
+        const int slice = forever ? 50 : std::min(ms_left(deadline), 50);
+        read_replies(slice);
     }
 }
 
@@ -285,9 +305,21 @@ void ConsumerLink::send(std::string_view command) {
     write_frame(data_fd_, 'C', command);
 }
 
+void ConsumerLink::set_stop_requested(std::function<bool()> stop_requested) {
+    opts_.stop_requested = std::move(stop_requested);
+}
+
 void ConsumerLink::sync(int timeout_ms) {
     uint32_t id = next_fence_++;
     write_frame(data_fd_, 'F', std::string_view(reinterpret_cast<const char*>(&id), 4));
+    if (timeout_ms <= 0) {
+        for (;;) {
+            Reply r = wait_reply('F', 0, "sync fence");
+            uint32_t got = 0;
+            if (r.payload.size() == 4) std::memcpy(&got, r.payload.data(), 4);
+            if (got == id) return;
+        }
+    }
     auto deadline = Clock::now() + std::chrono::milliseconds(timeout_ms);
     for (;;) {
         Reply r = wait_reply('F', ms_left(deadline), "sync fence");

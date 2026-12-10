@@ -16,6 +16,7 @@
 # The lit colour drifts slowly through the day. Letters are only redrawn
 # when they change, so the clock costs almost nothing when it is still.
 
+run_ahead(false)
 fps(30)
 throttle(0)
 

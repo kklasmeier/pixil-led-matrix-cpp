@@ -237,6 +237,43 @@ TEST(script_elsif_and_junk_after_brace) {
     CHECK_EQ(cmds[0], "sync_queue");
 }
 
+TEST(script_sync_queue_uses_sync_callback) {
+    int syncs = 0;
+    std::vector<std::string> cmds;
+    SymbolTable symbols;
+    Script script = parse_script("sync_queue\n");
+    resolve_script(script, symbols);
+    Machine machine(symbols);
+    RunOptions opt;
+    opt.emit = [&](std::string_view c) { cmds.emplace_back(c); };
+    opt.sync = [&] { ++syncs; };
+    machine.run(script, opt);
+    CHECK_EQ(syncs, 1);
+    CHECK_EQ(cmds.size(), 0u);
+}
+
+TEST(script_run_ahead_false_syncs_once) {
+    int syncs = 0;
+    SymbolTable symbols;
+    Script script = parse_script("run_ahead(false)\nrun_ahead(false)\nrun_ahead(true)\nrun_ahead(true)\n");
+    resolve_script(script, symbols);
+    Machine machine(symbols);
+    RunOptions opt;
+    opt.sync = [&] { ++syncs; };
+    machine.run(script, opt);
+    // Default is on; first false syncs; second false is no-op; true is no sync; second true no-op.
+    CHECK_EQ(syncs, 1);
+}
+
+TEST(script_run_ahead_rejects_non_bool) {
+    SymbolTable symbols;
+    Script script = parse_script("run_ahead(1)\n");
+    resolve_script(script, symbols);
+    Machine machine(symbols);
+    RunOptions opt;
+    CHECK_THROWS(machine.run(script, opt));
+}
+
 TEST(script_import_particle_verlet_keeps_caller_locals) {
     std::vector<std::string> cmds;
     SymbolTable symbols;

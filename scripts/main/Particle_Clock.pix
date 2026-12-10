@@ -10,6 +10,7 @@
 # Colours drift slowly through the spectrum; fast-moving particles glow
 # brighter, so the explosion flashes and the swirl leaves glints.
 
+run_ahead(false)
 fps(40)
 throttle(0)
 

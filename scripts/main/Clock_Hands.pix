@@ -16,6 +16,7 @@
 # v_W (base hand speed, rad/s).
 # ===========================================================================
 
+run_ahead(false)
 fps(60)
 
 v_PAT_S = 11         # seconds of each pattern
